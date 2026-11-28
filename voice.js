@@ -940,20 +940,47 @@ export function startListeningInChannel(connection, guild, discordClient, sessio
   }
 
   receiver.speaking.on("start", async (userId) => {
-    const key = `${guild.id}_${userId}`;
-    if (activeRecordings.has(key)) return;
+  const key = `${guild.id}_${userId}`;
 
-    activeRecordings.set(key, true);
+  console.log(
+    `[VoiceDetection] Speaking event received: ${userId}`
+  );
 
-try {
-  const user =
-    discordClient.users.cache.get(userId) ||
-    await discordClient.users.fetch(userId).catch(() => null);
-
-  if (!user || user.bot) {
-    activeRecordings.delete(key);
+  if (activeRecordings.has(key)) {
+    console.log(
+      `[VoiceDetection] Already recording: ${userId}`
+    );
     return;
   }
+
+  activeRecordings.set(key, true);
+
+  try {
+    const member = guild.members.cache.get(userId);
+
+    const user =
+      member?.user ||
+      discordClient.users.cache.get(userId) ||
+      await discordClient.users.fetch(userId).catch(() => null);
+
+    if (!user) {
+      console.warn(
+        `[VoiceDetection] Unable to resolve user: ${userId}`
+      );
+
+      activeRecordings.delete(key);
+      return;
+    }
+
+    if (user.bot) {
+      activeRecordings.delete(key);
+      return;
+    }
+
+    console.log(
+      `[VoiceDetection] Human speaker identified: ` +
+      `${user.username} (${userId})`
+    );
 
   const state = voiceConnections.get(guild.id);
 
