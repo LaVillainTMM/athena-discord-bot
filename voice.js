@@ -871,8 +871,19 @@ const pcmBuffer = Buffer.concat(pcmChunks);
 await pcmToMp3(pcmBuffer, mp3Path);
 
     
-    /* Transcribe */
-    const transcript = await transcribeWithWhisper(mp3Path);
+const transcriptionStartedAt = Date.now();
+
+console.log(
+  `[VoiceTranscription] Starting: ${user.username} (${userId})`
+);
+
+const transcript = await transcribeWithWhisper(mp3Path);
+
+console.log(
+  `[VoiceTranscription] Completed: ${user.username} | ` +
+  `${Date.now() - transcriptionStartedAt}ms | ` +
+  `Result: ${transcript ? "success" : "empty"}`
+);
 
     /* Store in Firebase — include sessionId so fingerprints link to the session */
     void storeVoiceLog(userId, user, guild, {
