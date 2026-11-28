@@ -929,8 +929,32 @@ export function startListeningInChannel(connection, guild, discordClient, sessio
   connection.__athenaListenerAttached = true;
 
   const { receiver } = connection;
-  console.log(`[VoiceListen] Listening for voices in ${guild.name}${sessionId ? ` (session ${sessionId})` : ""}`);
+  console.log(
+  `[VoiceListen] Listening for voices in ${guild.name} ` +
+  `(session ${sessionId || "unknown"})`
+);
 
+const listeningChannelId =
+  voiceConnections.get(guild.id)?.channelId;
+
+const listeningChannel =
+  guild.channels.cache.get(listeningChannelId);
+
+const humanParticipants = listeningChannel
+  ? [...listeningChannel.members.values()]
+      .filter(member => !member.user.bot)
+  : [];
+
+console.log(
+  `[VoiceDetection] Humans present: ${humanParticipants.length}`
+);
+
+for (const member of humanParticipants) {
+  console.log(
+    `[VoiceDetection] Participant: ` +
+    `${member.user.username} (${member.id})`
+  );
+}
   /* Register this listener config so immediate-recovery can re-attach it
      if the connection is unexpectedly destroyed. Keyed by current channelId. */
   const stateForGuild = voiceConnections.get(guild.id);
