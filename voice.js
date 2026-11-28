@@ -1002,26 +1002,46 @@ const acceptTurn = () => {
   opusChunks.push(chunk);
 });
       opusStream.on("end", async () => {
-        activeRecordings.delete(key);
-        const durationMs = Date.now() - startTime;
+  activeRecordings.delete(key);
 
-        /* Ignore very short clips — noise/blips */
-        if (opusChunks.length < 20 || !isCurrent()) return;
+  const durationMs = Date.now() - startTime;
 
-processVoiceSample(
-  userId,
-  user,
-  guild,
-  opusChunks,
-  durationMs,
-  sessionId,
-  isCurrent,
-  acceptTurn
-).catch((err) =>
-  console.error("[VoiceListen] Async processVoiceSample error:", err.message)
-        );
-      });
+  console.log(
+    `[VoiceListen] Recording completed: ${user.username} ` +
+    `(${userId}) | Packets: ${opusChunks.length} | ` +
+    `Duration: ${durationMs}ms`
+  );
 
+  if (!isCurrent()) {
+    console.log(
+      `[VoiceListen] Discarded stale recording: ${user.username}`
+    );
+    return;
+  }
+
+  if (opusChunks.length < 20) {
+    console.log(
+      `[VoiceListen] Insufficient audio: ${user.username}`
+    );
+    return;
+  }
+
+  processVoiceSample(
+    userId,
+    user,
+    guild,
+    opusChunks,
+    durationMs,
+    sessionId,
+    isCurrent,
+    acceptTurn
+  ).catch((err) =>
+    console.error(
+      `[VoiceListen] Processing failed for ${user.username}:`,
+      err.message
+    )
+  );
+});
       opusStream.on("error", (err) => {
         activeRecordings.delete(key);
         console.error(`[VoiceListen] Audio stream error for ${user.username}:`, err.message);
