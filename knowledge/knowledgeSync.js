@@ -287,3 +287,78 @@ export async function synchronizePendingKnowledge(
     synchronizationRunning = false;
   }
 }
+export async function invalidateKnowledgeCache(
+  knowledgeId
+) {
+
+  validateKnowledgeId(knowledgeId);
+
+  const firestoreRef = firestore
+    .collection(COLLECTIONS.knowledge)
+    .doc(knowledgeId);
+
+  const cacheRef = rtdb.ref(
+    `${KNOWLEDGE_CACHE_PATH}/${knowledgeId}`
+  );
+
+  const cachedSnapshot =
+    await cacheRef.once("value");
+
+  const cached = cachedSnapshot.val();
+
+  if (!cached) {
+    return {
+      knowledgeId,
+      status: "already_absent"
+    };
+  }
+
+  const snapshot = await firestoreRef.get();
+
+  if (
+    snapshot.exists &&
+    isCacheEligible(snapshot.data())
+  ) {
+
+    const expected = buildCacheRecord(
+      knowledgeId,
+      snapshot.data()
+    );
+
+    if (
+      validateCacheRecord(cached) &&
+      cached.revision === expected.revision &&
+      cached.integrityHash ===
+        expected.integrityHash
+    ) {
+      return {
+        knowledgeId,
+        status: "cache_current"
+      };
+    }
+  }
+
+  const result = await cacheRef.transaction(
+    current => {
+
+      if (
+        current &&
+        current.revision === cached.revision &&
+        current.integrityHash ===
+          cached.integrityHash &&
+        current.cachedAt === cached.cachedAt
+      ) {
+        return null;
+      }
+
+      return;
+    }
+  );
+
+  return {
+    knowledgeId,
+    status: result.committed
+      ? "invalidated"
+      : "cache_changed"
+  };
+}
