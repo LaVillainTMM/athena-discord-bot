@@ -37,7 +37,12 @@ export async function synchronizeKnowledgeRecord(
 
   const snapshot = await firestoreRef.get();
 
-  if (!snapshot.exists) {
+    if (!snapshot.exists) {
+
+    await invalidateKnowledgeCache(
+      knowledgeId
+    );
+
     return {
       knowledgeId,
       status: "missing"
@@ -47,12 +52,16 @@ export async function synchronizeKnowledgeRecord(
   const record = snapshot.data();
 
   if (!isCacheEligible(record)) {
+
+    await invalidateKnowledgeCache(
+      knowledgeId
+    );
+
     return {
       knowledgeId,
       status: "not_eligible"
     };
   }
-
   const payload = buildCacheRecord(
     knowledgeId,
     record
