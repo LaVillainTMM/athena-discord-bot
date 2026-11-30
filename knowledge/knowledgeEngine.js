@@ -109,3 +109,9 @@ export {
 export {
   invalidateKnowledgeCache
 } from "./knowledgeSync.js";
+export {
+  runKnowledgeSyncCycle,
+  startKnowledgeSyncWorker,
+  stopKnowledgeSyncWorker,
+  getKnowledgeSyncStatus
+} from "./knowledgeSyncWorker.js";
