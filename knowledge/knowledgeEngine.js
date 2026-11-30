@@ -9,16 +9,22 @@ import {
 } from "./knowledgeClassifier.js";
 
 export async function learnKnowledge({
+export async function learnKnowledge({
   title,
   content,
   subject,
   category,
+  relatedSubjects = [],
+  concepts = [],
   source = "unknown",
   evidence = []
 }) {
+
   const classification = classifyNewClaim({
     subject,
-    category
+    category,
+    relatedSubjects,
+    concepts
   });
 
   const result = await registerClaim({
@@ -26,6 +32,9 @@ export async function learnKnowledge({
     claim: content,
     subject: classification.subject,
     category: classification.category,
+    domains: classification.domains,
+    subjects: classification.subjects,
+    concepts: classification.concepts,
     source,
     evidence
   });
@@ -37,8 +46,6 @@ export async function learnKnowledge({
 
   return result;
 }
-
-export async function retrieveKnowledge(knowledgeId) {
   return getKnowledgeRecord(knowledgeId);
 }
 
