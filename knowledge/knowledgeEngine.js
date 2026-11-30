@@ -106,3 +106,6 @@ export {
   getSynchronizedKnowledge,
   synchronizePendingKnowledge
 } from "./knowledgeSync.js";
+export {
+  invalidateKnowledgeCache
+} from "./knowledgeSync.js";
