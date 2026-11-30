@@ -287,8 +287,17 @@ export async function finalizeVoiceSession(session) {
     discordId: p.discordId,
     displayName: p.displayName,
     joinTime: new Date(p.joinTime).toISOString(),
-    leaveTime: endTime.toISOString(),
-    durationSeconds: Math.floor((endTime - p.joinTime) / 1000),
+        leaveTime: new Date(
+      p.leaveTime || endTime
+    ).toISOString(),
+
+    durationSeconds: Math.max(
+      0,
+      Math.floor(
+        (new Date(p.leaveTime || endTime) -
+          new Date(p.joinTime)) / 1000
+      )
+    ),
     textMessages: p.textMessages || [],
     textMessageCount: (p.textMessages || []).length,
   }));
