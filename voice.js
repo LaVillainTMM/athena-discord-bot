@@ -678,10 +678,20 @@ async function transcribeWithWhisper(mp3FilePath) {
     const audioBytes = readFileSync(mp3FilePath);
     const audioBlob = new Blob([audioBytes], { type: "audio/mpeg" });
 
-    const form = new FormData();
-    form.set("file", audioBlob, "audio.mp3");
-    form.set("model", "whisper-1");
-    form.set("language", "en");
+    const transcriptionModel =
+  process.env.ATHENA_TRANSCRIPTION_MODEL ||
+  "whisper-1";
+
+const form = new FormData();
+
+form.set("file", audioBlob, "audio.mp3");
+form.set("model", transcriptionModel);
+form.set("language", "en");
+form.set("response_format", "json");
+
+console.log(
+  `[VoiceTranscription] Model: ${transcriptionModel}`
+);
 
     const res = await fetch(
   "https://api.openai.com/v1/audio/transcriptions",
