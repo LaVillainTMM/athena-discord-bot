@@ -195,3 +195,14 @@ export {
   registerSourceSnapshot,
   registerExtractedClaims
 } from "./evidenceInspection.js";
+export {
+  EXTRACTION_LIMITS,
+  CLAIM_EXTRACTION_INSTRUCTIONS,
+  buildExtractionPrompt,
+  parseExtractionResponse,
+  validateExtractedClaims
+} from "./claimExtractionPolicy.js";
+
+export {
+  extractAuthorizedSnapshot
+} from "./claimExtraction.js";
