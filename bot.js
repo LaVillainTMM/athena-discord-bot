@@ -727,15 +727,13 @@ const client = new Client({
 
 /* ---------------- FIRESTORE CONVERSATION HISTORY ---------------- */
 async function loadConversation(athenaUserId) {
-  try {
-    /* No .orderBy() — avoids a composite Firestore index requirement.
-       Each saved document contains BOTH the user message ("text") and
-       Athena's response ("response") in one document. We convert each
-       document into a user+model pair for proper alternating history. */
+    try {
+    // Retrieve the latest exchanges from Firestore.
     const snap = await firestore
       .collection("messages")
       .where("athena_user_id", "==", athenaUserId)
-      .limit(40)
+      .orderBy("createdAt", "desc")
+      .limit(10)
       .get();
 
     const pairs = snap.docs
