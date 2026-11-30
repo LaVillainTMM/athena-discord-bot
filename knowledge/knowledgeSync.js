@@ -133,10 +133,11 @@ export async function synchronizeKnowledgeRecord(
 
     await cacheRef.transaction(current => {
 
-      if (
+            if (
         current?.revision === payload.revision &&
         current?.integrityHash ===
-          payload.integrityHash
+          payload.integrityHash &&
+        current?.cachedAt === payload.cachedAt
       ) {
         return null;
       }
