@@ -1012,14 +1012,28 @@ if (options.voice) {
   const historyRequest     = parseHistoryRequest(content, knownChannelData);
   const voiceSessionRequest = parseVoiceSessionRequest(content);
 
-  const [knowledge, history] = await Promise.allSettled([
-    getKnowledgeBase(),
-    loadConversation(athenaUserId),
-  ]);
+    const [knowledge, history] =
+    await Promise.allSettled([
+      retrieveCognitiveKnowledge(
+        content,
+        { mode: "full" }
+      ),
 
-  const knowledgeEntries = knowledge.status === "fulfilled" ? knowledge.value : [];
-  const historyEntries   = history.status === "fulfilled"   ? history.value   : [];
+      loadConversation(athenaUserId)
+    ]);
 
+  const knowledgeResult =
+    knowledge.status === "fulfilled"
+      ? knowledge.value
+      : {
+          status: "unavailable",
+          recordCount: 0
+        };
+
+  const historyEntries =
+    history.status === "fulfilled"
+      ? history.value
+      : [];
   /* build server context:
      - voice session request → getRecentVoiceSessions (call history + participants + transcripts)
      - activity request → getActivityPeaks (counts + peak period messages)
