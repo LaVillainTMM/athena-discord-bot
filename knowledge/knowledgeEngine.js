@@ -91,3 +91,18 @@ export {
   getSubjectDomains,
   getSubjectHierarchy
 } from "./knowledgeTaxonomy.js";
+export {
+  CACHE_SCHEMA_VERSION,
+  KNOWLEDGE_CACHE_PATH,
+  CACHE_TTL_MS,
+  isCacheEligible,
+  createIntegrityHash,
+  buildCacheRecord,
+  validateCacheRecord
+} from "./knowledgeSyncPolicy.js";
+
+export {
+  synchronizeKnowledgeRecord,
+  getSynchronizedKnowledge,
+  synchronizePendingKnowledge
+} from "./knowledgeSync.js";
