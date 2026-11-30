@@ -2886,15 +2886,22 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   if (leftChannelId && leftChannelId !== joinedChannelId) {
     const session = activeSessions.get(leftChannelId);
     if (session) {
-      /* Remove this user from our in-memory tracking */
-      session.participants.delete(user.id);
+            // Preserve the participant's session history.
+      const participant =
+        session.participants.get(user.id);
 
-      /* Check ACTUAL Discord channel for remaining non-bot humans
-         (catches people who joined before Athena started tracking) */
+      if (participant) {
+        participant.leaveTime = new Date();
+      }
+
+      // Count only humans currently in the channel.
       const leftChannel = oldState.channel;
+
       const humansRemaining = leftChannel
-        ? [...leftChannel.members.values()].filter(m => !m.user.bot).length
-        : session.participants.size;
+        ? [...leftChannel.members.values()]
+            .filter(m => !m.user.bot).length
+        : [...session.participants.values()]
+            .filter(p => !p.leaveTime).length;
 
       if (humansRemaining === 0) {
         activeSessions.delete(leftChannelId);
