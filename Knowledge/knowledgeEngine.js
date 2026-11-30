@@ -45,3 +45,25 @@ export async function retrieveKnowledge(knowledgeId) {
 export async function getLearningQueue(limit = 10) {
   return getPendingClaims(limit);
 }
+
+export {
+  registerEvidence,
+  getClaimEvidence
+} from "./evidenceManager.js";
+
+export {
+  validateKnowledge,
+  evaluateEvidence
+} from "./knowledgeValidator.js";
+
+export {
+  promoteKnowledge
+} from "./knowledgeRevision.js";
+
+export {
+  getPendingLearningTasks,
+  processLearningQueue
+} from "./knowledgeLearningQueue.js";
+
+
+
