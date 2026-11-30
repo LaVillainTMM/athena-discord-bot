@@ -3002,6 +3002,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 
 /* ---------------- READY ---------------- */
 client.once(Events.ClientReady, async () => {
+    startKnowledgeSyncWorker();
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
