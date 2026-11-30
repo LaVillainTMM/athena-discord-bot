@@ -986,22 +986,36 @@ async function getAthenaResponse(
 ) {
   console.log(`[Athena] Processing message from ${athenaUserId}: "${content.substring(0, 50)}..."`);
 
-if (
-  options.voice &&
-  process.env.ATHENA_FAST_VOICE === "true" &&
-  isFastVoiceRequest(content)
-) {
-  try {
-    console.log(
-      "[VoiceRouter] Fast conversation selected"
-    );
+  const intelligenceRoute =
+    classifyIntelligenceRequest(content);
 
-    return await getFastVoiceResponse(
-      content,
-      athenaUserId,
-      discordUserId,
-      options
-    );
+  if (
+    options.voice &&
+    process.env.ATHENA_FAST_VOICE === "true" &&
+    intelligenceRoute.mode === "fast" &&
+    (
+      !intelligenceRoute.requiresEvidence ||
+      (
+        process.env.ATHENA_UNIFIED_KNOWLEDGE === "true" &&
+        process.env.ATHENA_FAST_FACTUAL === "true"
+      )
+    )
+  ) {
+    try {
+      console.log(
+        "[IntelligenceRouter]",
+        JSON.stringify(intelligenceRoute)
+      );
+
+      return await getFastVoiceResponse(
+        content,
+        athenaUserId,
+        discordUserId,
+        {
+          ...options,
+          intelligenceRoute
+        }
+      );
 
   } catch (error) {
     console.warn(
