@@ -725,8 +725,27 @@ console.log(
 }
 
     const data = await res.json();
-    const transcript = data.text?.trim() || null;
+let transcript = data.text?.trim() || null;
 
+if (transcript) {
+  const normalized = transcript
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, "")
+    .trim();
+
+  const repeatedFragment =
+    /^(you|bye|uh|um|hmm){2,}$/
+      .test(normalized);
+
+  if (repeatedFragment) {
+    console.log(
+      "[VoiceTranscription] Repeated fragment rejected"
+    );
+
+    transcript = null;
+  }
+}
 if (transcript) {
   console.log("[VoiceListen] Transcription successful");
 } else {
