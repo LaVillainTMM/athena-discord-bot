@@ -72,3 +72,22 @@ export {
   getPendingLearningTasks,
   processLearningQueue
 } from "./knowledgeLearningQueue.js";
+
+export {
+  RELATIONSHIP_TYPES,
+  normalizeRelationshipType,
+  createRelationship
+} from "./knowledgeRelationships.js";
+
+export {
+  registerKnowledgeRelationship,
+  refreshRelationshipVerification,
+  getKnowledgeRelationships
+} from "./knowledgeGraph.js";
+
+export {
+  KNOWLEDGE_TAXONOMY,
+  getAllSubjects,
+  getSubjectDomains,
+  getSubjectHierarchy
+} from "./knowledgeTaxonomy.js";
