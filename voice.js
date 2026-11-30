@@ -914,13 +914,10 @@ console.log(
   `Result: ${transcript ? "success" : "empty"}`
 );
 
-    /* Store in Firebase — include sessionId so fingerprints link to the session */
-    void storeVoiceLog(userId, user, guild, {
-      durationMs,
-      transcript,
-      sampleSizeBytes: pcmBuffer.length,
-      sessionId: sessionId || null,
-    });
+        // Background audio is processed temporarily.
+    // Do not persist unrelated or empty transcripts.
+    // Accepted conversations use Athena's normal
+    // conversation memory pipeline.
 
     /* Active-listen — hand the transcript to bot.js so it can decide whether
        Athena should speak back. Fire-and-forget; failures must not block the
