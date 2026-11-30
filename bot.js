@@ -3166,9 +3166,9 @@ if (backgroundTasksEnabled) {
     }
   }
 
-  /* 2. Load knowledge base */
-  const knowledge = await getKnowledgeBase();
-  console.log(`[Athena] Loaded ${knowledge.length} knowledge entries`);
+    console.log(
+    "[Athena] Knowledge retrieval configured for on-demand access."
+  );
 
   /* 3. Start autonomous knowledge learning (every 60 seconds) */
   startKnowledgeLearning();
