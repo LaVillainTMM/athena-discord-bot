@@ -954,6 +954,41 @@ async function getAthenaResponse(
 ) {
   console.log(`[Athena] Processing message from ${athenaUserId}: "${content.substring(0, 50)}..."`);
 
+if (
+  options.voice &&
+  process.env.ATHENA_FAST_VOICE === "true" &&
+  isFastVoiceRequest(content)
+) {
+  try {
+    console.log(
+      "[VoiceRouter] Fast conversation selected"
+    );
+
+    return await getFastVoiceResponse(
+      content,
+      athenaUserId,
+      discordUserId,
+      options
+    );
+
+  } catch (error) {
+    console.warn(
+      "[FastVoice] Fast pathway failed; using cognitive engine",
+      error.status || "Unknown status"
+    );
+
+    if (options.isCurrent && !options.isCurrent()) {
+      return "";
+    }
+  }
+}
+
+if (options.voice) {
+  console.log(
+    "[VoiceRouter] Full cognitive engine selected"
+  );
+}
+  
   /* detect if this is a history/summary request before fetching context */
   /* use guild from message, or fall back to primary guild (for DMs) */
   const effectiveGuildId = guild?.id || primaryGuildId;
