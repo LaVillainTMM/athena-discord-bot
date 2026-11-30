@@ -1366,15 +1366,30 @@ async function handleVoiceTranscript({
     return;
   }
 
-  // Reject common transcription artifacts
-  // unless Athena was explicitly addressed.
-  if (
-    !addressed &&
-    /^(bye|bye bye|thank you|thanks for watching|thank you very much)$/
-      .test(normalized)
-  ) {
-    return;
-  }
+  // Reject common transcription artifacts.
+const compactText = normalized.replace(/\s+/g, "");
+
+const likelyArtifact =
+  /^(bye)+$/.test(compactText) ||
+  /^(you)+$/.test(compactText) ||
+  /^(thankyou)+$/.test(compactText) ||
+  /^(thanksforwatching)+$/.test(compactText) ||
+  /^(thankyouverymuch)+$/.test(compactText);
+
+if (!addressed && likelyArtifact) {
+  console.log(
+    "[VoiceConversation] Transcription artifact ignored"
+  );
+  return;
+}
+
+// Protect an accepted question from unrelated speech.
+if (state.busy) {
+  console.log(
+    "[VoiceConversation] Active response protected"
+  );
+  return;
+}
 
   // Remove expired duplicate records.
   for (const [key, time] of state.recentInputs) {
