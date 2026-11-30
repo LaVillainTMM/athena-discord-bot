@@ -103,19 +103,28 @@ export async function promoteKnowledge(
       });
     }
 
-    searchTerms: buildKnowledgeSearchTerms({
-  title: claim.title,
-  content: claim.claim,
-  subject: claim.subject,
-  category: claim.category,
-  domains: claim.domains || [],
-  subjects: claim.subjects || [],
-  concepts: claim.concepts || []
-}),
+        tx.set(knowledgeRef, {
+      knowledgeId,
+      title: claim.title,
+      claim: claim.claim,
+      content: claim.claim,
+      subject: claim.subject,
+      category: claim.category,
+      domains: claim.domains || [],
+      subjects: claim.subjects || [claim.subject],
+      concepts: claim.concepts || [],
+      source: claim.source,
 
-cacheEligible: true,
-syncStatus: "pending",
-source: claim.source,
+      searchTerms: buildKnowledgeSearchTerms({
+        title: claim.title,
+        content: claim.claim,
+        subject: claim.subject,
+        category: claim.category,
+        domains: claim.domains || [],
+        subjects: claim.subjects || [],
+        concepts: claim.concepts || []
+      }),
+
       classification,
       verified: true,
       verificationStatus: "verified",
@@ -131,7 +140,6 @@ source: claim.source,
       updatedAt: timestamp,
       verifiedAt: timestamp
     });
-
     tx.update(claimRef, {
       verified: true,
       verificationStatus: "verified",
