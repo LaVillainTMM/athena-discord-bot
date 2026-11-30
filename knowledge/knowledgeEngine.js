@@ -139,3 +139,8 @@ export {
   retrieveVerifiedEvidence,
   getUnifiedKnowledgeContext
 } from "./knowledgeContext.js";
+export {
+  shouldRetrieveKnowledge,
+  retrieveCognitiveKnowledge,
+  buildCognitiveKnowledgeBlock
+} from "./knowledgeBridge.js";
