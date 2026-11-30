@@ -1,0 +1,31 @@
+# Node dependencies
+node_modules/
+
+# Environment credentials
+.env
+.env.*
+!.env.example
+
+# Firebase credentials
+serviceAccountKey.json
+firebase-service-account.json
+*-firebase-adminsdk-*.json
+
+# Logs
+*.log
+npm-debug.log*
+
+# Temporary files
+*.tmp
+*.bak
+
+# Audio recordings
+*.wav
+*.pcm
+*.mp3
+*.ogg
+
+# Local development
+.vscode/
+.DS_Store
+Thumbs.db
