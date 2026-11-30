@@ -33,6 +33,9 @@ export async function registerClaim({
   claim,
   subject = "Unclassified",
   category = "General",
+  domains = [],
+  subjects = [],
+  concepts = [],
   source = "unknown",
   evidence = []
 }) {
