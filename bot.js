@@ -1399,9 +1399,9 @@ async function handleVoiceTranscript({
 
   state.recentInputs.set(inputKey, now);
 
-  state.activeUser = userId;
-  state.activeUntil = now + VOICE_FOLLOWUP_MS;
-
+  // Follow-up access opens only after completed playback.
+state.activeUser = null;
+state.activeUntil = 0;
   state.pending = {
     user,
     userId,
