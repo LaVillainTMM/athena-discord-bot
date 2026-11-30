@@ -206,7 +206,6 @@ export async function getSynchronizedKnowledge(
 
       return {
         ...authoritative,
-        ...cached,
         retrievalSource: "realtime_database"
       };
     }
