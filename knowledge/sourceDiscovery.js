@@ -1,1 +1,402 @@
+import {
+  DISCOVERY_LIMITS,
+  buildSourceCandidate,
+  deduplicateSources
+} from "./sourceDiscoveryPolicy.js";
 
+const ALLOWED_HOSTS = new Set([
+  "api.crossref.org",
+  "eutils.ncbi.nlm.nih.gov"
+]);
+
+function validateQuery(value) {
+  if (typeof value !== "string") {
+    throw new Error(
+      "Research query must be a string"
+    );
+  }
+
+  const query = value
+    .normalize("NFKC")
+    .trim();
+
+  if (
+    !query ||
+    query.length >
+      DISCOVERY_LIMITS.maxQueryLength
+  ) {
+    throw new Error(
+      "Invalid research query"
+    );
+  }
+
+  return query;
+}
+
+function normalizeLimit(value) {
+  return Math.max(
+    1,
+    Math.min(
+      DISCOVERY_LIMITS.maxResults,
+      Math.floor(Number(value) || 5)
+    )
+  );
+}
+
+async function fetchResearchJSON(url) {
+  const target = new URL(url);
+
+  if (
+    target.protocol !== "https:" ||
+    !ALLOWED_HOSTS.has(target.hostname) ||
+    target.username ||
+    target.password ||
+    target.port
+  ) {
+    throw new Error(
+      "Research endpoint not permitted"
+    );
+  }
+
+  const response = await fetch(
+    target,
+    {
+      method: "GET",
+
+      redirect: "error",
+
+      signal: AbortSignal.timeout(
+        DISCOVERY_LIMITS.timeoutMs
+      ),
+
+      headers: {
+        Accept: "application/json",
+        "User-Agent":
+          "AthenaAI-Research/1.0"
+      }
+    }
+  );
+
+  if (!response.ok) {
+    await response.body?.cancel();
+
+    throw new Error(
+      `Research HTTP ${response.status}`
+    );
+  }
+
+  const reader =
+    response.body.getReader();
+
+  const chunks = [];
+
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } =
+        await reader.read();
+
+      if (done) break;
+
+      totalBytes += value.byteLength;
+
+      if (
+        totalBytes >
+        DISCOVERY_LIMITS.maxResponseBytes
+      ) {
+        await reader.cancel();
+
+        throw new Error(
+          "Research response too large"
+        );
+      }
+
+      chunks.push(Buffer.from(value));
+    }
+
+  } finally {
+    reader.releaseLock();
+  }
+
+  return JSON.parse(
+    Buffer.concat(chunks)
+      .toString("utf8")
+  );
+}
+
+export async function discoverCrossrefSources(
+  query,
+  limit = 5
+) {
+  const url = new URL(
+    "https://api.crossref.org/works"
+  );
+
+  url.searchParams.set(
+    "query.bibliographic",
+    validateQuery(query)
+  );
+
+  url.searchParams.set(
+    "rows",
+    String(normalizeLimit(limit))
+  );
+
+  const email =
+    process.env.ATHENA_RESEARCH_EMAIL;
+
+  if (email) {
+    url.searchParams.set(
+      "mailto",
+      email
+    );
+  }
+
+  const data =
+    await fetchResearchJSON(url);
+
+  const candidates = [];
+
+  for (
+    const item of
+    data?.message?.items || []
+  ) {
+    try {
+      candidates.push(
+        buildSourceCandidate({
+          provider: "crossref",
+
+          title: item.title?.[0],
+
+          publisher: item.publisher,
+
+          url: item.URL,
+
+          doi: item.DOI,
+
+          publishedYear:
+            item.published?.["date-parts"]
+              ?.[0]?.[0],
+
+          publicationType: item.type
+        })
+      );
+
+    } catch {
+      // Skip malformed source metadata.
+    }
+  }
+
+  return deduplicateSources(
+    candidates,
+    limit
+  );
+}
+
+export async function discoverPubMedSources(
+  query,
+  limit = 5
+) {
+  const base =
+    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+
+  const searchURL = new URL(
+    "esearch.fcgi",
+    base
+  );
+
+  searchURL.searchParams.set(
+    "db",
+    "pubmed"
+  );
+
+  searchURL.searchParams.set(
+    "term",
+    validateQuery(query)
+  );
+
+  searchURL.searchParams.set(
+    "retmode",
+    "json"
+  );
+
+  searchURL.searchParams.set(
+    "retmax",
+    String(normalizeLimit(limit))
+  );
+
+  const search =
+    await fetchResearchJSON(searchURL);
+
+  const ids = (
+    search?.esearchresult?.idlist || []
+  )
+    .filter(id =>
+      /^\d+$/.test(String(id))
+    )
+    .slice(0, normalizeLimit(limit));
+
+  if (ids.length === 0) {
+    return [];
+  }
+
+  const summaryURL = new URL(
+    "esummary.fcgi",
+    base
+  );
+
+  summaryURL.searchParams.set(
+    "db",
+    "pubmed"
+  );
+
+  summaryURL.searchParams.set(
+    "id",
+    ids.join(",")
+  );
+
+  summaryURL.searchParams.set(
+    "retmode",
+    "json"
+  );
+
+  const data =
+    await fetchResearchJSON(summaryURL);
+
+  const candidates = [];
+
+  for (const id of ids) {
+    const item = data?.result?.[id];
+
+    if (!item) continue;
+
+    const doi = item.articleids
+      ?.find(entry =>
+        entry.idtype === "doi"
+      )?.value;
+
+    try {
+      candidates.push(
+        buildSourceCandidate({
+          provider: "pubmed",
+
+          title: item.title,
+
+          publisher:
+            item.fulljournalname ||
+            item.source,
+
+          url:
+            `https://pubmed.ncbi.nlm.nih.gov/${id}/`,
+
+          doi,
+
+          publishedYear:
+            String(item.pubdate || "")
+              .match(/\b\d{4}\b/)?.[0],
+
+          publicationType:
+            item.pubtype?.[0]
+        })
+      );
+
+    } catch {
+      // Skip malformed source metadata.
+    }
+  }
+
+  return deduplicateSources(
+    candidates,
+    limit
+  );
+}
+
+export async function discoverResearchSources(
+  task
+) {
+  if (
+    process.env.ATHENA_SOURCE_DISCOVERY
+      !== "true"
+  ) {
+    return {
+      status: "disabled",
+      sources: []
+    };
+  }
+
+  if (
+    !task ||
+    task.knowledgeScope !== "general" ||
+    task.status !== "pending" ||
+    task.origin !== "authorized_manual"
+  ) {
+    throw new Error(
+      "Research task not eligible"
+    );
+  }
+
+  const query =
+    validateQuery(task.topic);
+
+  const limit =
+    normalizeLimit(task.maxSources);
+
+  const biomedical =
+    /\b(medicine|biology|neuroscience|health|biochemistry|pharmacology)\b/i
+      .test(task.subject || "");
+
+  const providers = biomedical
+    ? [
+        ["crossref", discoverCrossrefSources],
+        ["pubmed", discoverPubMedSources]
+      ]
+    : [
+        ["crossref", discoverCrossrefSources]
+      ];
+
+  const sources = [];
+  const failures = [];
+
+  for (const [name, discover] of providers) {
+    try {
+      sources.push(
+        ...await discover(query, limit)
+      );
+
+    } catch (error) {
+      failures.push(name);
+
+      console.warn(
+        "[SourceDiscovery] Provider failed:",
+        name,
+        error.message
+      );
+    }
+  }
+
+  const uniqueSources =
+    deduplicateSources(sources, limit);
+
+  const status =
+    uniqueSources.length > 0
+      ? "discovered"
+      : failures.length > 0
+        ? "unavailable"
+        : "no_sources";
+
+  console.log(
+    "[SourceDiscovery]",
+    JSON.stringify({
+      status,
+      sourceCount: uniqueSources.length,
+      failedProviders: failures
+    })
+  );
+
+  return {
+    status,
+    sources: uniqueSources,
+    failedProviders: failures
+  };
+}
