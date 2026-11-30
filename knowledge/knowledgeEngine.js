@@ -162,3 +162,22 @@ export {
   getPendingResearchTasks,
   cancelResearchTask
 } from "./knowledgeAcquisition.js";
+export {
+  SOURCE_PROVIDERS,
+  DISCOVERY_LIMITS,
+  normalizeDOI,
+  normalizeSourceURL,
+  createSourceId,
+  buildSourceCandidate,
+  deduplicateSources
+} from "./sourceDiscoveryPolicy.js";
+
+export {
+  discoverCrossrefSources,
+  discoverPubMedSources,
+  discoverResearchSources
+} from "./sourceDiscovery.js";
+
+export {
+  discoverAuthorizedTask
+} from "./sourceDiscoveryRepository.js";
