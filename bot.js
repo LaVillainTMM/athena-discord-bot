@@ -1067,9 +1067,10 @@ if (options.voice) {
   }
 
   const liveContext = buildLiveContext();
-  const knowledgeBlock = knowledgeEntries.length > 0
-    ? `[KNOWLEDGE BASE — ${knowledgeEntries.length} entries]\n${knowledgeEntries.slice(0, 20).join("\n")}\n[END KNOWLEDGE BASE]\n\n`
-    : "";
+    const knowledgeBlock =
+    buildCognitiveKnowledgeBlock(
+      knowledgeResult
+    );
 
   /* ── Live weather lookup ──────────────────────────────────────────────────
      If the user asked about weather, fetch real-time data and inject it as a
