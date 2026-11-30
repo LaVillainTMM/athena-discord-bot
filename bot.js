@@ -854,7 +854,6 @@ function isFastVoiceRequest(content) {
   return /^(hello|hi|hey|good morning|good evening|good night|how are you|how are you doing|how is it going|can you hear me|are you there|are you listening|tell me a joke|what is your name|what's your name)$/
     .test(text);
 }
-}
 
 async function getFastVoiceResponse(
   content,
