@@ -118,10 +118,13 @@ export async function retrieveVerifiedEvidence(
     record.knowledgeId
   );
 
-  if (
+    if (
     !latest ||
     !isSearchableKnowledge(latest) ||
+    latest.knowledgeScope !== "general" ||
+    latest.sharedRetrievalAllowed !== true ||
     latest.revision !== record.revision ||
+    latest.classification !== record.classification ||
     latest.content !== record.content
   ) {
     return {
