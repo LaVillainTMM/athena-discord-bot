@@ -127,3 +127,15 @@ export {
 export {
   searchKnowledge
 } from "./knowledgeSearch.js";
+export {
+  isUsableEvidence,
+  buildEvidenceCitation,
+  buildKnowledgeContextEntry,
+  formatKnowledgeContext,
+  KNOWLEDGE_CONTEXT_INSTRUCTIONS
+} from "./knowledgeContextPolicy.js";
+
+export {
+  retrieveVerifiedEvidence,
+  getUnifiedKnowledgeContext
+} from "./knowledgeContext.js";
