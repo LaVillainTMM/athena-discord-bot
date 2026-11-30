@@ -1,4 +1,8 @@
 import {
+  retrieveCognitiveKnowledge,
+  buildCognitiveKnowledgeBlock
+} from "./knowledge/knowledgeBridge.js";
+import {
   startKnowledgeSyncWorker
 } from "./knowledge/knowledgeSyncWorker.js";
 import {
