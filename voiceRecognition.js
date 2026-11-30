@@ -411,8 +411,12 @@ export async function finalizeVoiceSession(session) {
       totalSessions: admin.firestore.FieldValue.increment(1),
       lastVoiceActivity: now,
       communicationStyle: p.communicationStyle || admin.firestore.FieldValue.delete(),
-      knownVoiceContacts: admin.firestore.FieldValue.arrayUnion(...contacts),
-      sessionHistory: admin.firestore.FieldValue.arrayUnion(sessionSummary),
+      ...(contacts.length > 0
+  ? {
+      knownVoiceContacts:
+        admin.firestore.FieldValue.arrayUnion(...contacts)
+    }
+  : {}),      sessionHistory: admin.firestore.FieldValue.arrayUnion(sessionSummary),
       "cumulativeStyle.sessionCount": admin.firestore.FieldValue.increment(1),
       "cumulativeStyle.lastAnalyzed": now,
       updatedAt: now,
