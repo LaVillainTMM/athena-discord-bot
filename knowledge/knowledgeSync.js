@@ -89,9 +89,21 @@ export async function synchronizeKnowledgeRecord(
 
       const current = latest.data();
 
-      if (
+            if (
         !isCacheEligible(current) ||
         current.revision !== record.revision
+      ) {
+        return false;
+      }
+
+      const latestPayload = buildCacheRecord(
+        knowledgeId,
+        current
+      );
+
+      if (
+        latestPayload.integrityHash !==
+        payload.integrityHash
       ) {
         return false;
       }
