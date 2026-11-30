@@ -1406,7 +1406,7 @@ const voiceTurns = new Map();
 const VOICE_NAME_RX =
   /\b(athena|atina|athina|athene)\b/i;
 
-const VOICE_FOLLOWUP_MS = 8000;
+const VOICE_FOLLOWUP_MS = 15000;
 const VOICE_DUPLICATE_MS = 15000;
 const VOICE_MAX_QUEUE_AGE_MS = 15000;
 
