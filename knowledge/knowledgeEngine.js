@@ -144,3 +144,7 @@ export {
   retrieveCognitiveKnowledge,
   buildCognitiveKnowledgeBlock
 } from "./knowledgeBridge.js";
+export {
+  classifyIntelligenceRequest,
+  assessFastKnowledge
+} from "./intelligenceRoutingPolicy.js";
