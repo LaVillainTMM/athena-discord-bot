@@ -1,3 +1,6 @@
+import {
+  buildKnowledgeSearchTerms
+} from "./knowledgeSearchPolicy.js";
 import { admin, firestore } from "../firebase.js";
 import { COLLECTIONS } from "./knowledgeRepository.js";
 import { evaluateEvidence } from "./knowledgeValidator.js";
