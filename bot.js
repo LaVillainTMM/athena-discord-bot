@@ -83,7 +83,13 @@ const NATION_ROLES = ["SleeperZ", "ESpireZ", "BoroZ", "PsycZ"];
 
 /* Primary guild ID — set on ready, used for DM history queries */
 let primaryGuildId = process.env.PRIMARY_GUILD_ID || null;
-
+  if (
+    text.length === 0 &&
+    /\b(athena|atina|athina|athene)\b/i
+      .test(String(content || ""))
+  ) {
+    return true;
+  }
 /* ── Voice session tracking (in-memory)
    channelId → { sessionId, guildId, guildName, channelId, channelName,
                  startTime, participants: Map<discordId, participant> }
