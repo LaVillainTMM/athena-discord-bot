@@ -148,3 +148,17 @@ export {
   classifyIntelligenceRequest,
   assessFastKnowledge
 } from "./intelligenceRoutingPolicy.js";
+export {
+  ACQUISITION_ORIGINS,
+  ACQUISITION_PRIORITIES,
+  ACQUISITION_LIMITS,
+  normalizeResearchTopic,
+  createResearchTaskId,
+  buildAcquisitionTask
+} from "./knowledgeAcquisitionPolicy.js";
+
+export {
+  enqueueResearchTask,
+  getPendingResearchTasks,
+  cancelResearchTask
+} from "./knowledgeAcquisition.js";
