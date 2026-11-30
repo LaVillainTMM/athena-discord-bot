@@ -838,7 +838,7 @@ client.on(Events.GuildMemberAdd, async member => {
 });
 
 /* ---------------- FAST VOICE ENGINE ---------------- */
-function isFastVoiceRequest(content) {
+
   const text = String(content || "")
     .normalize("NFKC")
     .toLowerCase()
