@@ -9,7 +9,6 @@ import {
 } from "./knowledgeClassifier.js";
 
 export async function learnKnowledge({
-export async function learnKnowledge({
   title,
   content,
   subject,
@@ -46,6 +45,8 @@ export async function learnKnowledge({
 
   return result;
 }
+
+export async function retrieveKnowledge(knowledgeId) {
   return getKnowledgeRecord(knowledgeId);
 }
 
@@ -71,6 +72,3 @@ export {
   getPendingLearningTasks,
   processLearningQueue
 } from "./knowledgeLearningQueue.js";
-
-
-
