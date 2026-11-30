@@ -76,8 +76,24 @@ export async function registerClaim({
       title: String(title || claim).slice(0, 250),
       claim: claim.trim(),
       subject,
-      category,
-      source: String(source).slice(0, 10000),
+category,
+
+domains: Array.isArray(domains)
+  ? domains.filter(x => typeof x === "string")
+      .slice(0, 20)
+  : [],
+
+subjects: Array.isArray(subjects)
+  ? subjects.filter(x => typeof x === "string")
+      .slice(0, 20)
+  : [],
+
+concepts: Array.isArray(concepts)
+  ? concepts.filter(x => typeof x === "string")
+      .slice(0, 30)
+  : [],
+
+source: String(source).slice(0, 10000),
       evidenceCandidates: Array.isArray(evidence)
         ? evidence.filter(e => typeof e === "string")
             .slice(0, 20)
