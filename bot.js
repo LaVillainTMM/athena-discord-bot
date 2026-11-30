@@ -1,4 +1,8 @@
 import {
+  classifyIntelligenceRequest,
+  assessFastKnowledge
+} from "./knowledge/intelligenceRoutingPolicy.js";
+import {
   retrieveCognitiveKnowledge,
   buildCognitiveKnowledgeBlock
 } from "./knowledge/knowledgeBridge.js";
