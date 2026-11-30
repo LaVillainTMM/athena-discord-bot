@@ -181,3 +181,17 @@ export {
 export {
   discoverAuthorizedTask
 } from "./sourceDiscoveryRepository.js";
+export {
+  INSPECTION_LIMITS,
+  SOURCE_CONTENT_TYPES,
+  PROPOSED_RELATIONS,
+  hashSourceContent,
+  buildSourceSnapshot,
+  validateSourceSnapshot,
+  buildClaimCandidate
+} from "./evidenceInspectionPolicy.js";
+
+export {
+  registerSourceSnapshot,
+  registerExtractedClaims
+} from "./evidenceInspection.js";
