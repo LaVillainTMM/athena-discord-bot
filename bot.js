@@ -907,6 +907,30 @@ async function getFastVoiceResponse(
       )
     ]);
 
+    const routing =
+    options.intelligenceRoute ||
+    classifyIntelligenceRequest(content);
+
+  const assessment =
+    assessFastKnowledge(
+      routing,
+      knowledgeResult
+    );
+
+  if (assessment.escalate) {
+    console.log(
+      "[IntelligenceRouter] Escalating:",
+      assessment.reason
+    );
+
+    const error = new Error(
+      assessment.reason
+    );
+
+    error.status = "KNOWLEDGE_ESCALATION";
+
+    throw error;
+  }
   console.log(
     `[FastVoice] Memory retrieval: ${
       Date.now() - memoryStartedAt
