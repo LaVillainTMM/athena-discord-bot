@@ -115,3 +115,15 @@ export {
   stopKnowledgeSyncWorker,
   getKnowledgeSyncStatus
 } from "./knowledgeSyncWorker.js";
+export {
+  normalizeSearchText,
+  tokenizeKnowledgeText,
+  isSearchableKnowledge,
+  buildKnowledgeSearchTerms,
+  scoreKnowledgeRelevance,
+  rankKnowledgeRecords
+} from "./knowledgeSearchPolicy.js";
+
+export {
+  searchKnowledge
+} from "./knowledgeSearch.js";
