@@ -1,4 +1,7 @@
 import {
+  startKnowledgeSyncWorker
+} from "./knowledge/knowledgeSyncWorker.js";
+import {
   startRealtimeStatus
 } from "./core/realtimeStatus.js";
 import { startAthenaAPI } from "./api/server.js";
