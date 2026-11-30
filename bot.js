@@ -843,29 +843,7 @@ client.on(Events.GuildMemberAdd, async member => {
 
 /* ---------------- FAST VOICE ENGINE ---------------- */
 
-  const text = String(content || "")
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(
-      /\b(athena|atina|athina|athene)\b/gi,
-      ""
-    )
-    .replace(/[’‘]/g, "'")
-    .replace(/[,\s]+/g, " ")
-    .replace(/^[\s?!.]+|[\s?!.]+$/g, "")
-    .trim();
-
-  if (
-    text.length === 0 &&
-    /\b(athena|atina|athina|athene)\b/i
-      .test(String(content || ""))
-  ) {
-    return true;
-  }
-
-  return /^(hello|hi|hey|good morning|good evening|good night|how are you|how are you doing|how is it going|can you hear me|are you there|are you listening|tell me a joke|what is your name|what's your name)$/
-    .test(text);
-}
+  
 
 async function getFastVoiceResponse(
   content,
