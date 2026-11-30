@@ -835,13 +835,18 @@ client.on(Events.GuildMemberAdd, async member => {
 
 function isFastVoiceRequest(content) {
   const text = String(content || "")
-    .replace(/\b(athena|atina|athina|athene)\b/gi, "")
-    .replace(/^[,\s]+/, "")
-    .trim()
-    .toLowerCase();
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(
+      /\b(athena|atina|athina|athene)\b/gi,
+      ""
+    )
+    .replace(/[’‘]/g, "'")
+    .replace(/[,\s]+/g, " ")
+    .replace(/^[\s?!.]+|[\s?!.]+$/g, "")
+    .trim();
 
-  // Initially route only recognizable casual requests.
-  return /^(hello|hi|hey|good morning|good evening|how are you|how are you doing|how is it going|can you hear me|are you there|are you listening|tell me a joke|what is your name|what's your name)[?!.]*$/
+  return /^(hello|hi|hey|good morning|good evening|good night|how are you|how are you doing|how is it going|can you hear me|are you there|are you listening|tell me a joke|what is your name|what's your name)$/
     .test(text);
 }
 
