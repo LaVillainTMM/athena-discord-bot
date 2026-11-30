@@ -679,8 +679,8 @@ async function transcribeWithWhisper(mp3FilePath) {
     const audioBlob = new Blob([audioBytes], { type: "audio/mpeg" });
 
     const transcriptionModel =
-  process.env.ATHENA_TRANSCRIPTION_MODEL ||
-  "whisper-1";
+  process.env.ATHENA_TRANSCRIPTION_MODEL?.trim() ||
+  "gpt-4o-mini-transcribe";
 
 const form = new FormData();
 
