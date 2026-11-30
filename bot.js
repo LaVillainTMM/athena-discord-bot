@@ -919,8 +919,14 @@ async function getFastVoiceResponse(
     history: context
   });
 
-  const result = await chat.sendMessage(content);
+    const knowledgeBlock =
+    buildCognitiveKnowledgeBlock(
+      knowledgeResult
+    );
 
+  const result = await chat.sendMessage(
+    knowledgeBlock + content
+  );
   const reply = result.response.text()?.trim();
 
   console.log(
