@@ -103,16 +103,18 @@ export async function promoteKnowledge(
       });
     }
 
-    tx.set(knowledgeRef, {
-      knowledgeId,
-      title: claim.title,
-      claim: claim.claim,
-      content: claim.claim,
-      subject: claim.subject,
-category: claim.category,
-domains: claim.domains || [],
-subjects: claim.subjects || [claim.subject],
-concepts: claim.concepts || [],
+    searchTerms: buildKnowledgeSearchTerms({
+  title: claim.title,
+  content: claim.claim,
+  subject: claim.subject,
+  category: claim.category,
+  domains: claim.domains || [],
+  subjects: claim.subjects || [],
+  concepts: claim.concepts || []
+}),
+
+cacheEligible: true,
+syncStatus: "pending",
 source: claim.source,
       classification,
       verified: true,
