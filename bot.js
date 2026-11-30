@@ -30,7 +30,9 @@ import {
 import runQuiz, { isInActiveQuiz } from "./quiz/quizRunner.js";
 import assignRole from "./quiz/roleAssigner.js";
 import { scheduleWeeklyReminders, hasCompletedQuiz, sendWeeklyQuizReminders } from "./lib/quizReminder.js";
-import { getKnowledgeBase, startKnowledgeLearning } from "./knowledgeAPI.js";
+import {
+  startKnowledgeLearning
+} from "./knowledgeAPI.js";
 import {
   storeDiscordMessage,
   backfillDiscordHistory,
