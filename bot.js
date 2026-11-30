@@ -831,6 +831,118 @@ client.on(Events.GuildMemberAdd, async member => {
   }
 });
 
+/* ---------------- FAST VOICE ENGINE ---------------- */
+
+function isFastVoiceRequest(content) {
+  const text = String(content || "")
+    .replace(/\b(athena|atina|athina|athene)\b/gi, "")
+    .replace(/^[,\s]+/, "")
+    .trim()
+    .toLowerCase();
+
+  // Initially route only recognizable casual requests.
+  return /^(hello|hi|hey|good morning|good evening|how are you|how are you doing|how is it going|can you hear me|are you there|are you listening|tell me a joke|what is your name|what's your name)[?!.]*$/
+    .test(text);
+}
+
+async function getFastVoiceResponse(
+  content,
+  athenaUserId,
+  discordUserId,
+  options = {}
+) {
+  const startedAt = Date.now();
+
+  if (options.isCurrent && !options.isCurrent()) {
+    return "";
+  }
+
+  const modelName =
+    process.env.GEMINI_FAST_MODEL ||
+    process.env.GEMINI_MODEL ||
+    "gemini-3.1-pro-preview";
+
+  const fastModel = genAI.getGenerativeModel({
+    model: modelName,
+
+    systemInstruction:
+      ATHENA_SYSTEM_PROMPT +
+      "\nRespond naturally in one or two short spoken sentences." +
+      "\nDo not invent memories, current facts or completed actions.",
+
+    generationConfig: {
+      maxOutputTokens: 512
+    }
+  });
+
+  const memoryStartedAt = Date.now();
+
+  const history = await loadConversation(
+    athenaUserId
+  ).catch(() => []);
+
+  console.log(
+    `[FastVoice] Memory retrieval: ${
+      Date.now() - memoryStartedAt
+    }ms`
+  );
+
+  if (options.isCurrent && !options.isCurrent()) {
+    return "";
+  }
+
+  const recentHistory = history.slice(-4);
+
+  const context = recentHistory.map(entry => ({
+    role: entry.role,
+    parts: [{
+      text: String(entry.content || "").slice(0, 1000)
+    }]
+  }));
+
+  const modelStartedAt = Date.now();
+
+  const chat = fastModel.startChat({
+    history: context
+  });
+
+  const result = await chat.sendMessage(content);
+
+  const reply = result.response.text()?.trim();
+
+  console.log(
+    `[FastVoice] Model generation: ${
+      Date.now() - modelStartedAt
+    }ms`
+  );
+
+  if (!reply) {
+    throw new Error("Fast model returned empty response");
+  }
+
+  if (options.isCurrent && !options.isCurrent()) {
+    return "";
+  }
+
+  // Persist memory without delaying speech synthesis.
+  void saveMessage(
+    athenaUserId,
+    discordUserId,
+    content,
+    reply
+  ).catch(() => {
+    console.warn("[FastVoice] Memory persistence failed");
+  });
+
+  console.log(
+    `[FastVoice] Total processing: ${
+      Date.now() - startedAt
+    }ms`
+  );
+
+  return reply;
+          }
+
 /* ---------------- AI RESPONSE ---------------- */
 async function getAthenaResponse(
   content,
