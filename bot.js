@@ -1335,9 +1335,11 @@ async function handleVoiceTranscript({
 
   const now = Date.now();
 
-  const followup =
-    state.activeUser === userId &&
-    now < state.activeUntil;
+const followup =
+  humans === 1 &&
+  !state.busy &&
+  state.activeUser === userId &&
+  now < state.activeUntil;
 
   const stopCommand =
     /^(athena stop|athena be quiet|stop|be quiet|stop talking)$/
