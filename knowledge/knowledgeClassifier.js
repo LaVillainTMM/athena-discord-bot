@@ -1,30 +1,10 @@
-export const KNOWLEDGE_SUBJECTS = Object.freeze([
-  "Astronomy",
-  "Biology",
-  "Chemistry",
-  "Computer Science",
-  "Earth Science",
-  "Economics",
-  "Education",
-  "Engineering",
-  "Environmental Science",
-  "Geography",
-  "History",
-  "Languages",
-  "Law",
-  "Mathematics",
-  "Medicine",
-  "Music",
-  "Neuroscience",
-  "Philosophy",
-  "Physics",
-  "Political Science",
-  "Psychology",
-  "Religion",
-  "Sociology",
-  "Technology",
-  "Unclassified"
-]);
+import {
+  getAllSubjects,
+  getSubjectHierarchy
+} from "./knowledgeTaxonomy.js";
+
+export const KNOWLEDGE_SUBJECTS =
+  Object.freeze(getAllSubjects());
 
 export const KNOWLEDGE_CLASSIFICATIONS =
   Object.freeze([
@@ -41,24 +21,46 @@ export const KNOWLEDGE_CLASSIFICATIONS =
   ]);
 
 export function normalizeSubject(subject) {
-  const input = String(subject || "")
-    .trim()
-    .toLowerCase();
-
-  return KNOWLEDGE_SUBJECTS.find(
-    item => item.toLowerCase() === input
-  ) || "Unclassified";
+  return getSubjectHierarchy(subject).subject;
 }
 
 export function classifyNewClaim({
   subject,
-  category
+  category,
+  relatedSubjects = [],
+  concepts = []
 } = {}) {
+
+  const hierarchy = getSubjectHierarchy(subject);
+
+  const subjects = [
+    ...new Set([
+      hierarchy.subject,
+      ...(Array.isArray(relatedSubjects)
+        ? relatedSubjects.map(normalizeSubject)
+        : [])
+    ])
+  ].slice(0, 20);
+
+  const normalizedConcepts = [
+    ...new Set(
+      (Array.isArray(concepts) ? concepts : [])
+        .filter(item => typeof item === "string")
+        .map(item => item.trim().slice(0, 150))
+        .filter(Boolean)
+    )
+  ].slice(0, 30);
+
   return {
-    subject: normalizeSubject(subject),
+    subject: hierarchy.subject,
+    domains: hierarchy.domains,
+    subjects,
+    concepts: normalizedConcepts,
+
     category: String(category || "General")
       .trim()
-      .slice(0, 150),
+      .slice(0, 150) || "General",
+
     classification: "unverified",
     verificationStatus: "pending",
     verified: false
