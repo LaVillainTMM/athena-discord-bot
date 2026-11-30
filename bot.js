@@ -890,9 +890,17 @@ async function getFastVoiceResponse(
 
   const memoryStartedAt = Date.now();
 
-  const history = await loadConversation(
-    athenaUserId
-  ).catch(() => []);
+    const [history, knowledgeResult] =
+    await Promise.all([
+      loadConversation(
+        athenaUserId
+      ).catch(() => []),
+
+      retrieveCognitiveKnowledge(
+        content,
+        { mode: "fast" }
+      )
+    ]);
 
   console.log(
     `[FastVoice] Memory retrieval: ${
