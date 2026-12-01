@@ -253,3 +253,8 @@ export {
   validateEvidenceReviewAudit,
   buildPromotionState
 } from "./knowledgePromotionPolicy.js";
+export {
+  isSharedKnowledgeAuthorized,
+  buildSharingApproval,
+  isEvidenceSharingAuthorized
+} from "./knowledgeSharingPolicy.js";
