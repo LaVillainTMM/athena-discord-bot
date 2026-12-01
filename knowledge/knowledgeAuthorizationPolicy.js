@@ -1,9 +1,18 @@
 export const REVIEW_ACTIONS = Object.freeze([
+
   "approve_source_processing",
+
   "approve_candidate_privacy",
+
   "review_evidence",
+
   "promote_knowledge",
-  "reassess_knowledge"
+
+  "reassess_knowledge",
+
+  "authorize_knowledge_sharing",
+
+  "revoke_knowledge_sharing"
 ]);
 
 export function parseAuthorizedUIDs(value) {
