@@ -246,3 +246,10 @@ export {
 export {
   reviewKnowledgeEvidence
 } from "./evidenceReview.js";
+export {
+  PROMOTION_CLASSIFICATIONS,
+  buildPromotionApproval,
+  validatePromotionClaim,
+  validateEvidenceReviewAudit,
+  buildPromotionState
+} from "./knowledgePromotionPolicy.js";
