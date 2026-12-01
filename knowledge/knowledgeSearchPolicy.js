@@ -52,22 +52,24 @@ export function tokenizeKnowledgeText(value) {
 }
 
 export function isSearchableKnowledge(record) {
+
   return Boolean(
-    record &&
-    record.verified === true &&
-    record.verificationStatus === "verified" &&
+
+    isSharedKnowledgeAuthorized(record) &&
+
     APPROVED_CLASSIFICATIONS.has(
       record.classification
     ) &&
-    Number.isSafeInteger(record.revision) &&
-    record.revision >= 1 &&
+
     typeof record.content === "string" &&
+
     record.content.trim().length > 0 &&
+
     Array.isArray(record.evidenceIds) &&
+
     record.evidenceIds.length > 0
   );
 }
-
 export function buildKnowledgeSearchTerms(record) {
   const fields = [
     record.title,
