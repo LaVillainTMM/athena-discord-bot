@@ -258,3 +258,17 @@ export {
   buildSharingApproval,
   isEvidenceSharingAuthorized
 } from "./knowledgeSharingPolicy.js";
+export {
+  sameEvidenceIds,
+  validateDistributionRecord,
+  validatePromotionAudit,
+  buildDistributionState,
+  buildEvidenceDistributionState,
+  buildRevocationApproval,
+  buildRevokedDistributionState
+} from "./knowledgeDistributionPolicy.js";
+
+export {
+  authorizeKnowledgeSharing,
+  revokeKnowledgeSharing
+} from "./knowledgeDistribution.js";
