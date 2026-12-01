@@ -26,6 +26,21 @@ const copper = {
   classification: "established_fact",
   verified: true,
   verificationStatus: "verified",
+    knowledgeScope: "general",
+
+  sharedRetrievalAllowed: true,
+
+  sharingReviewStatus: "approved",
+
+  approvalAuditId: "a".repeat(20),
+
+  sharingAuditId: "b".repeat(20),
+
+  evidenceRevision: 3,
+
+  sharedKnowledgeRevision: 1,
+
+  sharedEvidenceRevision: 3,
   evidenceIds: ["synthetic-evidence"],
   revision: 1
 };
