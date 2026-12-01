@@ -234,3 +234,15 @@ export {
   approveSourceProcessing,
   approveCandidatePrivacy
 } from "./knowledgeSourceApproval.js";
+export {
+  REVIEW_SOURCE_TYPES,
+  REVIEW_RELATIONS,
+  REVIEW_DECISIONS,
+  createIndependenceGroup,
+  buildEvidenceReview,
+  validateEvidenceProvenance
+} from "./evidenceReviewPolicy.js";
+
+export {
+  reviewKnowledgeEvidence
+} from "./evidenceReview.js";
