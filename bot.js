@@ -1550,6 +1550,7 @@ async function handleVoiceTranscript({
   const now = Date.now();
 
 const followup =
+  humans === 1 &&
   !state.busy &&
   state.activeUser === userId &&
   now < state.activeUntil;
