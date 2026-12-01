@@ -23,6 +23,21 @@ const record = {
   verified: true,
   verificationStatus: "verified",
   classification: "established_fact",
+    knowledgeScope: "general",
+
+  sharedRetrievalAllowed: true,
+
+  sharingReviewStatus: "approved",
+
+  approvalAuditId: "a".repeat(20),
+
+  sharingAuditId: "b".repeat(20),
+
+  evidenceRevision: 3,
+
+  sharedKnowledgeRevision: 1,
+
+  sharedEvidenceRevision: 3,
 
   cacheEligible: true,
   evidenceIds: ["synthetic-evidence"],
