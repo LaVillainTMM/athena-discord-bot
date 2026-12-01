@@ -1,3 +1,6 @@
+import {
+  isEvidenceSharingAuthorized
+} from "./knowledgeSharingPolicy.js";
 
 import {
   searchKnowledge
