@@ -1,5 +1,5 @@
 import {
-  jinVoiceChannel,
+  joinVoiceChannel,
   createAudioPlayer,
   createAudioResource,
   AudioPlayerStatus,
