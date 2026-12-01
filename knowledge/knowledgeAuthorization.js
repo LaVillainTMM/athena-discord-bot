@@ -1,1 +1,96 @@
 
+import {
+  admin
+} from "../firebase.js";
+
+import {
+  parseAuthorizedUIDs,
+  isAuthorizedReviewer,
+  validateReviewAction
+} from "./knowledgeAuthorizationPolicy.js";
+
+export async function requireKnowledgeReviewer(
+  idToken,
+  action
+) {
+
+  if (
+    process.env.ATHENA_KNOWLEDGE_APPROVAL
+      !== "true"
+  ) {
+
+    throw new Error(
+      "Knowledge approval disabled"
+    );
+  }
+
+  validateReviewAction(action);
+
+  if (
+    typeof idToken !== "string" ||
+
+    !idToken.trim() ||
+
+    idToken.length > 16000
+  ) {
+
+    throw new Error(
+      "Firebase authentication required"
+    );
+  }
+
+  // Verify the token and check revocation.
+
+  const identity =
+    await admin.auth().verifyIdToken(
+      idToken,
+      true
+    );
+
+  const allowedUIDs =
+    parseAuthorizedUIDs(
+      process.env.ATHENA_KNOWLEDGE_ADMIN_UIDS
+    );
+
+  if (
+    !isAuthorizedReviewer(
+      identity,
+      allowedUIDs
+    )
+  ) {
+
+    throw new Error(
+      "Unauthorized knowledge reviewer"
+    );
+  }
+
+  // Confirm current account permissions.
+
+  const account =
+    await admin.auth().getUser(
+      identity.uid
+    );
+
+  if (
+    account.disabled ||
+
+    account.emailVerified !== true ||
+
+    account.customClaims
+      ?.athenaKnowledgeAdmin !== true
+  ) {
+
+    throw new Error(
+      "Reviewer permission unavailable"
+    );
+  }
+
+  return Object.freeze({
+
+    uid: identity.uid,
+
+    action,
+
+    authenticatedAt: Date.now()
+  });
+}
