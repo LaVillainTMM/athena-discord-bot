@@ -1079,7 +1079,7 @@ const acceptTurn = () => {
   const opusStream = receiver.subscribe(userId, {
     end: {
       behavior: EndBehaviorType.AfterSilence,
-      duration: 750
+      duration: 1200
     },
   });
 
