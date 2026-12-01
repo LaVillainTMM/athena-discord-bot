@@ -118,45 +118,25 @@ export async function retrieveVerifiedEvidence(
 
   const usableAssessment =
     evaluateEvidence(supportingEvidence);
-if (
+  if (!usableAssessment.eligibleForApproval) {
+    return {
+      status: "insufficient_usable_evidence",
+      evidence: []
+    };
+  }
 
-  !latest ||
+  const latest = await getKnowledgeRecord(record.knowledgeId);
 
-  !isSearchableKnowledge(latest) ||
-
-  latest.revision !== record.revision ||
-
-  latest.evidenceRevision !==
-    record.evidenceRevision ||
-
-  latest.sharingAuditId !==
-    record.sharingAuditId ||
-
-  latest.approvalAuditId !==
-    record.approvalAuditId ||
-
-  latest.classification !==
-    record.classification ||
-
-  latest.content !== record.content ||
-
-  JSON.stringify(
-    latest.evidenceIds
-  ) !== JSON.stringify(
-    record.evidenceIds
-  )
-) {
-    record.knowledgeId
-  );
-
-    if (
+  if (
     !latest ||
     !isSearchableKnowledge(latest) ||
-    latest.knowledgeScope !== "general" ||
-    latest.sharedRetrievalAllowed !== true ||
     latest.revision !== record.revision ||
+    latest.evidenceRevision !== record.evidenceRevision ||
+    latest.sharingAuditId !== record.sharingAuditId ||
+    latest.approvalAuditId !== record.approvalAuditId ||
     latest.classification !== record.classification ||
-    latest.content !== record.content
+    latest.content !== record.content ||
+    JSON.stringify(latest.evidenceIds) !== JSON.stringify(record.evidenceIds)
   ) {
     return {
       status: "revision_changed",
