@@ -206,3 +206,13 @@ export {
 export {
   extractAuthorizedSnapshot
 } from "./claimExtraction.js";
+export {
+  requireRegistrationId,
+  validateCandidateProvenance,
+  canAssociateClaim,
+  buildRegistrationPayload
+} from "./claimRegistrationPolicy.js";
+
+export {
+  registerResearchCandidate
+} from "./claimRegistration.js";
