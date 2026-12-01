@@ -99,13 +99,22 @@ export async function retrieveVerifiedEvidence(
   }
 
   const supportingEvidence = evidence
-    .filter(item =>
-      approvedIds.has(item.evidenceId) &&
-      isUsableEvidence(
-        item,
-        record.knowledgeId
-      )
-    );
+  .filter(item =>
+
+    approvedIds.has(
+      item.evidenceId
+    ) &&
+
+    isEvidenceSharingAuthorized(
+      item,
+      record
+    ) &&
+
+    isUsableEvidence(
+      item,
+      record.knowledgeId
+    )
+  );
 
   const usableAssessment =
     evaluateEvidence(supportingEvidence);
