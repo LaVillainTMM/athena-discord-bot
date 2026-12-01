@@ -216,3 +216,21 @@ export {
 export {
   registerResearchCandidate
 } from "./claimRegistration.js";
+export {
+  REVIEW_ACTIONS,
+  parseAuthorizedUIDs,
+  isAuthorizedReviewer,
+  validateReviewAction,
+  requireReviewNotes,
+  buildSourceApproval,
+  buildCandidatePrivacyApproval
+} from "./knowledgeAuthorizationPolicy.js";
+
+export {
+  requireKnowledgeReviewer
+} from "./knowledgeAuthorization.js";
+
+export {
+  approveSourceProcessing,
+  approveCandidatePrivacy
+} from "./knowledgeSourceApproval.js";
