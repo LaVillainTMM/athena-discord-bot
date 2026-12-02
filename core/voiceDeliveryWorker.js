@@ -128,35 +128,49 @@ async function processDelivery({
     }
 
     
-    const MAX_DELIVERY_ATTEMPTS = 1;
+
+    /*
+     * A conversational interruption is not
+     * a failed delivery attempt.
+     */
 
     if (
-      record.deliveryAttempts >=
-      MAX_DELIVERY_ATTEMPTS
+      result.outcome === "interrupted" &&
+      mode === "voice"
     ) {
+      deferVoiceResponse(
+        guildId,
+        responseId
+      );
+
+      console.log(
+        "[VoiceDeliveryWorker] Conversation interrupted; remaining response retained"
+      );
+
+      return "deferred";
+    }
+
+    /*
+     * Maximum failed delivery attempts: 1.
+     * Never automatically retry a failed operation.
+     */
+
+    const MAX_DELIVERY_ATTEMPTS = 1;
+
+    if (MAX_DELIVERY_ATTEMPTS === 1) {
       holdVoiceRequest(
         guildId,
         responseId,
-        "delivery_retry_limit"
+        "delivery_failed_single_attempt"
       );
 
       console.warn(
-        "[VoiceDeliveryWorker] Retry limit reached; response retained"
+        "[VoiceDeliveryWorker] Delivery failed; response held without retry"
       );
 
       return "held";
     }
 
-    deferVoiceResponse(
-      guildId,
-      responseId
-    );
-
-    console.log(
-      "[VoiceDeliveryWorker] Remaining response retained"
-    );
-
-    return "deferred";
 
 
   } catch (error) {
