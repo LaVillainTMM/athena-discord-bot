@@ -1828,65 +1828,79 @@ const retainedConversationWorkers = new Map();
 
 /* ---------------- RESPONSE GENERATION ---------------- */
 
+
 async function generateRetainedVoiceResponse(
   request,
   isActive
 ) {
   if (!isActive()) return null;
 
-  const guild = client.guilds.cache.get(
-    request.guildId
-  );
+  const recipient =
+    await getAuthorizedResponseRecipient(
+      request
+    );
 
-  if (!guild) {
-    throw new Error("Guild unavailable");
+  if (!recipient || !isActive()) {
+    return null;
   }
 
-  const channel = await guild.channels.fetch(
-    request.channelId
-  );
+  const modelName =
+    process.env.GEMINI_FAST_MODEL ||
+    process.env.GEMINI_MODEL ||
+    "gemini-3.1-pro-preview";
 
-  const user = await client.users.fetch(
-    request.discordUserId
-  );
+  const model = genAI.getGenerativeModel({
+    model: modelName,
 
-  if (!channel || !user || user.bot) {
-    throw new Error("Conversation unavailable");
-  }
+    systemInstruction: `
+You are Athena Nerissa.
 
-  const member = await guild.members.fetch(user.id);
+Respond naturally, clearly and accurately.
 
-  if (!member || !isActive()) return null;
+You are answering an individual Discord user.
 
-  if (
-    requiresDuhRole(request.request) &&
-    !(await hasDuhRole(user.id))
-  ) {
-    return "That topic requires the Duh tag.";
-  }
+Use only general knowledge and information
+explicitly supplied in the current request.
 
-  const athenaUserId =
-    await getOrCreateAthenaUser(user);
+Do not claim access to personal memories,
+private profiles, locations, server records
+or other users' confidential information.
 
-  if (!isActive()) return null;
+Do not invent live information.
+
+If a question requires a location that has
+not been supplied, ask for the city or region.
+
+If a question requires live research that
+you cannot perform, explain that limitation.
+
+Do not claim to have executed commands,
+modified records or performed external actions.
+
+Keep ordinary spoken answers concise.
+Provide additional detail when requested.
+`,
+
+    generationConfig: {
+      maxOutputTokens: 1024
+    }
+  });
 
   console.log(
-    "[RetainedConversation] Generating answer"
+    "[RetainedConversation] Generating restricted answer"
   );
 
-  const response = await getAthenaResponse(
-    request.request,
-    athenaUserId,
-    user.id,
-    channel,
-    guild,
-    {
-      voice: true,
-      isCurrent: isActive
-    }
+  const result = await model.generateContent(
+    request.request
   );
 
   if (!isActive()) return null;
+
+  const response = result.response.text();
+
+  console.log(
+    "[RetainedConversation] Answer generated"
+  );
 
   return typeof response === "string"
     ? response.trim()
