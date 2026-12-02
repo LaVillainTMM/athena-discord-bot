@@ -141,6 +141,18 @@ export async function startKnowledgeInventoryWorker() {
         );
 
       counts[category]++;
+      
+      if (
+        category === "legacy_identifier" &&
+        process.env.ATHENA_LEGACY_MIGRATION === "true"
+      ) {
+
+        const migrationStatus =
+          await registerLegacyRecord(doc.id);
+
+        migrationCounts[migrationStatus] =
+          (migrationCounts[migrationStatus] || 0) + 1;
+      }
 
       cursor = doc.id;
     }
