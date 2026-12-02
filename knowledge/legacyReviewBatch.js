@@ -1,0 +1,147 @@
+
+import {
+  admin,
+  firestore
+} from "../firebase.js";
+
+import {
+  COLLECTIONS
+} from "./knowledgeRepository.js";
+
+import {
+  MIGRATION_COLLECTION
+} from "./legacyMigrationRepository.js";
+
+import {
+  classifyLegacyReview
+} from "./legacyReviewPolicy.js";
+
+export async function runLegacyReviewBatch() {
+
+  if (
+    process.env.ATHENA_LEGACY_REVIEW !== "true"
+  ) return;
+
+  const state = firestore
+    .collection("athena_worker_status")
+    .doc("legacy_review_v1");
+
+  const claimed =
+    await firestore.runTransaction(
+      async tx => {
+
+        const snap = await tx.get(state);
+
+        if (
+          snap.exists &&
+          snap.data().status !== "ready"
+        ) return false;
+
+        tx.set(state, {
+
+          status: "running",
+
+          automaticRetry: false
+
+        }, { merge: true });
+
+        return true;
+      },
+
+      { maxAttempts: 1 }
+    );
+
+  if (!claimed) return;
+
+  try {
+
+    const batch = await firestore
+      .collection(MIGRATION_COLLECTION)
+      .where("status", "==", "pending_review")
+      .limit(5)
+      .get();
+
+    const counts = {};
+
+    for (const candidate of batch.docs) {
+
+      const result =
+        await firestore.runTransaction(
+          async tx => {
+
+            const current =
+              await tx.get(candidate.ref);
+
+            if (
+              !current.exists ||
+              current.data().status !== "pending_review"
+            ) return "skipped";
+
+            const data = current.data();
+
+            const source = await tx.get(
+              firestore
+                .collection(COLLECTIONS.knowledge)
+                .doc(data.legacyId)
+            );
+
+            const unchanged =
+              source.exists &&
+              source.updateTime.isEqual(
+                data.sourceUpdatedAt
+              );
+
+            const route = classifyLegacyReview(
+              source.exists ? source.data() : null,
+              unchanged
+            );
+
+            tx.update(candidate.ref, {
+
+              status: "triaged",
+
+              reviewRoute: route,
+
+              triagedAt:
+                admin.firestore.FieldValue
+                  .serverTimestamp()
+            });
+
+            return route;
+          },
+
+          { maxAttempts: 1 }
+        );
+
+      counts[result] =
+        (counts[result] || 0) + 1;
+    }
+
+    await state.set({
+
+      status: "completed",
+
+      counts,
+
+      inspected: batch.size
+
+    }, { merge: true });
+
+    console.log(
+      "[LegacyReview] Completed:",
+      JSON.stringify(counts)
+    );
+
+  } catch (error) {
+
+    await state.set({
+
+      status: "held_after_failure",
+
+      automaticRetry: false
+
+    }, { merge: true });
+
+    throw error;
+  }
+}
