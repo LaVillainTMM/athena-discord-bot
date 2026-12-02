@@ -242,14 +242,21 @@ export async function runKnowledgeSyncCycle() {
 
     await inspectCachedRecords();
 
+    
+    statistics.lastSuccessfulCycle =
+      Date.now();
+
     await controller.finish(
       WORKER_ID,
       executionId,
-      true
+      true,
+      {
+        pendingCursor,
+        cacheCursor,
+        statistics: { ...statistics }
+      }
     );
 
-    statistics.lastSuccessfulCycle =
-      Date.now();
 
     console.log(
       "[KnowledgeSyncWorker] Cycle completed"
