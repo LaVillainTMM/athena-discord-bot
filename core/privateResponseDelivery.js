@@ -103,10 +103,16 @@ export async function deliverPrivateResponse({
     }
   }
 
+  
+  const completed =
+    deliveredCharacters === remaining.length;
+
   return {
-    completed:
-      deliveredCharacters === remaining.length,
+    completed,
+
+    outcome: completed
+      ? "completed"
+      : "failed",
 
     deliveredCharacters
   };
-}
