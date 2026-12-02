@@ -1,4 +1,8 @@
 import {
+  startKnowledgeInventoryWorker
+} from "./knowledge/knowledgeInventoryWorker.js";
+
+import {
   startUniversalIndexWorker
 } from "./knowledge/universalIndexWorker.js";
 
