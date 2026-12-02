@@ -142,15 +142,27 @@ tx.set(state, {
         (counts[result] || 0) + 1;
     }
 
-    await state.set({
+    
+await state.set({
 
-      status: "completed",
+  status: "completed",
 
-      counts,
+  counts,
 
-      inspected: batch.size
+  inspected: batch.size,
 
-    }, { merge: true });
+  totalInspected:
+    admin.firestore.FieldValue
+      .increment(batch.size),
+
+  completedAt:
+    admin.firestore.FieldValue
+      .serverTimestamp(),
+
+  automaticRetry: false
+
+}, { merge: true });
+
 
     console.log(
       "[LegacyReview] Completed:",
