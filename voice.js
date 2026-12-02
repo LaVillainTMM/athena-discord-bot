@@ -685,10 +685,30 @@ export async function speak(
             filepath
           );
 
-          if (!isCurrent()) return false;
+          
+if (!isCurrent()) return false;
 
-          const resource = createAudioResource(
-            filepath,
+const opening = await waitForVoiceOpening(
+  guild,
+  voiceChannel,
+  state,
+  isCurrent
+);
+
+if (
+  !opening ||
+  !isCurrent() ||
+  !canAthenaSpeak(
+    guild.id,
+    voiceChannel.id
+  )
+) {
+  return false;
+}
+
+const resource = createAudioResource(
+  filepath,
+
             {
               inputType: StreamType.Arbitrary
             }
