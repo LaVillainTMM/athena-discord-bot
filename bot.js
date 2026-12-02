@@ -3661,7 +3661,6 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 /* ---------------- READY ---------------- */
 client.once(Events.ClientReady, async () => {
     startKnowledgeSyncWorker();
-  startKnowledgeSyncWorker();
   void startUniversalIndexWorker().catch(
   error => {
     console.error(
