@@ -17,10 +17,12 @@ export async function requireKnowledgeReviewer(
   
   validateReviewAction(action);
 
-  const requiredFlag =
+    const requiredFlag =
     action === "view_legacy_review"
       ? "ATHENA_LEGACY_ADMIN_API"
-      : "ATHENA_KNOWLEDGE_APPROVAL";
+      : action === "classify_legacy_knowledge"
+        ? "ATHENA_LEGACY_CLASSIFICATION"
+        : "ATHENA_KNOWLEDGE_APPROVAL";
 
   if (process.env[requiredFlag] !== "true") {
 
