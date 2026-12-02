@@ -1515,9 +1515,20 @@ async function handleVoiceTranscript({
   acceptTurn
 }) {
   
+  
   if (
     process.env.ATHENA_RETAINED_VOICE_QUEUE === "true"
   ) {
+    const testMode =
+      process.env.ATHENA_RETAINED_TEST_MODE !== "false";
+
+    if (
+      testMode &&
+      !ADMIN_IDS.includes(userId)
+    ) {
+      return;
+    }
+
     return handleRetainedVoiceTranscript({
       user,
       userId,
@@ -1528,6 +1539,7 @@ async function handleVoiceTranscript({
       isCurrent
     });
   }
+
 
   if (
     !guild ||
