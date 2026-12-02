@@ -16,6 +16,14 @@ import { execFile } from "child_process";
 import { PassThrough } from "stream";
 import ffmpegPath from "ffmpeg-static";
 import { admin, firestore } from "./firebase.js";
+import {
+  attachDiscordConversationFloor
+} from "./core/discordConversationFloor.js";
+
+import {
+  canAthenaSpeak,
+  waitForConversationFloor
+} from "./core/conversationFloor.js";
 
 /* Map of guildId → { connection, player, channelId } */
 const voiceConnections = new Map();
