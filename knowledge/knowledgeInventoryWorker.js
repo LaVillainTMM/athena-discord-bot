@@ -205,7 +205,8 @@ export async function startKnowledgeInventoryWorker() {
         counts
       })
     );
-
+    continueAfterSuccess =
+      snapshot.size === BATCH_SIZE;
   } catch (error) {
 
     console.error(
