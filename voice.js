@@ -740,10 +740,23 @@ if (!completed) {
       } else {
         const chunks = splitText(text);
 
-        for (const chunk of chunks) {
-          if (!isCurrent()) return false;
+        
+for (const chunk of chunks) {
+  if (!isCurrent()) return false;
 
-          const stream = await gttsTtsStream(chunk);
+  const opening = await waitForVoiceOpening(
+    guild,
+    voiceChannel,
+    state,
+    isCurrent
+  );
+
+  if (!opening || !isCurrent()) {
+    return false;
+  }
+
+  const stream = await gttsTtsStream(chunk);
+
 
           if (!isCurrent()) {
             stream.destroy();
