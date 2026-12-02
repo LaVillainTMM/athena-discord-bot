@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 
 import {
   admin,
@@ -10,7 +11,7 @@ import {
   getUniversalSubcategories
 } from "./universalTaxonomy.js";
 
-export async function syncCategoryDirectory() {
+async function syncCategoryDirectoryInternal() {
 
   if (
     process.env.ATHENA_CATEGORY_SYNC !== "true"
@@ -158,4 +159,12 @@ export async function syncCategoryDirectory() {
       }, { merge: true });
     }
   }
+}
+
+
+export function syncCategoryDirectory() {
+    return workerLifecycle.run(
+        syncCategoryDirectoryInternal,
+        false
+    );
 }

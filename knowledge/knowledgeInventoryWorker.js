@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 import {
   registerLegacyRecord
 } from "./legacyMigrationRepository.js";
@@ -35,7 +36,7 @@ function continuousEnabled() {
 }
 
 
-export async function startKnowledgeInventoryWorker() {
+async function startKnowledgeInventoryWorkerInternal() {
 
   if (
     process.env.ATHENA_INVENTORY_WORKER !== "true"
@@ -282,4 +283,12 @@ export async function startKnowledgeInventoryWorker() {
       }, 120_000);
     }
   }
+}
+
+
+export function startKnowledgeInventoryWorker() {
+    return workerLifecycle.run(
+        startKnowledgeInventoryWorkerInternal,
+        false
+    );
 }

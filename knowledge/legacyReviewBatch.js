@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 
 import {
   admin,
@@ -17,7 +18,7 @@ import {
   inspectLegacyPrivacy
 } from "./legacyReviewPolicy.js";
 
-export async function runLegacyReviewBatch() {
+async function runLegacyReviewBatchInternal() {
 
   if (
     process.env.ATHENA_LEGACY_REVIEW !== "true"
@@ -187,4 +188,12 @@ await state.set({
 
     throw error;
   }
+}
+
+
+export function runLegacyReviewBatch() {
+    return workerLifecycle.run(
+        runLegacyReviewBatchInternal,
+        false
+    );
 }

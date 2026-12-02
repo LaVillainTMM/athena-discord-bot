@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 import {
   createWorkerController
 } from "./workerExecutionController.js";
@@ -206,7 +207,7 @@ async function inspectCachedRecords() {
 }
 
 
-export async function runKnowledgeSyncCycle() {
+async function runKnowledgeSyncCycleInternal() {
 
   if (
     process.env.ATHENA_KNOWLEDGE_SYNC !== "true"
@@ -447,4 +448,12 @@ export function getKnowledgeSyncStatus() {
     consecutiveFailures,
     ...statistics
   };
+}
+
+
+export function runKnowledgeSyncCycle() {
+    return workerLifecycle.run(
+        runKnowledgeSyncCycleInternal,
+        { status: "stopping" }
+    );
 }

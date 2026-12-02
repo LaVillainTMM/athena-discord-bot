@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 
 import {
   admin,
@@ -24,7 +25,7 @@ const stateRef = firestore
 
 let running = false;
 
-export async function startUniversalIndexWorker() {
+async function startUniversalIndexWorkerInternal() {
 
   if (
     process.env.ATHENA_INDEX_WORKER !== "true"
@@ -195,4 +196,12 @@ export async function startUniversalIndexWorker() {
   } finally {
     running = false;
   }
+}
+
+
+export function startUniversalIndexWorker() {
+    return workerLifecycle.run(
+        startUniversalIndexWorkerInternal,
+        false
+    );
 }

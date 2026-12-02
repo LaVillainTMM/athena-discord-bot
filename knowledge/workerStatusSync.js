@@ -1,3 +1,4 @@
+import { workerLifecycle } from "./workerLifecycle.js";
 
 import {
   admin,
@@ -47,7 +48,7 @@ function safeCount(value) {
       : null;
 }
 
-export async function syncWorkerStatuses() {
+async function syncWorkerStatusesInternal() {
   if (
     process.env.ATHENA_WORKER_SYNC !== "true" ||
     running ||
@@ -194,4 +195,12 @@ export function startWorkerStatusSync() {
   };
 
   void run();
+}
+
+
+export function syncWorkerStatuses() {
+    return workerLifecycle.run(
+        syncWorkerStatusesInternal,
+        false
+    );
 }
