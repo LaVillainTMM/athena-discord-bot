@@ -22,7 +22,12 @@ import {
 } from "./knowledgeSync.js";
 
 const INTERVAL_MS = 120000;
-const MAX_RETRY_MS = 1800000;
+const controller = createWorkerController(
+  firestore,
+  () => admin.firestore.FieldValue.serverTimestamp()
+);
+
+const WORKER_ID = "knowledge_sync";
 const BATCH_SIZE = 5;
 
 const STATUS_PATH =
