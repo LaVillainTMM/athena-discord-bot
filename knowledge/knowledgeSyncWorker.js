@@ -1,3 +1,6 @@
+import {
+  createWorkerController
+} from "./workerExecutionController.js";
 
 import {
   admin,
