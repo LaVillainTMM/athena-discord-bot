@@ -5,63 +5,82 @@ import {
   rtdb
 } from "../firebase.js";
 
+import {
+  createWorkerController
+} from "./workerExecutionController.js";
+
+import {
+  WORKER_LIMITS
+} from "./workerExecutionPolicy.js";
+
+const WORKER_ID = "worker_status_sync";
+
+const controller = createWorkerController(
+  firestore,
+  () => admin.firestore.FieldValue.serverTimestamp()
+);
+
 const WORKERS = {
-
   inventory: "knowledge_inventory",
-
   legacy_review: "legacy_review_v1",
-
   universal_index: "universal_index",
-
-  category_sync: "category_sync_v1"
+  category_sync: "category_sync_v1",
+  knowledge_sync: "knowledge_sync"
 };
 
 const ALLOWED_STATES = new Set([
-
   "ready",
-
   "running",
-
   "completed",
-
-  "held_after_failure"
+  "held_after_failure",
+  "disabled"
 ]);
 
 let started = false;
-
 let running = false;
-
 let held = false;
 
-
 function safeCount(value) {
-
   return Number.isSafeInteger(value) &&
     value >= 0
       ? value
-      : 0;
+      : null;
 }
 
-
 export async function syncWorkerStatuses() {
-
   if (
     process.env.ATHENA_WORKER_SYNC !== "true" ||
     running ||
     held
-  ) return false;
+  ) {
+    return false;
+  }
 
   running = true;
 
+  let executionId = null;
+
   try {
+    executionId = await controller.claim(
+      WORKER_ID
+    );
+
+    if (!executionId) {
+      held = true;
+
+      console.log(
+        "[WorkerSync] Persistent execution blocked."
+      );
+
+      return false;
+    }
 
     const entries = Object.entries(WORKERS);
 
     const refs = entries.map(
-      ([, documentId]) =>
-        firestore
-          .collection("athena_worker_status")
-          .doc(documentId)
+      ([, documentId]) => firestore
+        .collection("athena_worker_status")
+        .doc(documentId)
     );
 
     const snapshots =
@@ -69,48 +88,33 @@ export async function syncWorkerStatuses() {
 
     const directory = {};
 
-    for (
-      let i = 0;
-      i < entries.length;
-      i++
-    ) {
-
+    for (let i = 0; i < entries.length; i++) {
       const [workerName] = entries[i];
 
       const snapshot = snapshots[i];
 
-      const data =
-        snapshot.exists
-          ? snapshot.data()
-          : {};
+      const data = snapshot.exists
+        ? snapshot.data()
+        : {};
 
       directory[workerName] = {
-
         status: !snapshot.exists
           ? "not_initialized"
           : ALLOWED_STATES.has(data.status)
             ? data.status
             : "unknown",
 
-        inspected: safeCount(
-          data.inspected
-        ),
+        inspected: safeCount(data.inspected),
 
         totalInspected: safeCount(
           data.totalInspected
         ),
 
-        indexed: safeCount(
-          data.indexed
-        ),
+        indexed: safeCount(data.indexed),
 
-        skipped: safeCount(
-          data.skipped
-        ),
+        skipped: safeCount(data.skipped),
 
-        categories: safeCount(
-          data.categories
-        ),
+        categories: safeCount(data.categories),
 
         automaticRetry: false,
 
@@ -123,6 +127,12 @@ export async function syncWorkerStatuses() {
       .ref("athena/workers/organization")
       .update(directory);
 
+    await controller.finish(
+      WORKER_ID,
+      executionId,
+      true
+    );
+
     console.log(
       "[WorkerSync] Synchronized:",
       entries.length
@@ -131,8 +141,21 @@ export async function syncWorkerStatuses() {
     return true;
 
   } catch (error) {
-
     held = true;
+
+    if (executionId) {
+      try {
+        await controller.finish(
+          WORKER_ID,
+          executionId,
+          false
+        );
+      } catch {
+        console.error(
+          "[WorkerSync] Recovery required."
+        );
+      }
+    }
 
     console.error(
       "[WorkerSync] Held:",
@@ -142,23 +165,21 @@ export async function syncWorkerStatuses() {
     return false;
 
   } finally {
-
     running = false;
   }
 }
 
-
 export function startWorkerStatusSync() {
-
   if (
     started ||
     process.env.ATHENA_WORKER_SYNC !== "true"
-  ) return;
+  ) {
+    return;
+  }
 
   started = true;
 
   const run = async () => {
-
     const success =
       await syncWorkerStatuses();
 
@@ -166,7 +187,7 @@ export function startWorkerStatusSync() {
 
     const timer = setTimeout(
       run,
-      120_000
+      WORKER_LIMITS.INTERVAL_MS
     );
 
     timer.unref();
