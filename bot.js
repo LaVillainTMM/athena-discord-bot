@@ -3692,7 +3692,12 @@ client.once(Events.ClientReady, async () => {
       error.code || "sync_failed"
     )
   );
-
+  void runLegacyReviewBatch().catch(
+    error => console.error(
+      "[LegacyReview] Failed:",
+      error.code || "review_failed"
+    )
+  );
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
