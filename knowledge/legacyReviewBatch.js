@@ -13,7 +13,8 @@ import {
 } from "./legacyMigrationRepository.js";
 
 import {
-  classifyLegacyReview
+  classifyLegacyReview,
+  inspectLegacyPrivacy
 } from "./legacyReviewPolicy.js";
 
 export async function runLegacyReviewBatch() {
