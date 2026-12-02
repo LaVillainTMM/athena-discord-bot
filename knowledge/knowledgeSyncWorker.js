@@ -236,6 +236,49 @@ export async function runKnowledgeSyncCycle() {
       return { status: "blocked" };
     }
 
+    const checkpoint =
+      await controller.loadCheckpoint(
+        WORKER_ID,
+        executionId
+      );
+
+    if (checkpoint) {
+      pendingCursor =
+        typeof checkpoint.pendingCursor === "string"
+          ? checkpoint.pendingCursor
+          : null;
+
+      cacheCursor =
+        typeof checkpoint.cacheCursor === "string"
+          ? checkpoint.cacheCursor
+          : null;
+
+      for (const key of [
+        "cycles",
+        "inspected",
+        "synchronized",
+        "refreshed",
+        "invalidated",
+        "failures"
+      ]) {
+        const value =
+          checkpoint.statistics?.[key];
+
+        statistics[key] =
+          Number.isSafeInteger(value) &&
+          value >= 0
+            ? value
+            : 0;
+      }
+
+      statistics.lastSuccessfulCycle =
+        Number.isSafeInteger(
+          checkpoint.statistics?.lastSuccessfulCycle
+        )
+          ? checkpoint.statistics.lastSuccessfulCycle
+          : null;
+    }
+
     statistics.cycles++;
 
     await processPendingRecords();
