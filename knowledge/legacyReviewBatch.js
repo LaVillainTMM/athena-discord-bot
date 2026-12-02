@@ -34,9 +34,11 @@ export async function runLegacyReviewBatch() {
         const snap = await tx.get(state);
 
         if (
-          snap.exists &&
-          snap.data().status !== "ready"
-        ) return false;
+  snap.exists &&
+  !["ready", "completed"].includes(
+    snap.data().status
+  )
+) return false;
 
         tx.set(state, {
 
