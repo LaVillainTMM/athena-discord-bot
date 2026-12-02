@@ -532,16 +532,18 @@ export function getVoiceChannelId(guildId) {
 
 /* ── Helper: play a single audio resource and wait for it to finish ── */
 
+
 function playAndWait(
   player,
   resource,
-  isCurrent = () => true
+  isCurrent = () => true,
+  reportOutcome = () => {}
 ) {
   return new Promise((resolve) => {
     let settled = false;
     let monitor = null;
 
-    function finish(completed) {
+    function finish(outcome) {
       if (settled) return;
 
       settled = true;
@@ -560,11 +562,17 @@ function playAndWait(
         onError
       );
 
-      resolve(completed);
+      reportOutcome(outcome);
+
+      resolve(outcome === "completed");
     }
 
     function onIdle() {
-      finish(isCurrent());
+      finish(
+        isCurrent()
+          ? "completed"
+          : "interrupted"
+      );
     }
 
     function onError(error) {
@@ -573,11 +581,11 @@ function playAndWait(
         error.message
       );
 
-      finish(false);
+      finish("failed");
     }
 
     if (!isCurrent()) {
-      finish(false);
+      finish("interrupted");
       return;
     }
 
@@ -593,7 +601,7 @@ function playAndWait(
 
     monitor = setInterval(() => {
       if (!isCurrent()) {
-        finish(false);
+        finish("interrupted");
         player.stop(true);
       }
     }, 100);
@@ -605,6 +613,7 @@ function playAndWait(
     }
   });
 }
+
 
 
 async function waitForVoiceOpening(
