@@ -29,7 +29,7 @@ export function attachDiscordConversationFloor({
   }
 
   const receiver = connection.receiver;
-  const floor = initializeFloor(
+  let floor = initializeFloor(
     guild.id,
     channelId
   );
