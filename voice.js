@@ -548,6 +548,51 @@ function playAndWait(player, resource) {
   });
 }
 
+async function waitForVoiceOpening(
+  guild,
+  voiceChannel,
+  state,
+  isCurrent
+) {
+  const sessionIsCurrent = () =>
+    isCurrent() &&
+    voiceConnections.get(guild.id) === state &&
+    state.channelId === voiceChannel.id &&
+    state.connection.state.status ===
+      VoiceConnectionStatus.Ready;
+
+  console.log(
+    "[ConversationFloor] Waiting for opening"
+  );
+
+  while (sessionIsCurrent()) {
+    const available =
+      await waitForConversationFloor({
+        guildId: guild.id,
+        channelId: voiceChannel.id,
+        isCurrent: sessionIsCurrent
+      });
+
+    if (!available) return false;
+
+    if (
+      sessionIsCurrent() &&
+      canAthenaSpeak(
+        guild.id,
+        voiceChannel.id
+      )
+    ) {
+      console.log(
+        "[ConversationFloor] Opening available"
+      );
+
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /* ── Speak text in a voice channel using Azure TTS (fallback: gtts) ── */
 
 export async function speak(
