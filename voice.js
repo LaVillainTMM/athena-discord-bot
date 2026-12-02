@@ -785,10 +785,21 @@ if (
             "[VoiceConversation] Athena speaking"
           );
 
-          await playAndWait(
-            state.player,
-            resource
-          );
+          
+const completed = await playAndWait(
+  state.player,
+  resource,
+  () =>
+    isCurrent() &&
+    voiceConnections.get(guild.id) === state &&
+    state.connection.state.status ===
+      VoiceConnectionStatus.Ready
+);
+
+if (!completed) {
+  return false;
+}
+
         }
       }
 
