@@ -101,7 +101,7 @@ export async function runLegacyReviewBatch() {
               status: "triaged",
 
               reviewRoute: route,
-
+              privacyReason,
               triagedAt:
                 admin.firestore.FieldValue
                   .serverTimestamp()
