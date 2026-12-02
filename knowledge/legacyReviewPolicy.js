@@ -1,4 +1,48 @@
 
+export function inspectLegacyPrivacy(record) {
+
+  if (
+    !record ||
+    typeof record !== "object" ||
+    Array.isArray(record)
+  ) {
+    return "invalid_record";
+  }
+
+  if (
+    ["private", "restricted"].includes(
+      record.knowledgeScope
+    )
+  ) {
+    return "explicitly_restricted";
+  }
+
+  if (
+    record.user_id ||
+    record.sourceUserId ||
+    record.userId ||
+    record.discordUserId ||
+    record.athena_user_id ||
+    (
+      typeof record.source === "string" &&
+      /^user:/i.test(record.source.trim())
+    )
+  ) {
+    return "user_associated";
+  }
+
+  if (!record.knowledgeScope) {
+    return "missing_scope";
+  }
+
+  if (record.knowledgeScope !== "general") {
+    return "unclassified_scope";
+  }
+
+  return "general_scope_declared";
+}
+
+
 export function classifyLegacyReview(
   record,
   unchanged
@@ -12,19 +56,14 @@ export function classifyLegacyReview(
     return "source_changed";
   }
 
-  if (
-    ["private", "restricted"].includes(
-      record.knowledgeScope
-    )
-  ) {
+  const privacy =
+    inspectLegacyPrivacy(record);
+
+  if (privacy === "explicitly_restricted") {
     return "restricted";
   }
 
-  if (
-    record.knowledgeScope !== "general" ||
-    record.user_id ||
-    record.sourceUserId
-  ) {
+  if (privacy !== "general_scope_declared") {
     return "privacy_review_required";
   }
 
