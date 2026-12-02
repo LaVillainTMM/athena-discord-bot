@@ -269,14 +269,35 @@ function scheduleNextCycle(delay) {
     timer = null;
 
     try {
-      await runKnowledgeSyncCycle();
-    } finally {
-      if (enabled) {
-        scheduleNextCycle(getRetryDelay());
+      const result =
+        await runKnowledgeSyncCycle();
+
+      if (result.status === "failed") {
+        enabled = false;
+
+        console.warn(
+          "[KnowledgeSyncWorker] Paused after first failure."
+        );
+
+        return;
       }
+
+      if (enabled) {
+        scheduleNextCycle(INTERVAL_MS);
+      }
+
+    } catch (error) {
+      enabled = false;
+
+      console.error(
+        "[KnowledgeSyncWorker] Stopped:",
+        error.message
+      );
     }
+
   }, delay);
 }
+
 
 export function startKnowledgeSyncWorker() {
   if (
