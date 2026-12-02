@@ -3657,6 +3657,15 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 /* ---------------- READY ---------------- */
 client.once(Events.ClientReady, async () => {
     startKnowledgeSyncWorker();
+  startKnowledgeSyncWorker();
+  void startUniversalIndexWorker().catch(
+  error => {
+    console.error(
+      "[UniversalIndexWorker] Startup failed:",
+      error.message
+    );
+  }
+);
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
