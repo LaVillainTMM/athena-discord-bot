@@ -14,7 +14,8 @@ const RECOVERABLE_WORKERS = new Set([
 
   "category_sync_v1",
 
-"knowledge_sync"
+"knowledge_sync",
+"worker_status_sync"
 ]);
 
 async function recoverWorker() {
