@@ -723,10 +723,18 @@ const completed = await playAndWait(
   state.player,
   resource,
   () =>
-    isCurrent() &&
-    voiceConnections.get(guild.id) === state &&
-    state.connection.state.status ===
-      VoiceConnectionStatus.Ready
+  isCurrent() &&
+  voiceConnections.get(guild.id) === state &&
+  state.channelId === voiceChannel.id &&
+  state.connection.state.status ===
+    VoiceConnectionStatus.Ready &&
+  (
+    process.env.ATHENA_RETAINED_VOICE_QUEUE !== "true" ||
+    canAthenaSpeak(
+      guild.id,
+      voiceChannel.id
+    )
+  )
 );
 
 if (!completed) {
@@ -790,10 +798,18 @@ const completed = await playAndWait(
   state.player,
   resource,
   () =>
-    isCurrent() &&
-    voiceConnections.get(guild.id) === state &&
-    state.connection.state.status ===
-      VoiceConnectionStatus.Ready
+  isCurrent() &&
+  voiceConnections.get(guild.id) === state &&
+  state.channelId === voiceChannel.id &&
+  state.connection.state.status ===
+    VoiceConnectionStatus.Ready &&
+  (
+    process.env.ATHENA_RETAINED_VOICE_QUEUE !== "true" ||
+    canAthenaSpeak(
+      guild.id,
+      voiceChannel.id
+    )
+  )
 );
 
 if (!completed) {
