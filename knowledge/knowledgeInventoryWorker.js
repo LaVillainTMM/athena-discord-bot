@@ -235,7 +235,24 @@ export async function startKnowledgeInventoryWorker() {
       }
     }
 
+  
   } finally {
+
     running = false;
+
+    if (
+      continueAfterSuccess &&
+      continuousEnabled() &&
+      remainingBatches > 0
+    ) {
+
+      nextTimer = setTimeout(() => {
+
+        nextTimer = null;
+
+        void startKnowledgeInventoryWorker();
+
+      }, 120_000);
+    }
   }
 }
