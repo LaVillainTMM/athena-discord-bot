@@ -2,7 +2,9 @@
 
 import { storeNewKnowledge, startAutonomousLearning } from "./lib/knowledgeUpdater.js";
 import { fetchFact } from "./lib/fetchFact.js";
-import { firestore } from "./firebase.js";
+import {
+  retrieveCognitiveKnowledge
+} from "./knowledge/knowledgeBridge.js";
 
 
 /**
