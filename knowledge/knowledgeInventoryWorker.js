@@ -50,12 +50,32 @@ export async function startKnowledgeInventoryWorker() {
           ? snapshot.data()
           : {};
 
+        
         if (
           snapshot.exists &&
           previous.status !== "ready"
         ) {
+
+          console.log(
+            "[KnowledgeInventoryWorker] Existing state:",
+            JSON.stringify({
+              status: previous.status || "unknown",
+
+              inspected: previous.inspected ?? 0,
+
+              totalInspected:
+                previous.totalInspected ?? 0,
+
+              counts: previous.counts ?? {},
+
+              endOfCollection:
+                previous.endOfCollection ?? null
+            })
+          );
+
           return null;
         }
+
 
         tx.set(
           stateRef,
