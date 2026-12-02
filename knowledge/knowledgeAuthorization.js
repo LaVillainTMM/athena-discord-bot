@@ -14,17 +14,20 @@ export async function requireKnowledgeReviewer(
   action
 ) {
 
-  if (
-    process.env.ATHENA_KNOWLEDGE_APPROVAL
-      !== "true"
-  ) {
+  
+  validateReviewAction(action);
+
+  const requiredFlag =
+    action === "view_legacy_review"
+      ? "ATHENA_LEGACY_ADMIN_API"
+      : "ATHENA_KNOWLEDGE_APPROVAL";
+
+  if (process.env[requiredFlag] !== "true") {
 
     throw new Error(
-      "Knowledge approval disabled"
+      "Knowledge action disabled"
     );
   }
-
-  validateReviewAction(action);
 
   if (
     typeof idToken !== "string" ||
