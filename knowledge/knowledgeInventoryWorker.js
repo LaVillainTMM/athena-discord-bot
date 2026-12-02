@@ -1,0 +1,203 @@
+
+import {
+  admin,
+  firestore
+} from "../firebase.js";
+
+import {
+  COLLECTIONS
+} from "./knowledgeRepository.js";
+
+import {
+  classifyInventoryRecord
+} from "./knowledgeInventoryPolicy.js";
+
+const BATCH_SIZE = 25;
+
+const stateRef = firestore
+  .collection("athena_worker_status")
+  .doc("knowledge_inventory");
+
+let running = false;
+
+export async function startKnowledgeInventoryWorker() {
+
+  if (
+    process.env.ATHENA_INVENTORY_WORKER !== "true"
+  ) {
+    console.log(
+      "[KnowledgeInventoryWorker] Disabled."
+    );
+
+    return;
+  }
+
+  if (running) return;
+
+  running = true;
+
+  let claimed = false;
+
+  try {
+
+    const state = await firestore.runTransaction(
+      async tx => {
+
+        const snapshot =
+          await tx.get(stateRef);
+
+        const previous = snapshot.exists
+          ? snapshot.data()
+          : {};
+
+        if (
+          snapshot.exists &&
+          previous.status !== "ready"
+        ) {
+          return null;
+        }
+
+        tx.set(
+          stateRef,
+          {
+            status: "running",
+
+            automaticRetry: false,
+
+            startedAt:
+              admin.firestore.FieldValue
+                .serverTimestamp()
+          },
+          { merge: true }
+        );
+
+        return previous;
+      },
+      { maxAttempts: 1 }
+    );
+
+    if (!state) {
+      console.log(
+        "[KnowledgeInventoryWorker] Batch not authorized."
+      );
+
+      return;
+    }
+
+    claimed = true;
+
+    let query = firestore
+      .collection(COLLECTIONS.knowledge)
+      .orderBy(
+        admin.firestore.FieldPath.documentId()
+      )
+      .limit(BATCH_SIZE);
+
+    if (state.cursor) {
+      query = query.startAfter(state.cursor);
+    }
+
+    const snapshot = await query.get();
+
+    const counts = {
+      invalid_record: 0,
+      restricted: 0,
+      legacy_identifier: 0,
+      identity_mismatch: 0,
+      scope_review_required: 0,
+      verification_required: 0,
+      sharing_review_required: 0,
+      audit_review_required: 0
+    };
+
+    let cursor = state.cursor || null;
+
+    for (const doc of snapshot.docs) {
+
+      const category =
+        classifyInventoryRecord(
+          doc.id,
+          doc.data()
+        );
+
+      counts[category]++;
+
+      cursor = doc.id;
+    }
+
+    const totals = {};
+
+    for (const key of Object.keys(counts)) {
+      totals[key] =
+        (state.totals?.[key] || 0) +
+        counts[key];
+    }
+
+    await stateRef.set({
+      status: "completed",
+
+      cursor,
+
+      inspected: snapshot.size,
+
+      totalInspected:
+        (state.totalInspected || 0) +
+        snapshot.size,
+
+      counts,
+
+      totals,
+
+      endOfCollection:
+        snapshot.size < BATCH_SIZE,
+
+      automaticRetry: false,
+
+      completedAt:
+        admin.firestore.FieldValue
+          .serverTimestamp()
+    }, {
+      merge: true
+    });
+
+    console.log(
+      "[KnowledgeInventoryWorker] Batch completed:",
+      JSON.stringify({
+        inspected: snapshot.size,
+        counts
+      })
+    );
+
+  } catch (error) {
+
+    console.error(
+      "[KnowledgeInventoryWorker] Failed:",
+      error.code || "inventory_failed"
+    );
+
+    if (claimed) {
+      try {
+
+        await stateRef.set({
+          status: "held_after_failure",
+
+          automaticRetry: false,
+
+          failedAt:
+            admin.firestore.FieldValue
+              .serverTimestamp()
+        }, {
+          merge: true
+        });
+
+      } catch {
+        console.error(
+          "[KnowledgeInventoryWorker] Failure status unavailable."
+        );
+      }
+    }
+
+  } finally {
+    running = false;
+  }
+}
