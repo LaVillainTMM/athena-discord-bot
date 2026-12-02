@@ -667,8 +667,10 @@ export async function speak(
   guild,
   voiceChannel,
   text,
-  isCurrent = () => true
+  isCurrent = () => true,
+  reportOutcome = () => {}
 ) {
+  reportOutcome("failed");
   try {
     if (!isCurrent()) return false;
 
