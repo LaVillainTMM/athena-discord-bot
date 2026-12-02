@@ -1,4 +1,8 @@
 import {
+  runLegacyReviewBatch
+} from "./knowledge/legacyReviewBatch.js";
+
+import {
   syncCategoryDirectory
 } from "./knowledge/categoryDirectorySync.js";
 
