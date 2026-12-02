@@ -63,3 +63,53 @@ assert.equal(
 console.log(
   "PASS: 8 legacy review checks"
 );
+
+import {
+  inspectLegacyPrivacy
+} from "./legacyReviewPolicy.js";
+
+assert.equal(
+  inspectLegacyPrivacy({}),
+  "missing_scope"
+);
+
+assert.equal(
+  inspectLegacyPrivacy({
+    knowledgeScope: "unclassified"
+  }),
+  "unclassified_scope"
+);
+
+assert.equal(
+  inspectLegacyPrivacy({
+    knowledgeScope: "general",
+    source: "user:123"
+  }),
+  "user_associated"
+);
+
+assert.equal(
+  inspectLegacyPrivacy({
+    knowledgeScope: "general",
+    discordUserId: "123"
+  }),
+  "user_associated"
+);
+
+assert.equal(
+  inspectLegacyPrivacy({
+    knowledgeScope: "restricted"
+  }),
+  "explicitly_restricted"
+);
+
+assert.equal(
+  inspectLegacyPrivacy({
+    knowledgeScope: "general"
+  }),
+  "general_scope_declared"
+);
+
+console.log(
+  "PASS: 6 additional privacy checks"
+);
