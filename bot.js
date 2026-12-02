@@ -1,3 +1,6 @@
+import {
+  deliverPrivateResponse
+} from "./core/privateResponseDelivery.js";
 
 import {
   enqueueVoiceRequest,
