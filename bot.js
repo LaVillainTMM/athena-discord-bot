@@ -1,4 +1,8 @@
 import {
+  workerLifecycle
+} from "./knowledge/workerLifecycle.js";
+
+import {
   startWorkerStatusSync
 } from "./knowledge/workerStatusSync.js";
 
