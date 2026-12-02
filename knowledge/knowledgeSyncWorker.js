@@ -244,21 +244,25 @@ export async function runKnowledgeSyncCycle() {
       error.message
     );
 
+        enabled = false;
+
     return {
       status: "failed",
-      retryDelayMs: getRetryDelay()
+      automaticRetry: false
     };
 
   } finally {
     running = false;
 
+    
     await publishStatus(
       consecutiveFailures > 0
-        ? "retry_wait"
+        ? "held_after_failure"
         : enabled
           ? "idle"
           : "stopped"
     );
+
   }
 }
 
