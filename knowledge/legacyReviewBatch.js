@@ -107,7 +107,9 @@ export async function runLegacyReviewBatch() {
                   .serverTimestamp()
             });
 
-            return route;
+            return route === "privacy_review_required"
+  ? `${route}:${privacyReason}`
+  : route;
           },
 
           { maxAttempts: 1 }
