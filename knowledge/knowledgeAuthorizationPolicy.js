@@ -1,5 +1,6 @@
 export const REVIEW_ACTIONS = Object.freeze([
   "view_legacy_review",
+    "classify_legacy_knowledge",
   "approve_source_processing",
 
   "approve_candidate_privacy",
