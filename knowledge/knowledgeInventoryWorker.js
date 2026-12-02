@@ -21,7 +21,19 @@ const stateRef = firestore
   .collection("athena_worker_status")
   .doc("knowledge_inventory");
 
+
 let running = false;
+
+let remainingBatches = 4;
+
+let nextTimer = null;
+
+function continuousEnabled() {
+
+  return process.env
+    .ATHENA_INVENTORY_CONTINUOUS === "true";
+}
+
 
 export async function startKnowledgeInventoryWorker() {
 
