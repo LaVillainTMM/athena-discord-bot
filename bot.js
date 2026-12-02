@@ -3702,6 +3702,7 @@ client.once(Events.ClientReady, async () => {
       error.code || "review_failed"
     )
   );
+  startWorkerStatusSync();
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
