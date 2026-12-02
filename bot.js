@@ -1,4 +1,8 @@
 import {
+  syncCategoryDirectory
+} from "./knowledge/categoryDirectorySync.js";
+
+import {
   startKnowledgeInventoryWorker
 } from "./knowledge/knowledgeInventoryWorker.js";
 
