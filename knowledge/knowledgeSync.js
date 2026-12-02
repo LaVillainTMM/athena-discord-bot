@@ -1,3 +1,4 @@
+import { evaluateCacheReplacement } from "./knowledgeRevisionPolicy.js";
 import {
   admin,
   firestore,
@@ -67,14 +68,18 @@ export async function synchronizeKnowledgeRecord(
     record
   );
 
+  let replacementDecision = null;
+
   const result = await cacheRef.transaction(
     current => {
 
-      if (
-        current &&
-        Number(current.revision) >
-          payload.revision
-      ) {
+      replacementDecision =
+        evaluateCacheReplacement(
+          current,
+          payload
+        );
+
+      if (!replacementDecision.allowed) {
         return;
       }
 
@@ -83,10 +88,16 @@ export async function synchronizeKnowledgeRecord(
   );
 
   if (!result.committed) {
-    return {
-      knowledgeId,
-      status: "newer_cache_revision"
-    };
+
+    const error = new Error(
+      "Knowledge synchronization rejected"
+    );
+
+    error.code =
+      replacementDecision?.reason ||
+      "cache_transaction_rejected";
+
+    throw error;
   }
 
   const confirmed =
@@ -100,7 +111,8 @@ export async function synchronizeKnowledgeRecord(
 
             if (
         !isCacheEligible(current) ||
-        current.revision !== record.revision
+        current.revision !== record.revision ||
+          current.evidenceRevision !== record.evidenceRevision
       ) {
         return false;
       }
@@ -120,6 +132,7 @@ export async function synchronizeKnowledgeRecord(
       tx.update(firestoreRef, {
         syncStatus: "synced",
         syncedRevision: record.revision,
+        syncedEvidenceRevision: record.evidenceRevision,
 
         syncedAt:
           admin.firestore.FieldValue
@@ -127,7 +140,7 @@ export async function synchronizeKnowledgeRecord(
       });
 
       return true;
-    });
+    }, { maxAttempts: 1 });
 
   if (!confirmed) {
 
@@ -135,6 +148,7 @@ export async function synchronizeKnowledgeRecord(
 
             if (
         current?.revision === payload.revision &&
+          current?.evidenceRevision === payload.evidenceRevision &&
         current?.integrityHash ===
           payload.integrityHash &&
         current?.cachedAt === payload.cachedAt
@@ -201,6 +215,7 @@ export async function getSynchronizedKnowledge(
     if (
       validateCacheRecord(cached) &&
       cached.revision === authoritative.revision &&
+        cached.evidenceRevision === authoritative.evidenceRevision &&
       cached.integrityHash ===
         expected.integrityHash
     ) {
@@ -337,6 +352,7 @@ export async function invalidateKnowledgeCache(
     if (
       validateCacheRecord(cached) &&
       cached.revision === expected.revision &&
+        cached.evidenceRevision === expected.evidenceRevision &&
       cached.integrityHash ===
         expected.integrityHash
     ) {
@@ -353,6 +369,7 @@ export async function invalidateKnowledgeCache(
       if (
         current &&
         current.revision === cached.revision &&
+          current.evidenceRevision === cached.evidenceRevision &&
         current.integrityHash ===
           cached.integrityHash &&
         current.cachedAt === cached.cachedAt
