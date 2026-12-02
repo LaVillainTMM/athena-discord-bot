@@ -1907,6 +1907,7 @@ async function authorizeRetainedVoiceDelivery(record) {
 
 /* ---------------- WORKER COORDINATION ---------------- */
 
+
 function runRetainedConversationWorkers(guildId) {
   const existing =
     retainedConversationWorkers.get(guildId);
@@ -1915,43 +1916,29 @@ function runRetainedConversationWorkers(guildId) {
 
   const worker = Promise.resolve()
     .then(async () => {
-      while (true) {
-        const status = getVoiceQueueStatus(guildId);
+      const status = getVoiceQueueStatus(guildId);
 
-        if (status.queued > 0) {
-          await startVoiceResponseWorker({
-            guildId,
-            generateResponse:
-              generateRetainedVoiceResponse
-          });
-        }
+      if (status.queued > 0) {
+        await startVoiceResponseWorker({
+          guildId,
+          generateResponse:
+            generateRetainedVoiceResponse
+        });
+      }
 
-        const updated = getVoiceQueueStatus(guildId);
+      if (
+        getVoiceQueueStatus(guildId)
+          .awaitingDelivery > 0
+      ) {
+        await startVoiceDeliveryWorker({
+          guildId,
 
-        if (updated.awaitingDelivery > 0) {
-          const outcome = await startVoiceDeliveryWorker({
-            guildId,
-            authorizeDelivery:
-              authorizeRetainedVoiceDelivery,
+          authorizeDelivery:
+            authorizeRetainedVoiceDelivery,
 
-            deliverResponse: async () => {
-              throw new Error(
-                "Live delivery not enabled"
-              );
-            }
-          });
-
-          if (
-            outcome === "deferred" ||
-            outcome === "idle"
-          ) {
-            break;
-          }
-
-          continue;
-        }
-
-        if (updated.queued === 0) break;
+          deliverResponse:
+            deliverRetainedVoiceResponse
+        });
       }
     })
     .finally(() => {
@@ -1960,6 +1947,29 @@ function runRetainedConversationWorkers(guildId) {
         worker
       ) {
         retainedConversationWorkers.delete(guildId);
+      }
+
+      const status = getVoiceQueueStatus(guildId);
+
+      if (
+        process.env.ATHENA_RETAINED_VOICE_QUEUE ===
+          "true" &&
+        (
+          status.queued > 0 ||
+          status.awaitingDelivery > 0
+        )
+      ) {
+        const timer = setTimeout(() => {
+          void runRetainedConversationWorkers(
+            guildId
+          ).catch(() => {
+            console.error(
+              "[RetainedConversation] Retry failed"
+            );
+          });
+        }, 3000);
+
+        timer.unref?.();
       }
     });
 
