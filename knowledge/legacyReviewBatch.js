@@ -52,7 +52,14 @@ export async function runLegacyReviewBatch() {
       { maxAttempts: 1 }
     );
 
-  if (!claimed) return;
+  if (!claimed) {
+
+  console.log(
+    "[LegacyReview] Not authorized to run."
+  );
+
+  return;
+}
 
   try {
 
