@@ -35,7 +35,13 @@ export async function startKnowledgeInventoryWorker() {
     return;
   }
 
-  if (running) return;
+  if (
+    running ||
+    nextTimer ||
+    remainingBatches <= 0
+  ) return;
+
+  remainingBatches--;
 
   running = true;
 
