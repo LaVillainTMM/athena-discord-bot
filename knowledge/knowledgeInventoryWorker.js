@@ -129,7 +129,7 @@ export async function startKnowledgeInventoryWorker() {
       sharing_review_required: 0,
       audit_review_required: 0
     };
-
+    const migrationCounts = {};
     let cursor = state.cursor || null;
 
     for (const doc of snapshot.docs) {
