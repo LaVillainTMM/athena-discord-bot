@@ -95,7 +95,10 @@ export async function runLegacyReviewBatch() {
               source.exists ? source.data() : null,
               unchanged
             );
-
+            const privacyReason =
+              source.exists
+                ? inspectLegacyPrivacy(source.data())
+                : "source_missing";
             tx.update(candidate.ref, {
 
               status: "triaged",
