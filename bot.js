@@ -3669,6 +3669,14 @@ client.once(Events.ClientReady, async () => {
     );
   }
 );
+    void startKnowledgeInventoryWorker().catch(
+    error => {
+      console.error(
+        "[KnowledgeInventoryWorker] Startup failed:",
+        error.code || "startup_failed"
+      );
+    }
+  );
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
