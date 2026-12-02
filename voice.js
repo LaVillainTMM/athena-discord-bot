@@ -1000,6 +1000,18 @@ for (const member of humanParticipants) {
     activeListeners.set(channelId, { client: discordClient, sessionId });
   }
 
+  if (channelId) {
+    attachDiscordConversationFloor({
+      connection,
+      guild,
+      channelId
+    });
+
+    console.log(
+      "[ConversationFloor] Human speech monitoring active"
+    );
+  }
+
   receiver.speaking.on("start", async (userId) => {
   const key = `${guild.id}_${userId}`;
 
