@@ -54,10 +54,17 @@ export async function startKnowledgeInventoryWorker() {
           : {};
 
         
+        
         if (
           snapshot.exists &&
-          previous.status !== "ready"
+          previous.status !== "ready" &&
+          !(
+            continuousEnabled() &&
+            previous.status === "completed" &&
+            previous.endOfCollection === false
+          )
         ) {
+
 
           console.log(
             "[KnowledgeInventoryWorker] Existing state:",
