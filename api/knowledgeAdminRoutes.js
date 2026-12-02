@@ -1,3 +1,6 @@
+import {
+  classifyLegacyRecord
+} from "../knowledge/legacyClassificationRepository.js";
 
 import {
   requireKnowledgeReviewer
