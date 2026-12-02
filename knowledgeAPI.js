@@ -71,7 +71,7 @@ export const knowledgeAPI = {
         verified,
         explanation,
       });
-      cachedKnowledge = [];
+      
       console.log("[KnowledgeAPI] Stored:", title);
     } catch (err) {
       console.error("[KnowledgeAPI] Failed to store knowledge:", err.message);
