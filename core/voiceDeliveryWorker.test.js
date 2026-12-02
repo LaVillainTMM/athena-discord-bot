@@ -127,3 +127,59 @@ console.log("PASS: Unauthorized delivery prevented");
 console.log(
   "ALL VOICE DELIVERY WORKER TESTS PASSED"
 );
+
+const retryResponseId =
+  prepareResponse("user-3");
+
+for (let attempt = 1; attempt <= 10; attempt++) {
+  const outcome = await startVoiceDeliveryWorker({
+    guildId,
+
+    authorizeDelivery: async () => ({
+      allowed: true,
+      mode: "dm"
+    }),
+
+    deliverResponse: async () => ({
+      completed: false,
+      deliveredCharacters: 0
+    })
+  });
+
+  assert.equal(
+    outcome,
+    attempt < 10 ? "deferred" : "held"
+  );
+}
+
+const heldResponse = getVoiceResponseRecord(
+  guildId,
+  retryResponseId
+);
+
+assert.equal(
+  heldResponse.status,
+  "held"
+);
+
+assert.equal(
+  heldResponse.holdReason,
+  "delivery_retry_limit"
+);
+
+assert.equal(
+  heldResponse.deliveryAttempts,
+  10
+);
+
+assert.equal(
+  getRemainingVoiceResponse(
+    guildId,
+    retryResponseId
+  ),
+  answer
+);
+
+console.log(
+  "PASS: Retry limit enforced without losing response"
+);
