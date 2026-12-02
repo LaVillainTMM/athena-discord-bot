@@ -1495,6 +1495,21 @@ async function handleVoiceTranscript({
   isCurrent,
   acceptTurn
 }) {
+  
+  if (
+    process.env.ATHENA_RETAINED_VOICE_QUEUE === "true"
+  ) {
+    return handleRetainedVoiceTranscript({
+      user,
+      userId,
+      guild,
+      channel,
+      transcript,
+      sessionId,
+      isCurrent
+    });
+  }
+
   if (
     !guild ||
     !channel ||
