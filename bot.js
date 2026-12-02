@@ -46,7 +46,8 @@ import {
   buildCognitiveKnowledgeBlock
 } from "./knowledge/knowledgeBridge.js";
 import {
-  startKnowledgeSyncWorker
+  startKnowledgeSyncWorker,
+  stopKnowledgeSyncWorker
 } from "./knowledge/knowledgeSyncWorker.js";
 import {
   startRealtimeStatus
