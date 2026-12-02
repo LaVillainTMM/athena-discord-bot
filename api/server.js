@@ -1,6 +1,9 @@
 
 import express from "express";
 
+import {
+  registerKnowledgeAdminRoutes
+} from "./knowledgeAdminRoutes.js";
 export function startAthenaAPI() {
   const app = express();
 
