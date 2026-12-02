@@ -1,3 +1,19 @@
+
+import {
+  enqueueVoiceRequest,
+  cancelUserVoiceRequests,
+  getVoiceQueueStatus
+} from "./core/retainedResponseQueue.js";
+
+import {
+  startVoiceResponseWorker
+} from "./core/voiceResponseWorker.js";
+
+import {
+  startVoiceDeliveryWorker
+} from "./core/voiceDeliveryWorker.js";
+
+
 import {
   classifyIntelligenceRequest,
   assessFastKnowledge
