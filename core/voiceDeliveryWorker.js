@@ -127,6 +127,26 @@ async function processDelivery({
       }
     }
 
+    
+    const MAX_DELIVERY_ATTEMPTS = 1;
+
+    if (
+      record.deliveryAttempts >=
+      MAX_DELIVERY_ATTEMPTS
+    ) {
+      holdVoiceRequest(
+        guildId,
+        responseId,
+        "delivery_retry_limit"
+      );
+
+      console.warn(
+        "[VoiceDeliveryWorker] Retry limit reached; response retained"
+      );
+
+      return "held";
+    }
+
     deferVoiceResponse(
       guildId,
       responseId
@@ -137,6 +157,7 @@ async function processDelivery({
     );
 
     return "deferred";
+
 
   } catch (error) {
     if (isActive()) {
