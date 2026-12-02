@@ -1895,15 +1895,261 @@ async function generateRetainedVoiceResponse(
 
 /* ---------------- DELIVERY AUTHORIZATION ---------------- */
 
+
+/* ---------------- RECIPIENT AUTHORIZATION ---------------- */
+
+async function getAuthorizedResponseRecipient(record) {
+  const guild = client.guilds.cache.get(
+    record.guildId
+  );
+
+  if (!guild) return null;
+
+  try {
+    const member = await guild.members.fetch({
+      user: record.discordUserId,
+      force: true
+    });
+
+    if (
+      !member ||
+      member.user.bot ||
+      member.id !== record.discordUserId
+    ) {
+      return null;
+    }
+
+    if (
+      requiresDuhRole(record.request) &&
+      !(await hasDuhRole(member.id))
+    ) {
+      return null;
+    }
+
+    return { guild, member };
+
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- AUDIENCE VALIDATION ---------------- */
+
+function canDeliverPrivateVoice(record, guild) {
+  const channel = guild.channels.cache.get(
+    record.channelId
+  );
+
+  if (
+    !channel?.isVoiceBased() ||
+    !channel.members.has(record.discordUserId) ||
+    !isInVoice(guild.id) ||
+    getVoiceChannelId(guild.id) !== channel.id
+  ) {
+    return false;
+  }
+
+  return (
+    channel.members.size === 2 &&
+    channel.members.has(client.user.id) &&
+    channel.members.has(record.discordUserId)
+  );
+}
+
+/* ---------------- DELIVERY ROUTING ---------------- */
+
 async function authorizeRetainedVoiceDelivery(record) {
-  // Fail closed until audience authorization
-  // and private delivery are implemented.
+  const recipient =
+    await getAuthorizedResponseRecipient(record);
+
+  if (!recipient) {
+    return {
+      allowed: false,
+      reason: "recipient_not_authorized"
+    };
+  }
+
+  if (
+    canDeliverPrivateVoice(
+      record,
+      recipient.guild
+    )
+  ) {
+    return {
+      allowed: true,
+      mode: "voice"
+    };
+  }
 
   return {
-    allowed: false,
-    reason: "awaiting_delivery_authorization"
+    allowed: true,
+    mode: "dm"
   };
 }
+
+/* ---------------- LIVE RESPONSE DELIVERY ---------------- */
+
+async function deliverRetainedVoiceResponse({
+  record,
+  remaining,
+  mode,
+  isActive
+}) {
+  if (!isActive()) {
+    return {
+      completed: false,
+      deliveredCharacters: 0
+    };
+  }
+
+  if (mode === "dm") {
+    return deliverPrivateResponse({
+      record,
+      remaining,
+      isActive,
+
+      authorizeRecipient: async currentRecord =>
+        Boolean(
+          await getAuthorizedResponseRecipient(
+            currentRecord
+          )
+        ),
+
+      sendMessage: async ({
+        recipientId,
+        content,
+        allowedMentions
+      }) => {
+        if (
+          recipientId !== record.discordUserId ||
+          !isActive()
+        ) {
+          return false;
+        }
+
+        const recipient =
+          await getAuthorizedResponseRecipient(
+            record
+          );
+
+        if (!recipient || !isActive()) {
+          return false;
+        }
+
+        await recipient.member.user.send({
+          content,
+          allowedMentions
+        });
+
+        console.log(
+          "[RetainedConversation] Private message sent"
+        );
+
+        return true;
+      }
+    });
+  }
+
+  if (mode !== "voice") {
+    throw new Error("Unsupported delivery mode");
+  }
+
+  const recipient =
+    await getAuthorizedResponseRecipient(record);
+
+  if (!recipient || !isActive()) {
+    return {
+      completed: false,
+      deliveredCharacters: 0
+    };
+  }
+
+  const guild = recipient.guild;
+
+  const channel = guild.channels.cache.get(
+    record.channelId
+  );
+
+  let deliveredCharacters = 0;
+
+  const segments =
+    splitRetainedVoiceSegments(remaining);
+
+  for (const segment of segments) {
+    const canContinue = () =>
+      isActive() &&
+      canDeliverPrivateVoice(record, guild);
+
+    if (!canContinue()) break;
+
+    const deadline = Date.now() + 30000;
+
+    const completed = await speak(
+      guild,
+      channel,
+      segment,
+      () =>
+        canContinue() &&
+        Date.now() < deadline
+    );
+
+    if (!completed) break;
+
+    deliveredCharacters += segment.length;
+
+    console.log(
+      "[RetainedConversation] Voice segment completed"
+    );
+  }
+
+  return {
+    completed:
+      deliveredCharacters === remaining.length,
+
+    deliveredCharacters
+  };
+}
+
+/* ---------------- RESPONSE SEGMENTATION ---------------- */
+
+function splitRetainedVoiceSegments(text) {
+  const segments = [];
+
+  let offset = 0;
+
+  while (offset < text.length) {
+    let end = Math.min(
+      offset + 150,
+      text.length
+    );
+
+    if (end < text.length) {
+      const boundary = text.lastIndexOf(
+        " ",
+        end - 1
+      );
+
+      if (boundary > offset) {
+        end = boundary + 1;
+      }
+
+      const last = text.charCodeAt(end - 1);
+
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        end--;
+      }
+    }
+
+    segments.push(
+      text.slice(offset, end)
+    );
+
+    offset = end;
+  }
+
+  return segments;
+}
+
 
 /* ---------------- WORKER COORDINATION ---------------- */
 
