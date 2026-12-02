@@ -4,40 +4,52 @@ import { storeNewKnowledge, startAutonomousLearning } from "./lib/knowledgeUpdat
 import { fetchFact } from "./lib/fetchFact.js";
 import { firestore } from "./firebase.js";
 
-let cachedKnowledge = [];
-let lastCacheTime = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
- * Get all verified knowledge entries from Firestore.
- * Returns cached results if within TTL.
+ * Retrieve authorized knowledge relevant
+ * to a specific request.
+ *
+ * Never return the entire knowledge
+ * collection or unverified legacy data.
  */
-export async function getKnowledgeBase() {
-  const now = Date.now();
-  if (cachedKnowledge.length > 0 && now - lastCacheTime < CACHE_TTL_MS) {
-    return cachedKnowledge;
+export async function getKnowledgeBase(
+  query = ""
+) {
+
+  if (
+    typeof query !== "string" ||
+    !query.trim()
+  ) {
+    return [];
   }
 
   try {
-    const snapshot = await firestore.collection("athena_knowledge").get();
-    const entries = [];
-    snapshot.forEach(doc => {
-      const data = doc.data();
-      if (data.verified) {
-        const label = data.title || data.topic || "Knowledge";
-        const body = data.content || data.body || "";
-        const category = data.category || "";
-        entries.push(category ? `[${category}] ${label}: ${body}` : `${label}: ${body}`);
-      }
-    });
-    cachedKnowledge = entries;
-    lastCacheTime = now;
-    return entries;
+
+    const result =
+      await retrieveCognitiveKnowledge(
+        query.trim(),
+        { mode: "full" }
+      );
+
+    if (result.status !== "found") {
+      return [];
+    }
+
+    return result.records.map(
+      record => JSON.stringify(record)
+    );
+
   } catch (error) {
-    console.error("[KnowledgeAPI] Error fetching knowledge base:", error.message);
-    return cachedKnowledge;
+
+    console.warn(
+      "[KnowledgeAPI] Retrieval unavailable:",
+      error.code || "retrieval_failed"
+    );
+
+    return [];
   }
 }
+
 
 /**
  * Store a new knowledge entry from any source.
