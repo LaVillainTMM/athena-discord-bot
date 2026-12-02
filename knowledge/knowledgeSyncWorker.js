@@ -203,68 +203,116 @@ async function inspectCachedRecords() {
           .knowledgeId;
 }
 
+
 export async function runKnowledgeSyncCycle() {
+
+  if (
+    process.env.ATHENA_KNOWLEDGE_SYNC !== "true"
+  ) {
+
+    return { status: "disabled" };
+  }
+
   if (running) {
+
     return { status: "busy" };
   }
 
   running = true;
-  statistics.cycles++;
 
-  const startedAt = Date.now();
+  let executionId = null;
 
   try {
+
+    executionId =
+      await controller.claim(WORKER_ID);
+
+    if (!executionId) {
+
+      enabled = false;
+
+      return { status: "blocked" };
+    }
+
+    statistics.cycles++;
+
     await processPendingRecords();
+
     await inspectCachedRecords();
 
-    consecutiveFailures = 0;
+    await controller.finish(
+      WORKER_ID,
+      executionId,
+      true
+    );
 
     statistics.lastSuccessfulCycle =
       Date.now();
 
     console.log(
-      "[KnowledgeSyncWorker] Cycle completed:",
-      JSON.stringify({
-        durationMs: Date.now() - startedAt,
-        ...statistics
-      })
+      "[KnowledgeSyncWorker] Cycle completed"
     );
 
     return {
+
       status: "completed",
+
       ...statistics
     };
 
   } catch (error) {
+
+    enabled = false;
+
     consecutiveFailures++;
+
     statistics.failures++;
+
+    if (executionId) {
+
+      try {
+
+        await controller.finish(
+          WORKER_ID,
+          executionId,
+          false
+        );
+
+      } catch {
+
+        console.error(
+          "[KnowledgeSyncWorker] Recovery required"
+        );
+      }
+    }
 
     console.error(
       "[KnowledgeSyncWorker] Cycle failed:",
-      error.message
+      error.code || "sync_failed"
     );
 
-        enabled = false;
-
     return {
+
       status: "failed",
+
       automaticRetry: false
     };
 
   } finally {
+
     running = false;
 
-    
     await publishStatus(
-      consecutiveFailures > 0
+
+      consecutiveFailures
         ? "held_after_failure"
         : enabled
           ? "idle"
           : "stopped"
     );
-
   }
 }
+
 
 function scheduleNextCycle(delay) {
   if (!enabled) return;
