@@ -1788,6 +1788,289 @@ state.activeUntil = 0;
 }
 
 
+/* ======================================================
+   ATHENA RETAINED CONVERSATION INTEGRATION
+====================================================== */
+
+const retainedVoiceSessions = new Map();
+const retainedConversationWorkers = new Map();
+
+/* ---------------- RESPONSE GENERATION ---------------- */
+
+async function generateRetainedVoiceResponse(
+  request,
+  isActive
+) {
+  if (!isActive()) return null;
+
+  const guild = client.guilds.cache.get(
+    request.guildId
+  );
+
+  if (!guild) {
+    throw new Error("Guild unavailable");
+  }
+
+  const channel = await guild.channels.fetch(
+    request.channelId
+  );
+
+  const user = await client.users.fetch(
+    request.discordUserId
+  );
+
+  if (!channel || !user || user.bot) {
+    throw new Error("Conversation unavailable");
+  }
+
+  const member = await guild.members.fetch(user.id);
+
+  if (!member || !isActive()) return null;
+
+  if (
+    requiresDuhRole(request.request) &&
+    !(await hasDuhRole(user.id))
+  ) {
+    return "That topic requires the Duh tag.";
+  }
+
+  const athenaUserId =
+    await getOrCreateAthenaUser(user);
+
+  if (!isActive()) return null;
+
+  console.log(
+    "[RetainedConversation] Generating answer"
+  );
+
+  const response = await getAthenaResponse(
+    request.request,
+    athenaUserId,
+    user.id,
+    channel,
+    guild,
+    {
+      voice: true,
+      isCurrent: isActive
+    }
+  );
+
+  if (!isActive()) return null;
+
+  return typeof response === "string"
+    ? response.trim()
+    : null;
+}
+
+/* ---------------- DELIVERY AUTHORIZATION ---------------- */
+
+async function authorizeRetainedVoiceDelivery(record) {
+  // Fail closed until audience authorization
+  // and private delivery are implemented.
+
+  return {
+    allowed: false,
+    reason: "awaiting_delivery_authorization"
+  };
+}
+
+/* ---------------- WORKER COORDINATION ---------------- */
+
+function runRetainedConversationWorkers(guildId) {
+  const existing =
+    retainedConversationWorkers.get(guildId);
+
+  if (existing) return existing;
+
+  const worker = Promise.resolve()
+    .then(async () => {
+      while (true) {
+        const status = getVoiceQueueStatus(guildId);
+
+        if (status.queued > 0) {
+          await startVoiceResponseWorker({
+            guildId,
+            generateResponse:
+              generateRetainedVoiceResponse
+          });
+        }
+
+        const updated = getVoiceQueueStatus(guildId);
+
+        if (updated.awaitingDelivery > 0) {
+          const outcome = await startVoiceDeliveryWorker({
+            guildId,
+            authorizeDelivery:
+              authorizeRetainedVoiceDelivery,
+
+            deliverResponse: async () => {
+              throw new Error(
+                "Live delivery not enabled"
+              );
+            }
+          });
+
+          if (
+            outcome === "deferred" ||
+            outcome === "idle"
+          ) {
+            break;
+          }
+
+          continue;
+        }
+
+        if (updated.queued === 0) break;
+      }
+    })
+    .finally(() => {
+      if (
+        retainedConversationWorkers.get(guildId) ===
+        worker
+      ) {
+        retainedConversationWorkers.delete(guildId);
+      }
+    });
+
+  retainedConversationWorkers.set(
+    guildId,
+    worker
+  );
+
+  return worker;
+}
+
+/* ---------------- REQUEST ACCEPTANCE ---------------- */
+
+async function handleRetainedVoiceTranscript({
+  user,
+  userId,
+  guild,
+  channel,
+  transcript,
+  sessionId,
+  isCurrent
+}) {
+  if (
+    !guild ||
+    !channel ||
+    !user ||
+    user.bot ||
+    user.id !== userId ||
+    !sessionId ||
+    !isCurrent?.() ||
+    !channel.members.has(userId)
+  ) {
+    return;
+  }
+
+  const normalized =
+    normalizeVoiceText(transcript);
+
+  if (
+    !normalized ||
+    /^(you|uh|um|hmm|oof)$/.test(normalized)
+  ) {
+    return;
+  }
+
+  const addressed =
+    VOICE_NAME_RX.test(transcript);
+
+  if (!addressed) {
+    console.log(
+      "[RetainedConversation] Background speech ignored"
+    );
+
+    return;
+  }
+
+  const sessionKey =
+    `${channel.id}:${sessionId}`;
+
+  let state = retainedVoiceSessions.get(guild.id);
+
+  if (!state || state.sessionKey !== sessionKey) {
+    state = {
+      sessionKey,
+      recentInputs: new Map()
+    };
+
+    retainedVoiceSessions.set(
+      guild.id,
+      state
+    );
+  }
+
+  const stopCommand =
+    /^(athena|atina|athina|athene) (stop|be quiet|stop talking)$/
+      .test(normalized);
+
+  if (stopCommand) {
+    const cancelled = cancelUserVoiceRequests({
+      guildId: guild.id,
+      discordUserId: userId
+    });
+
+    console.log(
+      `[RetainedConversation] Cancelled: ${cancelled}`
+    );
+
+    return;
+  }
+
+  const now = Date.now();
+
+  for (const [key, time] of state.recentInputs) {
+    if (now - time > VOICE_DUPLICATE_MS) {
+      state.recentInputs.delete(key);
+    }
+  }
+
+  const inputKey = `${userId}:${normalized}`;
+
+  if (state.recentInputs.has(inputKey)) {
+    return;
+  }
+
+  const result = enqueueVoiceRequest({
+    guildId: guild.id,
+    channelId: channel.id,
+    discordUserId: userId,
+    sessionId,
+    text: transcript
+  });
+
+  if (!result.accepted) {
+    console.warn(
+      "[RetainedConversation] Request rejected:",
+      result.reason
+    );
+
+    return;
+  }
+
+  state.recentInputs.set(inputKey, now);
+
+  console.log(
+    "[RetainedConversation] Request accepted"
+  );
+
+  console.log(
+    "[RetainedConversation] Queue:",
+    getVoiceQueueStatus(guild.id)
+  );
+
+  void runRetainedConversationWorkers(
+    guild.id
+  ).catch(error => {
+    console.error(
+      "[RetainedConversation] Worker failed:",
+      error?.message
+    );
+  });
+}
+
 /* ---------------- MESSAGE HANDLER ---------------- */
 /* ──────────────────────────────────────────────────────
    MULTI-INSTANCE DEDUP LOCK
