@@ -171,13 +171,19 @@ await state.set({
 
   } catch (error) {
 
-    await state.set({
+    
+await state.set({
 
-      status: "held_after_failure",
+  status: "held_after_failure",
 
-      automaticRetry: false
+  automaticRetry: false,
 
-    }, { merge: true });
+  failedAt:
+    admin.firestore.FieldValue
+      .serverTimestamp()
+
+}, { merge: true });
+
 
     throw error;
   }
