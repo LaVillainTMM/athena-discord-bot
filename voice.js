@@ -758,10 +758,21 @@ for (const chunk of chunks) {
   const stream = await gttsTtsStream(chunk);
 
 
-          if (!isCurrent()) {
-            stream.destroy();
-            return false;
-          }
+          
+if (
+  !isCurrent() ||
+  voiceConnections.get(guild.id) !== state ||
+  state.connection.state.status !==
+    VoiceConnectionStatus.Ready ||
+  !canAthenaSpeak(
+    guild.id,
+    voiceChannel.id
+  )
+) {
+  stream.destroy();
+  return false;
+}
+
 
           const resource = createAudioResource(
             stream,
