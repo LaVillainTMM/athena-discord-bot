@@ -20,7 +20,7 @@ export function startAthenaAPI() {
       timestamp: new Date().toISOString()
     });
   });
-
+  // Reject undefined endpoints
   // Reject undefined endpoints
   app.use((req, res) => {
     res.status(404).json({
