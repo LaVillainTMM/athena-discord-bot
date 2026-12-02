@@ -40,7 +40,8 @@ export async function startKnowledgeInventoryWorker() {
   running = true;
 
   let claimed = false;
-
+  let continueAfterSuccess = false;
+  
   try {
 
     const state = await firestore.runTransaction(
