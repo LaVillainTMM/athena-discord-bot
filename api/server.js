@@ -20,6 +20,7 @@ export function startAthenaAPI() {
       timestamp: new Date().toISOString()
     });
   });
+    registerKnowledgeAdminRoutes(app);
   // Reject undefined endpoints
   // Reject undefined endpoints
   app.use((req, res) => {
