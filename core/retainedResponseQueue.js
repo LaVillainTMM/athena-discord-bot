@@ -332,3 +332,97 @@ export function getVoiceResponseRecord(
     getRecord(guildId, responseId)
   );
 }
+
+/* ======================================================
+   REQUEST OWNERSHIP AND CANCELLATION
+====================================================== */
+
+export function cancelUserVoiceRequests({
+  guildId,
+  discordUserId
+}) {
+  const queue = queues.get(guildId);
+
+  if (!queue) return 0;
+
+  let cancelled = 0;
+
+  for (const [responseId, record] of queue) {
+    if (record.discordUserId !== discordUserId) {
+      continue;
+    }
+
+    queue.delete(responseId);
+    cancelled++;
+  }
+
+  if (queue.size === 0) {
+    queues.delete(guildId);
+  }
+
+  return cancelled;
+}
+
+export function isVoiceRequestActive(
+  guildId,
+  responseId
+) {
+  return Boolean(
+    getRecord(guildId, responseId)
+  );
+}
+
+/* ======================================================
+   FAILED RESPONSE RETENTION
+====================================================== */
+
+export function holdVoiceRequest(
+  guildId,
+  responseId,
+  reason = "processing_failed"
+) {
+  const record = getRecord(guildId, responseId);
+
+  if (!record) return false;
+
+  record.status = "held";
+  record.holdReason = reason;
+  record.updatedAt = Date.now();
+
+  return true;
+}
+
+export function releaseHeldVoiceRequest(
+  guildId,
+  responseId
+) {
+  const record = getRecord(guildId, responseId);
+
+  if (!record || record.status !== "held") {
+    return false;
+  }
+
+  record.status = record.response
+    ? "awaiting_delivery"
+    : "queued";
+
+  record.holdReason = null;
+  record.updatedAt = Date.now();
+
+  return true;
+}
+
+export function listHeldVoiceRequests(guildId) {
+  const queue = queues.get(guildId);
+
+  if (!queue) return [];
+
+  return [...queue.values()]
+    .filter(record => record.status === "held")
+    .map(record => ({
+      responseId: record.responseId,
+      discordUserId: record.discordUserId,
+      reason: record.holdReason,
+      updatedAt: record.updatedAt
+    }));
+}
