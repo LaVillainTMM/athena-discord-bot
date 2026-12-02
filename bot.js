@@ -1,4 +1,8 @@
 import {
+  startWorkerStatusSync
+} from "./knowledge/workerStatusSync.js";
+
+import {
   runLegacyReviewBatch
 } from "./knowledge/legacyReviewBatch.js";
 
