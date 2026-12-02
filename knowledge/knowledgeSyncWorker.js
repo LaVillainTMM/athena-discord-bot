@@ -46,13 +46,7 @@ const statistics = {
   lastSuccessfulCycle: null
 };
 
-function getRetryDelay() {
-  return Math.min(
-    MAX_RETRY_MS,
-    INTERVAL_MS *
-      Math.pow(2, consecutiveFailures)
-  );
-}
+
 
 async function publishStatus(status) {
   try {
