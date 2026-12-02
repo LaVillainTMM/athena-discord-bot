@@ -531,22 +531,81 @@ export function getVoiceChannelId(guildId) {
 }
 
 /* ── Helper: play a single audio resource and wait for it to finish ── */
-function playAndWait(player, resource) {
+
+function playAndWait(
+  player,
+  resource,
+  isCurrent = () => true
+) {
   return new Promise((resolve) => {
-    const onIdle = () => {
-      player.removeListener("error", onError);
-      resolve();
-    };
-    const onError = (err) => {
-      console.error("[Voice] Playback error:", err.message);
-      player.removeListener(AudioPlayerStatus.Idle, onIdle);
-      resolve();
-    };
-    player.play(resource);
-    player.once(AudioPlayerStatus.Idle, onIdle);
-    player.once("error", onError);
+    let settled = false;
+    let monitor = null;
+
+    function finish(completed) {
+      if (settled) return;
+
+      settled = true;
+
+      if (monitor) {
+        clearInterval(monitor);
+      }
+
+      player.removeListener(
+        AudioPlayerStatus.Idle,
+        onIdle
+      );
+
+      player.removeListener(
+        "error",
+        onError
+      );
+
+      resolve(completed);
+    }
+
+    function onIdle() {
+      finish(isCurrent());
+    }
+
+    function onError(error) {
+      console.error(
+        "[Voice] Playback error:",
+        error.message
+      );
+
+      finish(false);
+    }
+
+    if (!isCurrent()) {
+      finish(false);
+      return;
+    }
+
+    player.once(
+      AudioPlayerStatus.Idle,
+      onIdle
+    );
+
+    player.once(
+      "error",
+      onError
+    );
+
+    monitor = setInterval(() => {
+      if (!isCurrent()) {
+        finish(false);
+        player.stop(true);
+      }
+    }, 100);
+
+    try {
+      player.play(resource);
+    } catch (error) {
+      onError(error);
+    }
   });
 }
+
 
 async function waitForVoiceOpening(
   guild,
