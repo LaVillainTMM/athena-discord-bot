@@ -85,14 +85,38 @@ export function attachDiscordConversationFloor({
     }
   }
 
+  
   function onConnectionStateChange(oldState, newState) {
-    if (
-      newState.status === "destroyed" ||
-      newState.status === "disconnected"
-    ) {
+    if (disposed) return;
+
+    if (newState.status === "destroyed") {
       dispose();
+      return;
+    }
+
+    if (newState.status !== "ready") {
+      clearFloor(guild.id, floor);
+      return;
+    }
+
+    if (oldState.status !== "ready") {
+      floor = initializeFloor(
+        guild.id,
+        channelId
+      );
+
+      session.floor = floor;
+
+      for (const userId of receiver.speaking.users.keys()) {
+        onStart(userId);
+      }
+
+      console.log(
+        "[ConversationFloor] Restored after reconnection"
+      );
     }
   }
+
 
   function dispose() {
     if (disposed) return;
