@@ -40,13 +40,23 @@ export async function runLegacyReviewBatch() {
   )
 ) return false;
 
-        tx.set(state, {
+        
+tx.set(state, {
 
-          status: "running",
+  status: "running",
 
-          automaticRetry: false
+  automaticRetry: false,
 
-        }, { merge: true });
+  startedAt:
+    admin.firestore.FieldValue
+      .serverTimestamp(),
+
+  completedAt: null,
+
+  failedAt: null
+
+}, { merge: true });
+
 
         return true;
       },
