@@ -164,7 +164,10 @@ export async function startKnowledgeInventoryWorker() {
         (state.totals?.[key] || 0) +
         counts[key];
     }
-
+    console.log(
+      "[LegacyMigration] Batch results:",
+      JSON.stringify(migrationCounts)
+    );
     await stateRef.set({
       status: "completed",
 
