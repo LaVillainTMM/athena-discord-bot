@@ -59,7 +59,7 @@ export async function runLegacyReviewBatch() {
     const batch = await firestore
       .collection(MIGRATION_COLLECTION)
       .where("status", "==", "pending_review")
-      .limit(5)
+      .limit(25)
       .get();
 
     const counts = {};
