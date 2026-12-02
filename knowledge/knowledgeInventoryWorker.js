@@ -1,3 +1,6 @@
+import {
+  registerLegacyRecord
+} from "./legacyMigrationRepository.js";
 
 import {
   admin,
