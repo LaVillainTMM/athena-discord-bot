@@ -1,4 +1,8 @@
 import {
+  startUniversalIndexWorker
+} from "./knowledge/universalIndexWorker.js";
+
+import {
   deliverPrivateResponse
 } from "./core/privateResponseDelivery.js";
 
