@@ -9,95 +9,86 @@ export function createWorkerController(
   db,
   timestamp
 ) {
-
   const ref = id => db
     .collection("athena_worker_status")
     .doc(id);
 
+  function assertOwnership(doc, executionId) {
+    if (
+      !doc.exists ||
+      doc.data().status !== "running" ||
+      doc.data().executionId !== executionId
+    ) {
+      throw new Error("Worker ownership lost");
+    }
+  }
+
   return {
 
     async claim(id) {
-
       const executionId = randomUUID();
 
-      return db.runTransaction(
+      return db.runTransaction(async tx => {
+        const doc = await tx.get(ref(id));
 
-        async tx => {
+        const state = doc.exists
+          ? doc.data()
+          : null;
 
-          const doc =
-            await tx.get(ref(id));
+        if (!canClaimWorker(state, {
+          continuous: true
+        })) {
+          return null;
+        }
 
-          const state =
-            doc.exists
-              ? doc.data()
-              : null;
+        tx.set(ref(id), {
+          status: "running",
+          executionId,
+          startedAt: timestamp(),
+          automaticRetry: false
+        }, { merge: true });
 
-          if (
-            !canClaimWorker(state, {
-              continuous: true
-            })
-          ) {
+        return executionId;
 
-            return null;
-          }
+      }, { maxAttempts: 1 });
+    },
 
-          tx.set(ref(id), {
+    async loadCheckpoint(id, executionId) {
+      const doc = await ref(id).get();
 
-            status: "running",
+      assertOwnership(doc, executionId);
 
-            executionId,
-
-            startedAt: timestamp(),
-
-            automaticRetry: false
-
-          }, { merge: true });
-
-          return executionId;
-        },
-
-        { maxAttempts: 1 }
-      );
+      return doc.data().checkpoint || null;
     },
 
     async finish(
       id,
       executionId,
-      success
+      success,
+      checkpoint = null
     ) {
+      return db.runTransaction(async tx => {
+        const doc = await tx.get(ref(id));
 
-      return db.runTransaction(
+        assertOwnership(doc, executionId);
 
-        async tx => {
+        const update = {
+          status: success
+            ? "completed"
+            : "held_after_failure",
 
-          const doc =
-            await tx.get(ref(id));
+          finishedAt: timestamp(),
 
-          if (
-            !doc.exists ||
-            doc.data().status !== "running" ||
-            doc.data().executionId !== executionId
-          ) {
+          automaticRetry: false
+        };
 
-            throw new Error(
-              "Worker ownership lost"
-            );
-          }
+        if (success && checkpoint !== null) {
+          update.checkpoint = checkpoint;
+        }
 
-          tx.update(ref(id), {
+        tx.update(ref(id), update);
 
-            status: success
-              ? "completed"
-              : "held_after_failure",
-
-            finishedAt: timestamp(),
-
-            automaticRetry: false
-          });
-        },
-
-        { maxAttempts: 1 }
-      );
+      }, { maxAttempts: 1 });
     }
   };
 }
