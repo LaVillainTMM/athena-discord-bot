@@ -4169,5 +4169,51 @@ if (backgroundTasksEnabled) {
 client.login(process.env.DISCORD_TOKEN);
 
 
+
 // Initialize Athena's cross-platform gateway
-startAthenaAPI();
+
+const apiServer = startAthenaAPI();
+
+let shuttingDown = false;
+
+async function shutdown(signal) {
+
+  if (shuttingDown) return;
+
+  shuttingDown = true;
+
+  console.log(
+    "[Shutdown]",
+    signal
+  );
+
+  const drained =
+    workerLifecycle.drain(8000);
+
+  stopKnowledgeSyncWorker();
+
+  apiServer.close();
+
+  const complete = await drained;
+
+  console.log(
+    "[Shutdown] Workers drained:",
+    complete
+  );
+
+  client.destroy();
+
+  process.exit(
+    complete ? 0 : 1
+  );
+}
+
+process.once(
+  "SIGTERM",
+  () => void shutdown("SIGTERM")
+);
+
+process.once(
+  "SIGINT",
+  () => void shutdown("SIGINT")
+);
