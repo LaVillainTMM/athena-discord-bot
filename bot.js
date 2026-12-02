@@ -3681,6 +3681,14 @@ client.once(Events.ClientReady, async () => {
       );
     }
   );
+  
+  void syncCategoryDirectory().catch(
+    error => console.error(
+      "[CategorySync] Startup failed:",
+      error.code || "sync_failed"
+    )
+  );
+
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);
 
