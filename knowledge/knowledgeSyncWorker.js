@@ -1,3 +1,8 @@
+import {
+  verifyKnowledgeDistribution
+} from "./knowledgeDistributionGateRepository.js";
+
+import { planReconciliation } from "./knowledgeReconciliationPolicy.js";
 import { workerLifecycle } from "./workerLifecycle.js";
 import {
   createWorkerController
@@ -16,7 +21,7 @@ import {
 import {
   KNOWLEDGE_CACHE_PATH,
   isCacheEligible,
-  validateCacheRecord,
+
   buildCacheRecord
 } from "./knowledgeSyncPolicy.js";
 
@@ -103,12 +108,30 @@ async function processPendingRecords() {
       continue;
     }
 
-    const result =
-      await synchronizeKnowledgeRecord(doc.id);
+    let result;
 
-    if (result.status === "synced") {
-      statistics.synchronized++;
+    try {
+
+      result =
+        await synchronizeKnowledgeRecord(doc.id);
+
+    } catch (error) {
+
+      throw reconciliationError(
+        error.code || "pending_sync_failed",
+        doc.id
+      );
     }
+
+    if (result.status !== "synced") {
+
+      throw reconciliationError(
+        "pending_sync_not_confirmed",
+        doc.id
+      );
+    }
+
+    statistics.synchronized++;
   }
 
   pendingCursor =
@@ -119,7 +142,21 @@ async function processPendingRecords() {
         ].id;
 }
 
+function reconciliationError(code, knowledgeId) {
+
+  const error = new Error(
+    "Knowledge reconciliation held"
+  );
+
+  error.code = code;
+
+  error.knowledgeId = knowledgeId;
+
+  return error;
+}
+
 async function inspectCachedRecords() {
+
   let query = rtdb
     .ref(KNOWLEDGE_CACHE_PATH)
     .orderByKey();
@@ -135,10 +172,12 @@ async function inspectCachedRecords() {
   const records = [];
 
   snapshot.forEach(child => {
+
     records.push({
       knowledgeId: child.key,
       cached: child.val()
     });
+
   });
 
   if (records.length === 0) {
@@ -147,55 +186,150 @@ async function inspectCachedRecords() {
   }
 
   for (const entry of records) {
-    const { knowledgeId, cached } = entry;
 
-    if (!/^[a-f0-9]{64}$/.test(knowledgeId)) {
-      continue;
-    }
+    const { knowledgeId, cached } = entry;
 
     statistics.inspected++;
 
-    const authoritative = await firestore
-      .collection(COLLECTIONS.knowledge)
-      .doc(knowledgeId)
-      .get();
+    if (!/^[a-f0-9]{64}$/.test(knowledgeId)) {
 
-    if (
-      !authoritative.exists ||
-      !isCacheEligible(authoritative.data())
-    ) {
-      const result =
-        await invalidateKnowledgeCache(
-          knowledgeId
-        );
-
-      if (result.status === "invalidated") {
-        statistics.invalidated++;
-      }
-
-      continue;
+      throw reconciliationError(
+        "invalid_cache_identifier",
+        null
+      );
     }
 
-    const expected = buildCacheRecord(
-      knowledgeId,
-      authoritative.data()
-    );
+    let authorization;
 
-    const needsRefresh =
-      !validateCacheRecord(cached) ||
-      cached.revision !== expected.revision ||
-      cached.integrityHash !==
-        expected.integrityHash;
+    try {
 
-    if (needsRefresh) {
-      const result =
-        await synchronizeKnowledgeRecord(
+      authorization =
+        await verifyKnowledgeDistribution(
           knowledgeId
         );
 
-      if (result.status === "synced") {
-        statistics.refreshed++;
+    } catch {
+
+      throw reconciliationError(
+        "distribution_verification_failed",
+        knowledgeId
+      );
+    }
+
+    if (
+      !authorization.authorized &&
+      authorization.reason !== "knowledge_missing" &&
+      authorization.reason !== "sharing_not_authorized"
+    ) {
+
+      throw reconciliationError(
+        authorization.reason ||
+          "distribution_not_authorized",
+        knowledgeId
+      );
+    }
+
+    const authorized =
+      authorization.authorized &&
+      isCacheEligible(authorization.record);
+
+    const expected = authorized
+      ? buildCacheRecord(
+          knowledgeId,
+          authorization.record
+        )
+      : null;
+
+    const plan = planReconciliation({
+      knowledgeId,
+      authoritative: expected,
+      cached,
+      authorized
+    });
+
+    switch (plan.action) {
+
+      case "preserve":
+        break;
+
+      case "hold":
+
+        throw reconciliationError(
+          plan.reason,
+          knowledgeId
+        );
+
+      case "invalidate": {
+
+        const result =
+          await invalidateKnowledgeCache(
+            knowledgeId
+          );
+
+        if (result.status === "invalidated") {
+
+          statistics.invalidated++;
+
+        } else if (
+          result.status !== "already_absent" &&
+          result.status !== "cache_current"
+        ) {
+
+          throw reconciliationError(
+            "invalidation_not_confirmed",
+            knowledgeId
+          );
+        }
+
+        break;
       }
+
+      case "refresh":
+      case "synchronize": {
+
+        let result;
+
+        try {
+
+          result =
+            await synchronizeKnowledgeRecord(
+              knowledgeId
+            );
+
+        } catch (error) {
+
+          throw reconciliationError(
+            error.code || "synchronization_failed",
+            knowledgeId
+          );
+        }
+
+        if (result.status !== "synced") {
+
+          throw reconciliationError(
+            "synchronization_not_confirmed",
+            knowledgeId
+          );
+        }
+
+        if (plan.action === "refresh") {
+
+          statistics.refreshed++;
+
+        } else {
+
+          statistics.synchronized++;
+        }
+
+        break;
+      }
+
+      default:
+
+        throw reconciliationError(
+          "unsupported_reconciliation_action",
+          knowledgeId
+        );
     }
   }
 
@@ -205,7 +339,6 @@ async function inspectCachedRecords() {
       : records[records.length - 1]
           .knowledgeId;
 }
-
 
 async function runKnowledgeSyncCycleInternal() {
 
@@ -328,7 +461,12 @@ async function runKnowledgeSyncCycleInternal() {
         await controller.finish(
           WORKER_ID,
           executionId,
-          false
+          false,
+          null,
+          {
+            code: error.code || "sync_failed",
+            knowledgeId: error.knowledgeId || null
+          }
         );
 
       } catch {

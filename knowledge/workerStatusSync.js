@@ -105,7 +105,46 @@ async function syncWorkerStatusesInternal() {
             ? data.status
             : "unknown",
 
-        inspected: safeCount(data.inspected),
+        inspected: safeCount(
+          data.checkpoint?.statistics?.inspected ??
+          data.inspected
+        ),
+
+        cycles: safeCount(
+          data.checkpoint?.statistics?.cycles
+        ),
+
+        synchronized: safeCount(
+          data.checkpoint?.statistics?.synchronized
+        ),
+
+        refreshed: safeCount(
+          data.checkpoint?.statistics?.refreshed
+        ),
+
+        restored: safeCount(
+          data.checkpoint?.statistics?.restored
+        ),
+
+        invalidated: safeCount(
+          data.checkpoint?.statistics?.invalidated
+        ),
+
+        failures: safeCount(
+          data.checkpoint?.statistics?.failures
+        ),
+
+        lastSuccessfulCycle: safeCount(
+          data.checkpoint?.statistics?.lastSuccessfulCycle
+        ),
+
+        recoveryRequired:
+          data.status === "held_after_failure",
+
+        statisticsSource:
+          data.checkpoint?.statistics
+            ? "last_successful_checkpoint"
+            : "worker_state",
 
         totalInspected: safeCount(
           data.totalInspected

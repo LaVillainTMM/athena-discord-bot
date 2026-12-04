@@ -65,7 +65,8 @@ export function createWorkerController(
       id,
       executionId,
       success,
-      checkpoint = null
+      checkpoint = null,
+      failure = null
     ) {
       return db.runTransaction(async tx => {
         const doc = await tx.get(ref(id));
@@ -84,6 +85,29 @@ export function createWorkerController(
 
         if (success && checkpoint !== null) {
           update.checkpoint = checkpoint;
+        }
+
+        if (success) {
+          update.lastFailure = null;
+        } else {
+          update.lastFailure = {
+            executionId,
+
+            code:
+              typeof failure?.code === "string"
+                ? failure.code.slice(0, 100)
+                : "worker_execution_failed",
+
+            knowledgeId:
+              typeof failure?.knowledgeId === "string" &&
+              /^[a-f0-9]{64}$/.test(failure.knowledgeId)
+                ? failure.knowledgeId
+                : null,
+
+            automaticRetry: false,
+
+            recordedAt: timestamp()
+          };
         }
 
         tx.update(ref(id), update);

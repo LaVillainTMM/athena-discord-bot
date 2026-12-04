@@ -1,4 +1,3 @@
-import { evaluateCacheReplacement } from "./knowledgeRevisionPolicy.js";
 import {
   admin,
   firestore,
@@ -20,12 +19,99 @@ import {
   validateCacheRecord
 } from "./knowledgeSyncPolicy.js";
 
+import {
+  evaluateCacheReplacement
+} from "./knowledgeRevisionPolicy.js";
+
+import {
+  verifyKnowledgeDistribution,
+  verifyDistributionInTransaction
+} from "./knowledgeDistributionGateRepository.js";
+
 let synchronizationRunning = false;
 
-export async function synchronizeKnowledgeRecord(
-  knowledgeId
+function synchronizationError(
+  knowledgeId,
+  code
 ) {
+  const error = new Error(
+    "Knowledge synchronization held"
+  );
 
+  error.code = code;
+  error.knowledgeId = knowledgeId;
+  error.automaticRetry = false;
+
+  return error;
+}
+
+function confirmedAbsence(authorization) {
+  return (
+    authorization.reason === "knowledge_missing" ||
+    authorization.reason === "sharing_not_authorized"
+  );
+}
+
+function sameCacheVersion(current, expected) {
+  return Boolean(
+    current &&
+    expected &&
+    current.knowledgeId === expected.knowledgeId &&
+    current.revision === expected.revision &&
+    current.evidenceRevision === expected.evidenceRevision &&
+    current.integrityHash === expected.integrityHash &&
+    current.cachedAt === expected.cachedAt
+  );
+}
+
+function matchesAuthoritative(
+  cached,
+  expected
+) {
+  return Boolean(
+    validateCacheRecord(cached) &&
+    cached.knowledgeId === expected.knowledgeId &&
+    cached.revision === expected.revision &&
+    cached.evidenceRevision === expected.evidenceRevision &&
+    cached.integrityHash === expected.integrityHash
+  );
+}
+
+async function readAuthorization(knowledgeId) {
+  try {
+    return await verifyKnowledgeDistribution(
+      knowledgeId
+    );
+  } catch {
+    throw synchronizationError(
+      knowledgeId,
+      "distribution_verification_failed"
+    );
+  }
+}
+
+async function removeMatchingCache(
+  cacheRef,
+  expected
+) {
+  return cacheRef.transaction(current => {
+    if (sameCacheVersion(current, expected)) {
+      return null;
+    }
+
+    return;
+  });
+}
+
+
+// ==================================================
+// 1. AUTHORIZED KNOWLEDGE SYNCHRONIZATION
+// ==================================================
+
+export async function synchronizeKnowledgeRecord(
+  knowledgeId,
+  { restoreOnly = false } = {}
+) {
   validateKnowledgeId(knowledgeId);
 
   const firestoreRef = firestore
@@ -36,132 +122,183 @@ export async function synchronizeKnowledgeRecord(
     `${KNOWLEDGE_CACHE_PATH}/${knowledgeId}`
   );
 
-  const snapshot = await firestoreRef.get();
+  const authorization =
+    await readAuthorization(knowledgeId);
 
-    if (!snapshot.exists) {
+  if (!authorization.authorized) {
+    if (confirmedAbsence(authorization)) {
+      await invalidateKnowledgeCache(knowledgeId);
 
-    await invalidateKnowledgeCache(
-      knowledgeId
-    );
+      return {
+        knowledgeId,
+        status:
+          authorization.reason === "knowledge_missing"
+            ? "missing"
+            : "not_eligible",
+        automaticRetry: false
+      };
+    }
 
-    return {
+    throw synchronizationError(
       knowledgeId,
-      status: "missing"
-    };
+      authorization.reason ||
+        "distribution_not_authorized"
+    );
   }
 
-  const record = snapshot.data();
+  const record = authorization.record;
 
   if (!isCacheEligible(record)) {
-
-    await invalidateKnowledgeCache(
-      knowledgeId
-    );
+    await invalidateKnowledgeCache(knowledgeId);
 
     return {
       knowledgeId,
-      status: "not_eligible"
+      status: "not_eligible",
+      automaticRetry: false
     };
   }
+
   const payload = buildCacheRecord(
     knowledgeId,
     record
   );
 
   let replacementDecision = null;
+  let writeResult;
 
-  const result = await cacheRef.transaction(
-    current => {
+  try {
+    writeResult = await cacheRef.transaction(
+      current => {
+        if (restoreOnly && current !== null) {
+          replacementDecision = {
+            allowed: false,
+            reason: "cache_already_exists"
+          };
 
-      replacementDecision =
-        evaluateCacheReplacement(
-          current,
-          payload
-        );
+          return;
+        }
 
-      if (!replacementDecision.allowed) {
-        return;
+        replacementDecision =
+          evaluateCacheReplacement(
+            current,
+            payload
+          );
+
+        if (!replacementDecision.allowed) {
+          return;
+        }
+
+        return payload;
       }
-
-      return payload;
-    }
-  );
-
-  if (!result.committed) {
-
-    const error = new Error(
-      "Knowledge synchronization rejected"
     );
-
-    error.code =
-      replacementDecision?.reason ||
-      "cache_transaction_rejected";
-
-    throw error;
+  } catch {
+    throw synchronizationError(
+      knowledgeId,
+      "cache_write_unconfirmed"
+    );
   }
 
-  const confirmed =
-    await firestore.runTransaction(async tx => {
-
-      const latest = await tx.get(firestoreRef);
-
-      if (!latest.exists) return false;
-
-      const current = latest.data();
-
-            if (
-        !isCacheEligible(current) ||
-        current.revision !== record.revision ||
-          current.evidenceRevision !== record.evidenceRevision
-      ) {
-        return false;
-      }
-
-      const latestPayload = buildCacheRecord(
+  if (!writeResult.committed) {
+    if (
+      restoreOnly &&
+      replacementDecision?.reason ===
+        "cache_already_exists"
+    ) {
+      return {
         knowledgeId,
-        current
-      );
+        status: "cache_already_exists",
+        automaticRetry: false
+      };
+    }
 
-      if (
-        latestPayload.integrityHash !==
-        payload.integrityHash
-      ) {
-        return false;
-      }
+    throw synchronizationError(
+      knowledgeId,
+      replacementDecision?.reason ||
+        "cache_transaction_rejected"
+    );
+  }
 
-      tx.update(firestoreRef, {
-        syncStatus: "synced",
-        syncedRevision: record.revision,
-        syncedEvidenceRevision: record.evidenceRevision,
+  let confirmed = false;
+  let confirmationFailed = false;
 
-        syncedAt:
-          admin.firestore.FieldValue
-            .serverTimestamp()
-      });
+  try {
+    confirmed = await firestore.runTransaction(
+      async tx => {
+        const confirmation =
+          await verifyDistributionInTransaction(
+            tx,
+            knowledgeId
+          );
 
-      return true;
-    }, { maxAttempts: 1 });
+        if (!confirmation.authorized) {
+          return false;
+        }
+
+        const current = confirmation.record;
+
+        if (
+          !isCacheEligible(current) ||
+          current.revision !== record.revision ||
+          current.evidenceRevision !==
+            record.evidenceRevision
+        ) {
+          return false;
+        }
+
+        const latestPayload = buildCacheRecord(
+          knowledgeId,
+          current
+        );
+
+        if (
+          latestPayload.integrityHash !==
+          payload.integrityHash
+        ) {
+          return false;
+        }
+
+        tx.update(firestoreRef, {
+          syncStatus: "synced",
+          syncedRevision: record.revision,
+          syncedEvidenceRevision:
+            record.evidenceRevision,
+          syncedAt:
+            admin.firestore.FieldValue
+              .serverTimestamp()
+        });
+
+        return true;
+      },
+      { maxAttempts: 1 }
+    );
+  } catch {
+    confirmationFailed = true;
+  }
 
   if (!confirmed) {
+    try {
+      await removeMatchingCache(
+        cacheRef,
+        payload
+      );
+    } catch {
+      throw synchronizationError(
+        knowledgeId,
+        "unconfirmed_cache_cleanup_failed"
+      );
+    }
 
-    await cacheRef.transaction(current => {
-
-            if (
-        current?.revision === payload.revision &&
-          current?.evidenceRevision === payload.evidenceRevision &&
-        current?.integrityHash ===
-          payload.integrityHash &&
-        current?.cachedAt === payload.cachedAt
-      ) {
-        return null;
-      }
-
-      return;
-    });
+    if (confirmationFailed) {
+      throw synchronizationError(
+        knowledgeId,
+        "sync_confirmation_failed"
+      );
+    }
 
     return {
       knowledgeId,
-      status: "changed_during_sync"
+      status: "changed_during_sync",
+      automaticRetry: false
     };
   }
 
@@ -173,82 +310,93 @@ export async function synchronizeKnowledgeRecord(
   return {
     knowledgeId,
     revision: record.revision,
-    status: "synced"
+    evidenceRevision: record.evidenceRevision,
+    status: "synced",
+    automaticRetry: false
   };
 }
+
+
+// ==================================================
+// 2. AUTHORIZED KNOWLEDGE RETRIEVAL
+// ==================================================
 
 export async function getSynchronizedKnowledge(
   knowledgeId
 ) {
-
   validateKnowledgeId(knowledgeId);
 
-  // Firestore remains authoritative during
-  // the initial synchronization phase.
+  const authorization =
+    await readAuthorization(knowledgeId);
 
-  const snapshot = await firestore
-    .collection(COLLECTIONS.knowledge)
-    .doc(knowledgeId)
-    .get();
+  if (!authorization.authorized) {
+    return null;
+  }
 
-  if (!snapshot.exists) return null;
-
-  const authoritative = snapshot.data();
+  const authoritative = authorization.record;
 
   if (!isCacheEligible(authoritative)) {
     return null;
   }
 
-  try {
+  let cacheValidated = false;
 
-    const cachedSnapshot = await rtdb
+  try {
+    const snapshot = await rtdb
       .ref(`${KNOWLEDGE_CACHE_PATH}/${knowledgeId}`)
       .once("value");
 
-    const cached = cachedSnapshot.val();
+    const cached = snapshot.val();
 
     const expected = buildCacheRecord(
       knowledgeId,
       authoritative
     );
 
-    if (
-      validateCacheRecord(cached) &&
-      cached.revision === authoritative.revision &&
-        cached.evidenceRevision === authoritative.evidenceRevision &&
-      cached.integrityHash ===
-        expected.integrityHash
-    ) {
-
-      return {
-        ...authoritative,
-        retrievalSource: "realtime_database"
-      };
-    }
-
-  } catch (error) {
-
+    cacheValidated = matchesAuthoritative(
+      cached,
+      expected
+    );
+  } catch {
     console.warn(
-      "[KnowledgeSync] Cache unavailable:",
-      error.message
+      "[KnowledgeSync] Cache validation unavailable"
     );
   }
+
+  // Firestore remains authoritative.
+  // Never return unverified cached content.
 
   return {
     ...authoritative,
     knowledgeId,
-    retrievalSource: "firestore"
+    retrievalSource: "firestore",
+    cacheValidated
   };
 }
+
+
+// ==================================================
+// 3. BOUNDED PENDING SYNCHRONIZATION
+// ==================================================
 
 export async function synchronizePendingKnowledge(
   limit = 5
 ) {
+  if (
+    process.env.ATHENA_KNOWLEDGE_SYNC !== "true"
+  ) {
+    return {
+      status: "disabled",
+      processed: 0,
+      automaticRetry: false
+    };
+  }
 
   if (synchronizationRunning) {
     return {
       status: "busy",
-      processed: 0
+      processed: 0,
+      automaticRetry: false
     };
   }
 
@@ -256,14 +404,13 @@ export async function synchronizePendingKnowledge(
 
   let processed = 0;
   let synchronized = 0;
-  let failed = 0;
+  let skipped = 0;
 
   try {
-
     const safeLimit = Math.max(
       1,
       Math.min(
-        20,
+        5,
         Math.floor(Number(limit) || 5)
       )
     );
@@ -275,116 +422,126 @@ export async function synchronizePendingKnowledge(
       .get();
 
     for (const doc of snapshot.docs) {
+      processed++;
 
-      try {
+      if (!isCacheEligible(doc.data())) {
+        skipped++;
+        continue;
+      }
 
-        const result =
-          await synchronizeKnowledgeRecord(doc.id);
+      const result =
+        await synchronizeKnowledgeRecord(doc.id);
 
-        processed++;
-
-        if (result.status === "synced") {
-          synchronized++;
-        }
-
-      } catch (error) {
-
-        failed++;
-
-        console.error(
-          "[KnowledgeSync] Failed:",
+      if (result.status !== "synced") {
+        throw synchronizationError(
           doc.id,
-          error.message
+          "pending_sync_not_confirmed"
         );
       }
+
+      synchronized++;
     }
 
     return {
       status: "finished",
       processed,
       synchronized,
-      failed
+      skipped,
+      failed: 0,
+      automaticRetry: false
     };
-
   } finally {
-
     synchronizationRunning = false;
   }
 }
+
+
+// ==================================================
+// 4. CONDITIONAL CACHE INVALIDATION
+// ==================================================
+
 export async function invalidateKnowledgeCache(
   knowledgeId
 ) {
-
   validateKnowledgeId(knowledgeId);
-
-  const firestoreRef = firestore
-    .collection(COLLECTIONS.knowledge)
-    .doc(knowledgeId);
 
   const cacheRef = rtdb.ref(
     `${KNOWLEDGE_CACHE_PATH}/${knowledgeId}`
   );
 
-  const cachedSnapshot =
-    await cacheRef.once("value");
+  const snapshot = await cacheRef.once("value");
 
-  const cached = cachedSnapshot.val();
+  const cached = snapshot.val();
 
-  if (!cached) {
+  if (cached === null) {
     return {
       knowledgeId,
-      status: "already_absent"
+      status: "already_absent",
+      automaticRetry: false
     };
   }
 
-  const snapshot = await firestoreRef.get();
+  const authorization =
+    await readAuthorization(knowledgeId);
 
   if (
-    snapshot.exists &&
-    isCacheEligible(snapshot.data())
+    !authorization.authorized &&
+    !confirmedAbsence(authorization)
   ) {
-
-    const expected = buildCacheRecord(
+    throw synchronizationError(
       knowledgeId,
-      snapshot.data()
+      authorization.reason ||
+        "distribution_not_authorized"
     );
-
-    if (
-      validateCacheRecord(cached) &&
-      cached.revision === expected.revision &&
-        cached.evidenceRevision === expected.evidenceRevision &&
-      cached.integrityHash ===
-        expected.integrityHash
-    ) {
-      return {
-        knowledgeId,
-        status: "cache_current"
-      };
-    }
   }
 
-  const result = await cacheRef.transaction(
-    current => {
+  if (
+    authorization.authorized &&
+    isCacheEligible(authorization.record)
+  ) {
+    const expected = buildCacheRecord(
+      knowledgeId,
+      authorization.record
+    );
 
-      if (
-        current &&
-        current.revision === cached.revision &&
-          current.evidenceRevision === cached.evidenceRevision &&
-        current.integrityHash ===
-          cached.integrityHash &&
-        current.cachedAt === cached.cachedAt
-      ) {
-        return null;
-      }
-
-      return;
+    if (matchesAuthoritative(cached, expected)) {
+      return {
+        knowledgeId,
+        status: "cache_current",
+        automaticRetry: false
+      };
     }
+
+    // Authorized knowledge must be reconciled
+    // rather than deleted as an obsolete record.
+
+    return {
+      knowledgeId,
+      status: "reconciliation_required",
+      automaticRetry: false
+    };
+  }
+
+  if (
+    !cached ||
+    cached.knowledgeId !== knowledgeId
+  ) {
+    throw synchronizationError(
+      knowledgeId,
+      "cache_identity_conflict"
+    );
+  }
+
+  const result = await removeMatchingCache(
+    cacheRef,
+    cached
   );
 
   return {
     knowledgeId,
     status: result.committed
       ? "invalidated"
-      : "cache_changed"
+      : "cache_changed",
+    automaticRetry: false
   };
 }
