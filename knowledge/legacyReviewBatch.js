@@ -18,6 +18,10 @@ import {
   inspectLegacyPrivacy
 } from "./legacyReviewPolicy.js";
 
+const REVIEW_INTERVAL_MS = 600_000;
+let reviewRunning = false;
+let reviewTimer = null;
+
 async function runLegacyReviewBatchInternal() {
 
   if (
@@ -170,6 +174,8 @@ await state.set({
       JSON.stringify(counts)
     );
 
+    return true;
+
   } catch (error) {
 
     
@@ -191,9 +197,33 @@ await state.set({
 }
 
 
-export function runLegacyReviewBatch() {
-    return workerLifecycle.run(
-        runLegacyReviewBatchInternal,
-        false
+export async function runLegacyReviewBatch() {
+  if (reviewRunning || reviewTimer !== null ||
+      process.env.ATHENA_LEGACY_REVIEW !== "true") {
+    return false;
+  }
+
+  reviewRunning = true;
+
+  try {
+    const success = await workerLifecycle.run(
+      runLegacyReviewBatchInternal,
+      false
     );
+
+    if (success === true &&
+        process.env.ATHENA_LEGACY_REVIEW === "true") {
+      reviewTimer = setTimeout(() => {
+        reviewTimer = null;
+        void runLegacyReviewBatch().catch(() => {
+          console.error("[LegacyReview] Scheduling stopped after failure.");
+        });
+      }, REVIEW_INTERVAL_MS);
+      reviewTimer.unref();
+    }
+
+    return success;
+  } finally {
+    reviewRunning = false;
+  }
 }

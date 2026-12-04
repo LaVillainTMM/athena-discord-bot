@@ -25,7 +25,7 @@ const stateRef = firestore
 
 let running = false;
 
-let remainingBatches = 4;
+const INTERVAL_MS = 600_000;
 
 let nextTimer = null;
 
@@ -50,11 +50,8 @@ async function startKnowledgeInventoryWorkerInternal() {
 
   if (
     running ||
-    nextTimer ||
-    remainingBatches <= 0
+    nextTimer
   ) return;
-
-  remainingBatches--;
 
   running = true;
 
@@ -271,16 +268,19 @@ async function startKnowledgeInventoryWorkerInternal() {
     if (
       continueAfterSuccess &&
       continuousEnabled() &&
-      remainingBatches > 0
+      process.env.ATHENA_INVENTORY_WORKER === "true"
     ) {
 
       nextTimer = setTimeout(() => {
 
         nextTimer = null;
 
-        void startKnowledgeInventoryWorker();
+        void startKnowledgeInventoryWorker().catch(() => {
+          console.error("[KnowledgeInventoryWorker] Scheduling failed.");
+        });
 
-      }, 120_000);
+      }, INTERVAL_MS);
+      nextTimer.unref();
     }
   }
 }
