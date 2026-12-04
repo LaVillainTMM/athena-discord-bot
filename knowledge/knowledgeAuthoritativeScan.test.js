@@ -260,3 +260,30 @@ test("cache ineligible knowledge skipped", async () => {
   assert.equal(result.statistics.skipped, 1);
   assert.equal(result.statistics.restored, 0);
 });
+
+
+test("restoration forwards restoreOnly", async () => {
+  let calls = 0;
+
+  await scanAuthoritativeBatch(fixture({
+    synchronize: async (id, options) => {
+      calls++;
+      assert.equal(id, ID);
+      assert.deepEqual(options, { restoreOnly: true });
+      return { status: "synced", knowledgeId: id };
+    }
+  }));
+
+  assert.equal(calls, 1);
+});
+
+test("concurrent restoration preserves existing cache", async () => {
+  const result = await scanAuthoritativeBatch(fixture({
+    synchronize: async () => ({
+      status: "cache_already_exists"
+    })
+  }));
+
+  assert.equal(result.statistics.existing, 1);
+  assert.equal(result.statistics.restored, 0);
+});

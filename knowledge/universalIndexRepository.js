@@ -1,43 +1,31 @@
-
 import {
   admin,
   firestore
 } from "../firebase.js";
 
 import {
-  COLLECTIONS
-} from "./knowledgeRepository.js";
-
-import {
   buildUniversalIndexEntry
 } from "./universalIndexPolicy.js";
 
 import {
-  validatePromotionAudit
-} from "./knowledgeDistributionPolicy.js";
+  verifyDistributionInTransaction
+} from "./knowledgeDistributionGateRepository.js";
 
 export const INDEX_COLLECTION =
   "athena_knowledge_index";
 
-const AUDIT_COLLECTION =
-  "athena_knowledge_review_audit";
-
 export async function indexKnowledgeRecord(
   knowledgeId
 ) {
-
   if (
     typeof knowledgeId !== "string" ||
     !/^[a-f0-9]{64}$/.test(knowledgeId)
   ) {
     return {
-      status: "unsupported_id"
+      status: "unsupported_id",
+      automaticRetry: false
     };
   }
-
-  const knowledgeRef = firestore
-    .collection(COLLECTIONS.knowledge)
-    .doc(knowledgeId);
 
   const indexRef = firestore
     .collection(INDEX_COLLECTION)
@@ -45,94 +33,50 @@ export async function indexKnowledgeRecord(
 
   return firestore.runTransaction(
     async tx => {
+      const authorization =
+        await verifyDistributionInTransaction(
+          tx,
+          knowledgeId
+        );
 
-      const snapshot =
-        await tx.get(knowledgeRef);
-
-      if (!snapshot.exists) {
+      if (authorization.authorized !== true) {
         tx.delete(indexRef);
 
         return {
-          status: "missing"
+          knowledgeId,
+          status:
+            authorization.reason === "knowledge_missing"
+              ? "missing"
+              : authorization.reason === "sharing_not_authorized"
+                ? "not_authorized"
+                : "audit_not_authorized",
+          reason: authorization.reason,
+          automaticRetry: false
         };
       }
 
-      const record = snapshot.data();
+      const record = authorization.record;
 
-      const entry =
-        buildUniversalIndexEntry(
-          knowledgeId,
-          record
-        );
+      const entry = buildUniversalIndexEntry(
+        knowledgeId,
+        record
+      );
 
       if (!entry) {
         tx.delete(indexRef);
 
         return {
-          status: "not_authorized"
-        };
-      }
-
-      const promotionDoc = await tx.get(
-        firestore
-          .collection(AUDIT_COLLECTION)
-          .doc(record.approvalAuditId)
-      );
-
-      const sharingDoc = await tx.get(
-        firestore
-          .collection(AUDIT_COLLECTION)
-          .doc(record.sharingAuditId)
-      );
-
-      const sharing = sharingDoc.exists
-        ? sharingDoc.data()
-        : null;
-
-      const approved =
-        promotionDoc.exists &&
-
-        validatePromotionAudit(
-          record,
-          promotionDoc.data()
-        ) &&
-
-        sharing?.action ===
-          "authorize_knowledge_sharing" &&
-
-        sharing.knowledgeId === knowledgeId &&
-
-        sharing.promotionAuditId ===
-          record.approvalAuditId &&
-
-        sharing.revision ===
-          record.revision &&
-
-        sharing.evidenceRevision ===
-          record.evidenceRevision &&
-
-        sharing.approval?.privacyApproved ===
-          true &&
-
-        sharing.approval
-          ?.distributionRightsApproved === true &&
-
-        sharing.approval
-          ?.generalKnowledgeConfirmed === true &&
-
-        sharing.approval
-          ?.evidenceDistributionApproved === true;
-
-      if (!approved) {
-        tx.delete(indexRef);
-
-        return {
-          status: "audit_not_authorized"
+          knowledgeId,
+          status: "not_authorized",
+          automaticRetry: false
         };
       }
 
       tx.set(indexRef, {
         ...entry,
+
+        approvalAuditId:
+          record.approvalAuditId,
 
         indexedAt:
           admin.firestore.FieldValue
@@ -140,14 +84,13 @@ export async function indexKnowledgeRecord(
       });
 
       return {
-        status: "indexed",
         knowledgeId,
-        revision: record.revision
+        status: "indexed",
+        revision: record.revision,
+        evidenceRevision: record.evidenceRevision,
+        automaticRetry: false
       };
     },
-
-    {
-      maxAttempts: 1
-    }
+    { maxAttempts: 1 }
   );
 }

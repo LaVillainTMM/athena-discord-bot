@@ -2,6 +2,7 @@ import {
   verifyKnowledgeDistribution
 } from "./knowledgeDistributionGateRepository.js";
 
+import { scanAuthoritativeBatch } from "./knowledgeAuthoritativeScan.js";
 import { planReconciliation } from "./knowledgeReconciliationPolicy.js";
 import { workerLifecycle } from "./workerLifecycle.js";
 import {
@@ -49,12 +50,14 @@ let consecutiveFailures = 0;
 
 let pendingCursor = null;
 let cacheCursor = null;
+let authoritativeCursor = null;
 
 const statistics = {
   cycles: 0,
   inspected: 0,
   synchronized: 0,
   refreshed: 0,
+  restored: 0,
   invalidated: 0,
   failures: 0,
   lastSuccessfulCycle: null
@@ -340,6 +343,39 @@ async function inspectCachedRecords() {
           .knowledgeId;
 }
 
+async function inspectAuthoritativeRecords() {
+  const batchSize = 1;
+  let query = firestore
+    .collection(COLLECTIONS.knowledge)
+    .where("syncStatus", "==", "synced")
+    .orderBy(admin.firestore.FieldPath.documentId())
+    .limit(batchSize);
+
+  if (authoritativeCursor !== null) {
+    query = query.startAfter(authoritativeCursor);
+  }
+
+  const snapshot = await query.get();
+  const result = await scanAuthoritativeBatch({
+    records: snapshot.docs.map(doc => ({ id: doc.id })),
+    batchSize,
+    verify: verifyKnowledgeDistribution,
+    readCache: async id => {
+      const cached = await rtdb
+        .ref(`${KNOWLEDGE_CACHE_PATH}/${id}`)
+        .once("value");
+      return cached.val();
+    },
+    synchronize: (id, options) =>
+      synchronizeKnowledgeRecord(id, options)
+  });
+
+  statistics.inspected += result.statistics.inspected;
+  statistics.restored += result.statistics.restored;
+  statistics.synchronized += result.statistics.restored;
+  authoritativeCursor = result.nextCursor;
+}
+
 async function runKnowledgeSyncCycleInternal() {
 
   if (
@@ -371,15 +407,20 @@ async function runKnowledgeSyncCycleInternal() {
     }
 
     const checkpoint =
-      await controller.loadCheckpoint(
+      (await controller.loadCheckpoint(
         WORKER_ID,
         executionId
-      );
+      )) || {};
 
     if (checkpoint) {
       pendingCursor =
         typeof checkpoint.pendingCursor === "string"
           ? checkpoint.pendingCursor
+          : null;
+
+      authoritativeCursor =
+        typeof checkpoint.authoritativeCursor === "string"
+          ? checkpoint.authoritativeCursor
           : null;
 
       cacheCursor =
@@ -392,6 +433,7 @@ async function runKnowledgeSyncCycleInternal() {
         "inspected",
         "synchronized",
         "refreshed",
+        "restored",
         "invalidated",
         "failures"
       ]) {
@@ -419,6 +461,8 @@ async function runKnowledgeSyncCycleInternal() {
 
     await inspectCachedRecords();
 
+    await inspectAuthoritativeRecords();
+
     
     statistics.lastSuccessfulCycle =
       Date.now();
@@ -430,6 +474,7 @@ async function runKnowledgeSyncCycleInternal() {
       {
         pendingCursor,
         cacheCursor,
+        authoritativeCursor,
         statistics: { ...statistics }
       }
     );
@@ -493,14 +538,16 @@ async function runKnowledgeSyncCycleInternal() {
 
     running = false;
 
-    await publishStatus(
-
-      consecutiveFailures
-        ? "held_after_failure"
-        : enabled
-          ? "idle"
-          : "stopped"
-    );
+    // A blocked contender must not overwrite the owner's status.
+    if (executionId) {
+      await publishStatus(
+        consecutiveFailures
+          ? "held_after_failure"
+          : enabled
+            ? "idle"
+            : "stopped"
+      );
+    }
   }
 }
 
