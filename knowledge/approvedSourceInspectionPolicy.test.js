@@ -782,3 +782,489 @@ test("existing evidence and incompatible learning queue are preserved", async ()
 
   assert.equal(m.state().registrationStatus, undefined);
 });
+
+import { createApprovedEvidenceReview } from "./approvedEvidenceReviewPolicy.js";
+
+async function evidenceFixture(options = {}) {
+  const m = await registrationFixture();
+  await m.approve();
+  const r = await m.register();
+  const sha = s => createHash("sha256").update(s).digest("hex");
+
+  const api = createApprovedEvidenceReview({
+    firestore: m.firestore,
+    enabled: () => !options.disabled,
+    timestamp: () => "time",
+    deleteField: () => null,
+    createKnowledgeId: claim =>
+      sha(claim.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ")),
+    createEvidenceId: ({ knowledgeId, url, excerpt }) =>
+      sha(JSON.stringify([knowledgeId, url, excerpt])),
+    authorize: async (token, action) => {
+      if (token !== "valid") throw new Error("Denied");
+      return { uid: "second-reviewer", action };
+    }
+  });
+
+  const e = () =>
+    m.records.get(`athena_evidence/${r.evidenceId}`);
+
+  const claim = () =>
+    m.records.get(`athena_claims/${r.knowledgeId}`);
+
+  const queue = () =>
+    m.records.get(`athena_learning_queue/${r.knowledgeId}`);
+
+  const review = {
+    decision: "approved",
+    relation: "supports",
+    sourceType: "primary_research",
+    authenticityConfirmed: true,
+    sourceInspected: true,
+    privacyApproved: true,
+    rightsApproved: true,
+    researchOrigin: "Original historical archive A",
+    independenceConfirmed: true,
+    independenceNotes: "Reviewed original research origin.",
+    methodologyNotes: "Reviewed methodology and excerpt.",
+    limitations: "Scope limited to original archive.",
+    reviewNotes: "Reviewed exact evidence and claim."
+  };
+
+  return {
+    ...m, r, e, claim, queue, api,
+    read: (token = "valid") =>
+      api.getEvidenceReview(r.evidenceId, token),
+    submit: (expectedEvidenceHash, patch = {}) =>
+      api.reviewKnowledgeEvidence(
+        r.evidenceId,
+        { ...review, expectedEvidenceHash, ...patch },
+        "valid"
+      )
+  };
+}
+
+test("review binds exact evidence, audits, revisions and invalidates prior assessment", async () => {
+  const m = await evidenceFixture();
+
+  m.claim().evidenceAssessment = { old: true };
+  m.claim().assessedEvidenceRevision = 1;
+
+  const r = await m.read();
+  const result = await m.submit(r.evidenceHash);
+
+  assert.equal(result.status, "approved");
+  assert.equal(m.e().reviewerUID, "second-reviewer");
+  assert.equal(m.e().sharedRetrievalAllowed, false);
+  assert.equal(m.claim().evidenceRevision, 2);
+  assert.equal(m.claim().verified, false);
+  assert.equal(m.claim().evidenceAssessment, null);
+  assert.equal(m.queue().status, "pending");
+
+  assert.equal(
+    m.records.get(
+      `athena_knowledge_review_audit/${result.auditId}`
+    ).evidenceHash,
+    r.evidenceHash
+  );
+
+  await assert.rejects(m.submit(r.evidenceHash));
+});
+
+test("review rejects disabled or unauthenticated calls", async () => {
+  await assert.rejects(
+    (await evidenceFixture({ disabled: true })).read()
+  );
+
+  await assert.rejects(
+    (await evidenceFixture()).read("bad")
+  );
+});
+
+test("review rejects stale claim revision", async () => {
+  const m = await evidenceFixture();
+  const r = await m.read();
+
+  m.claim().evidenceRevision++;
+
+  await assert.rejects(
+    m.submit(r.evidenceHash),
+    /changed since review/
+  );
+
+  assert.equal(m.e().reviewStatus, "pending");
+});
+
+test("review rejects altered evidence content", async () => {
+  for (const field of ["excerpt", "title", "proposedRelation"]) {
+    const m = await evidenceFixture();
+
+    m.e()[field] = "changed";
+
+    await assert.rejects(m.read());
+  }
+});
+
+test("review rejects missing upstream approval audits", async () => {
+  for (const field of [
+    "registrationAuditId",
+    "privacyApprovalAuditId",
+    "processingApprovalAuditId"
+  ]) {
+    const m = await evidenceFixture();
+
+    m.records.delete(
+      `athena_knowledge_review_audit/${m.e()[field]}`
+    );
+
+    await assert.rejects(m.read());
+  }
+});
+
+test("review preserves running tasks and authoritative records", async () => {
+  const m = await evidenceFixture();
+
+  m.queue().status = "running";
+
+  await assert.rejects(m.read());
+
+  m.queue().status = "pending";
+
+  m.records.set(
+    `athena_knowledge/${m.r.knowledgeId}`,
+    { verified: true }
+  );
+
+  await assert.rejects(m.read(), /reassessment/);
+});
+
+test("review requires approval flags and preserves contradiction", async () => {
+  const m = await evidenceFixture();
+  const r = await m.read();
+
+  await assert.rejects(
+    m.submit(r.evidenceHash, { rightsApproved: false })
+  );
+
+  await m.submit(
+    r.evidenceHash,
+    { relation: "contradicts" }
+  );
+
+  assert.equal(m.e().relation, "contradicts");
+  assert.equal(m.claim().verified, false);
+});
+
+test("review propagates database failure without retry", async () => {
+  const m = await evidenceFixture();
+  const before = m.calls();
+
+  m.fail();
+
+  await assert.rejects(
+    m.read(),
+    /database unavailable/
+  );
+
+  assert.equal(m.calls(), before + 1);
+});
+
+
+import {
+  evaluateCorroboration,
+  createCorroborationProcessor
+} from "./approvedCorroborationPolicy.js";
+
+async function corroborationFixture() {
+
+  const m = await evidenceFixture();
+
+  const firestore = {
+
+    collection: name => ({
+      ...m.firestore.collection(name),
+
+      where: (field, op, value) => ({
+        limit: n => ({
+          query: true,
+          name,
+          field,
+          value,
+          n
+        })
+      })
+    }),
+
+    runTransaction: (fn, options) =>
+      m.firestore.runTransaction(tx => fn({
+
+        ...tx,
+
+        get: async ref => {
+
+          if (!ref.query) {
+            return tx.get(ref);
+          }
+
+          const docs = [...m.records.entries()]
+            .filter(([key, value]) =>
+              key.startsWith(ref.name + "/") &&
+              value[ref.field] === ref.value
+            )
+            .slice(0, ref.n)
+            .map(([key, value]) => ({
+              id: key.split("/")[1],
+              data: () => value
+            }));
+
+          return {
+            docs,
+            size: docs.length
+          };
+        }
+
+      }), options)
+  };
+
+  const process = createCorroborationProcessor({
+    firestore,
+    readAssessmentEvidence: m.api.readAssessmentEvidence,
+    timestamp: () => "time",
+    deleteField: () => null
+  });
+
+  const approve = async patch =>
+    m.submit((await m.read()).evidenceHash, patch);
+
+  return {
+    ...m,
+
+    approve,
+
+    process: () => process({
+      taskId: m.r.knowledgeId,
+      knowledgeId: m.r.knowledgeId
+    })
+  };
+}
+
+test("corroboration reads pending evidence without granting eligibility", async () => {
+
+  const m = await corroborationFixture();
+
+  const r = await m.process();
+
+  assert.equal(r.pendingCount, 1);
+  assert.equal(r.eligibleForApproval, false);
+  assert.equal(m.queue().status, "awaiting_evidence");
+  assert.equal(m.claim().verified, false);
+});
+
+test("corroboration rechecks approved chain and binds current claim revision", async () => {
+
+  const m = await corroborationFixture();
+
+  await m.approve();
+
+  m.claim().evidenceRevision++;
+
+  const r = await m.process();
+
+  assert.equal(r.supportingCount, 1);
+  assert.equal(r.independentSourceCount, 1);
+  assert.equal(m.claim().assessedEvidenceRevision, 3);
+  assert.equal(m.queue().attempts, 1);
+  assert.equal(r.eligibleForApproval, false);
+});
+
+test("corroboration rejects revoked upstream audits and altered reviewed fields", async () => {
+
+  for (const mutate of [
+
+    m => m.records.delete(
+      `athena_knowledge_review_audit/${m.e().registrationAuditId}`
+    ),
+
+    m => m.records.delete(
+      `athena_knowledge_review_audit/${m.e().privacyApprovalAuditId}`
+    ),
+
+    m => m.records.delete(
+      `athena_knowledge_review_audit/${m.e().processingApprovalAuditId}`
+    ),
+
+    m => { m.e().relation = "contradicts"; },
+
+    m => { m.e().title = "changed"; },
+
+    m => {
+      m.records.get(
+        `athena_knowledge_review_audit/${m.e().reviewAuditId}`
+      ).claimEvidenceRevisionAtReview = 0;
+    },
+
+    m => {
+      m.e().reviewedEvidenceHash = "f".repeat(64);
+    }
+
+  ]) {
+
+    const m = await corroborationFixture();
+
+    await m.approve();
+
+    mutate(m);
+
+    await assert.rejects(m.process());
+
+    assert.equal(m.queue().status, "pending");
+    assert.equal(m.claim().verified, false);
+  }
+});
+
+test("corroboration preserves audited contradictory and rejected evidence", async () => {
+
+  const m = await corroborationFixture();
+
+  await m.approve({ relation: "contradicts" });
+
+  assert.equal(
+    (await m.process()).classification,
+    "disputed"
+  );
+
+  const n = await corroborationFixture();
+
+  await n.approve({ decision: "rejected" });
+
+  assert.equal((await n.process()).pendingCount, 0);
+  assert.equal(n.claim().verified, false);
+});
+
+test("corroboration preserves investigation holds", async () => {
+
+  const m = await corroborationFixture();
+
+  await m.approve({
+    decision: "requires_investigation"
+  });
+
+  const result = await m.process();
+
+  assert.equal(result.pendingCount, 1);
+  assert.equal(result.eligibleForApproval, false);
+});
+
+test("duplicate source identity URL content and origin cannot inflate corroboration", async () => {
+
+  const m = await corroborationFixture();
+
+  await m.approve();
+
+  const a = m.e();
+
+  const b = {
+    ...a,
+    evidenceId: "b".repeat(64),
+    sourceId: "c".repeat(64),
+    url: "https://example.org/other",
+    contentHash: "d".repeat(64),
+    independenceGroup: "e".repeat(64)
+  };
+
+  assert.equal(
+    evaluateCorroboration([a,b]).eligibleForApproval,
+    true
+  );
+
+  for (const key of [
+    "sourceId",
+    "url",
+    "contentHash",
+    "independenceGroup"
+  ]) {
+
+    const result = evaluateCorroboration([
+      a,
+      { ...b, [key]: a[key] }
+    ]);
+
+    assert.equal(result.independentSourceCount, 1);
+    assert.equal(result.eligibleForApproval, false);
+  }
+
+  const c = {
+    ...b,
+    evidenceId: "f".repeat(64),
+    sourceId: a.sourceId,
+    contentHash: b.contentHash,
+    independenceGroup: "9".repeat(64)
+  };
+
+  assert.equal(
+    evaluateCorroboration([a,b,c]).independentSourceCount,
+    1
+  );
+});
+
+test("corroboration holds oversized evidence sets and clears stale assessments", async () => {
+
+  const m = await corroborationFixture();
+
+  for (let i = 0; i < 20; i++) {
+
+    m.records.set(
+      `athena_evidence/${String(i).padStart(64,"0")}`,
+      { knowledgeId: m.r.knowledgeId }
+    );
+  }
+
+  m.claim().evidenceAssessment = { old: true };
+
+  assert.equal(
+    (await m.process()).status,
+    "requires_manual_review"
+  );
+
+  assert.equal(m.claim().evidenceAssessment, null);
+  assert.equal(m.queue().status, "requires_manual_review");
+});
+
+test("corroboration preserves authoritative records skips completed tasks and does not retry failures", async () => {
+
+  const m = await corroborationFixture();
+
+  m.queue().status = "awaiting_approval";
+
+  assert.equal(
+    (await m.process()).status,
+    "skipped"
+  );
+
+  m.queue().status = "pending";
+
+  m.records.set(
+    `athena_knowledge/${m.r.knowledgeId}`,
+    { verified: true }
+  );
+
+  await assert.rejects(
+    m.process(),
+    /manual review/
+  );
+
+  m.records.delete(
+    `athena_knowledge/${m.r.knowledgeId}`
+  );
+
+  const before = m.calls();
+
+  m.fail();
+
+  await assert.rejects(
+    m.process(),
+    /database unavailable/
+  );
+
+  assert.equal(m.calls(), before + 1);
+});

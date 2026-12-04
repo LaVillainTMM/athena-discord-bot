@@ -46,7 +46,7 @@ export function createApprovedClaimRegistration({
     return r.uid;
   }
 
-  async function readCandidate(tx, id, uid) {
+  async function readCandidate(tx, id, uid, registrationStatus = undefined) {
     if (!enabled()) throw new Error("Claim registration disabled");
 
     const target = ref("athena_claim_candidates", requireRegistrationId(id));
@@ -55,7 +55,7 @@ export function createApprovedClaimRegistration({
     if (!c ||
         c.candidateId !== id ||
         c.submittedBy !== uid ||
-        c.registrationStatus !== undefined ||
+        c.registrationStatus !== registrationStatus ||
         c.cacheEligible !== false ||
         c.sourceInspected !== false ||
         c.authenticityConfirmed !== false ||
@@ -396,6 +396,7 @@ export function createApprovedClaimRegistration({
   return {
     getCandidateReview,
     approveCandidatePrivacy,
-    registerResearchCandidate
+    registerResearchCandidate,
+    readCandidate
   };
 }
