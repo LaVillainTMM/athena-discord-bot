@@ -3,9 +3,11 @@ export const REVIEW_ACTIONS = Object.freeze([
     "classify_legacy_knowledge",
   "discover_research_sources",
   "approve_research_proposal",
+  "extract_source_claims",
   "register_source_snapshot",
   "approve_source_processing",
 
+  "register_research_candidate",
   "approve_candidate_privacy",
 
   "review_evidence",

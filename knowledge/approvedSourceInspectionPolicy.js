@@ -298,6 +298,7 @@ export function createApprovedSourceInspection({
 
   return {
     registerSourceSnapshot,
-    approveSourceProcessing
+    approveSourceProcessing,
+    readTask
   };
 }

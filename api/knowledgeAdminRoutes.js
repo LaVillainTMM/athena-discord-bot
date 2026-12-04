@@ -16,7 +16,92 @@ import { discoverAuthorizedTask } from "../knowledge/sourceDiscoveryRepository.j
 
 import { registerSourceSnapshot, approveSourceProcessing } from "../knowledge/approvedSourceInspectionRepository.js";
 
+import { extractAuthorizedSnapshot } from "../knowledge/claimExtraction.js";
+
+import {
+  getCandidateReview,
+  approveCandidatePrivacy,
+  registerResearchCandidate
+} from "../knowledge/claimRegistration.js";
+
 export function registerKnowledgeAdminRoutes(app) {
+
+  const candidateHandler = operation => async (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    if (![
+      "ATHENA_KNOWLEDGE_APPROVAL",
+      "ATHENA_KNOWLEDGE_ACQUISITION",
+      "ATHENA_EVIDENCE_INSPECTION",
+      "ATHENA_CLAIM_EXTRACTION",
+      "ATHENA_CLAIM_REGISTRATION"
+    ].every(k => process.env[k] === "true")) {
+      return res.status(404).json({
+        error: "Endpoint not available"
+      });
+    }
+
+    const match = (req.get("authorization") || "")
+      .match(/^Bearer (\S+)$/i);
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+      return res.json(await operation(req, match[1]));
+    } catch {
+      return res.status(409).json({
+        error: "Candidate operation denied or unconfirmed; inspect before retrying"
+      });
+    }
+  };
+
+  const candidatePath = "/api/admin/knowledge/candidates/:candidateId";
+
+  app.get(
+    candidatePath,
+    candidateHandler(
+      (req, token) => getCandidateReview(req.params.candidateId, token)
+    )
+  );
+
+  app.post(
+    candidatePath + "/approve-privacy",
+    candidateHandler(
+      (req, token) => approveCandidatePrivacy(
+        req.params.candidateId, req.body, token
+      )
+    )
+  );
+
+  app.post(
+    candidatePath + "/register",
+    candidateHandler(
+      (req, token) => registerResearchCandidate(
+        req.params.candidateId, token
+      )
+    )
+  );
+
+  app.post("/api/admin/knowledge/sources/snapshots/:snapshotId/extract", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!["ATHENA_KNOWLEDGE_APPROVAL", "ATHENA_KNOWLEDGE_ACQUISITION",
+          "ATHENA_EVIDENCE_INSPECTION", "ATHENA_CLAIM_EXTRACTION"]
+        .every(k => process.env[k] === "true")) {
+      return res.status(404).json({ error: "Endpoint not available" });
+    }
+    const match = (req.get("authorization") || "").match(/^Bearer (\S+)$/i);
+    if (!match) return res.status(401).json({ error: "Authentication required" });
+    try {
+      return res.json(await extractAuthorizedSnapshot(req.params.snapshotId, match[1]));
+    } catch {
+      return res.status(409).json({ error: "Extraction denied or unconfirmed; inspect before retrying" });
+    }
+  });
 
   const sourceInspectionHandler = operation => async (req, res) => {
 
