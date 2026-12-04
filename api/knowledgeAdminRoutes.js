@@ -10,7 +10,139 @@ import {
   getLegacyReviewDirectory
 } from "../knowledge/legacyReviewDirectory.js";
 
+import { approveResearchProposal } from "../knowledge/researchProposalApprovalRepository.js";
+
+import { discoverAuthorizedTask } from "../knowledge/sourceDiscoveryRepository.js";
+
+import { registerSourceSnapshot, approveSourceProcessing } from "../knowledge/approvedSourceInspectionRepository.js";
+
 export function registerKnowledgeAdminRoutes(app) {
+
+  const sourceInspectionHandler = operation => async (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    if (![
+      "ATHENA_KNOWLEDGE_APPROVAL",
+      "ATHENA_KNOWLEDGE_ACQUISITION",
+      "ATHENA_EVIDENCE_INSPECTION"
+    ].every(k => process.env[k] === "true")) {
+
+      return res.status(404).json({
+        error: "Endpoint not available"
+      });
+    }
+
+    const match = (req.get("authorization") || "")
+      .match(/^Bearer (\S+)$/i);
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+
+      const result = await operation(req, match[1]);
+
+      return res.json(result);
+
+    } catch {
+
+      return res.status(409).json({
+        error: "Inspection denied or unconfirmed; inspect before retrying"
+      });
+    }
+  };
+
+  app.post(
+    "/api/admin/knowledge/sources/snapshots",
+    sourceInspectionHandler(
+      (req, token) => registerSourceSnapshot(req.body, token)
+    )
+  );
+
+  app.post(
+    "/api/admin/knowledge/sources/snapshots/:snapshotId/approve",
+    sourceInspectionHandler(
+      (req, token) => approveSourceProcessing(
+        req.params.snapshotId, req.body, token
+      )
+    )
+  );
+
+  app.post("/api/admin/knowledge/acquisition/:taskId/discover", async (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    if (![
+      "ATHENA_KNOWLEDGE_APPROVAL",
+      "ATHENA_KNOWLEDGE_ACQUISITION",
+      "ATHENA_SOURCE_DISCOVERY"
+    ].every(k => process.env[k] === "true")) {
+
+      return res.status(404).json({
+        error: "Endpoint not available"
+      });
+    }
+
+    const match = (req.get("authorization") || "")
+      .match(/^Bearer (\S+)$/i);
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+
+      return res.json(await discoverAuthorizedTask(
+        req.params.taskId,
+        match[1]
+      ));
+
+    } catch {
+
+      return res.status(409).json({
+        error: "Discovery denied or unconfirmed; inspect task before retrying"
+      });
+    }
+  });
+
+  app.post("/api/admin/knowledge/research/:proposalId/approve", async (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    if (process.env.ATHENA_KNOWLEDGE_APPROVAL !== "true" ||
+        process.env.ATHENA_KNOWLEDGE_ACQUISITION !== "true") {
+      return res.status(404).json({
+        error: "Endpoint not available"
+      });
+    }
+
+    const match = (req.get("authorization") || "")
+      .match(/^Bearer (\S+)$/i);
+
+    if (!match) {
+      return res.status(401).json({
+        error: "Authentication required"
+      });
+    }
+
+    try {
+      return res.json(await approveResearchProposal(
+        req.params.proposalId,
+        req.body,
+        match[1]
+      ));
+    } catch {
+      return res.status(403).json({
+        error: "Approval denied or unconfirmed; inspect before retrying"
+      });
+    }
+  });
 
   app.get(
     "/api/admin/knowledge/legacy",

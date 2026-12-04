@@ -2693,18 +2693,17 @@ client.on(Events.MessageCreate, async message => {
       return;
     }
     try {
-      const { enqueueSubject, processSubject } = await import("./lib/deepResearch.js");
-      const queued = await enqueueSubject(subject, `manual:${message.author.username}`);
-      if (queued) {
-        await message.reply(`Queued deep research on **${subject}** — running it now (WHO / WHAT / WHERE / HOW).`);
-      } else {
-        await message.reply(`**${subject}** is already queued or already researched. Re-running anyway.`);
-      }
-      const stored = await processSubject(subject, `manual:${message.author.username}`);
+      const { submitResearchProposal } = await import("./knowledge/researchIntakeRepository.js");
+      const result = await submitResearchProposal({
+        topic: subject,
+        origin: "discord_admin",
+        subjectType: "entity"
+      });
+
       await message.reply(
-        stored > 0
-          ? `Done. Stored **${stored}** new fact(s) on ${subject} in my knowledge base.`
-          : `Could not produce accredited sourcing for **${subject}** this pass — try again later or refine the name.`
+        result.created
+          ? `Research proposal saved for operator review. ID: ${result.proposalId}`
+          : `An identical research proposal already exists. ID: ${result.proposalId}`
       );
     } catch (err) {
       console.error("[!research] error:", err);
