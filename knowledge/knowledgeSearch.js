@@ -67,35 +67,41 @@ export async function searchKnowledge(
       }))
       .filter(isSearchableKnowledge);
 
+    // Keep a bounded reserve of candidates in case a top match
+    // is no longer authorized or its revision changed.
     const ranked = rankKnowledgeRecords(
       query,
       candidates,
-      limit
+      10
     );
 
     const records = [];
+    let checked = 0;
+    let failures = 0;
 
     for (const candidate of ranked) {
+      if (records.length >= limit) break;
+      checked++;
+
       try {
-        const current =
-          await getSynchronizedKnowledge(
-            candidate.knowledgeId
-          );
+        const current = await getSynchronizedKnowledge(
+          candidate.knowledgeId
+        );
 
         if (
           current &&
+          current.knowledgeId === candidate.knowledgeId &&
           isSearchableKnowledge(current) &&
-          current.revision ===
-            candidate.revision
+          current.revision === candidate.revision &&
+          current.evidenceRevision === candidate.evidenceRevision
         ) {
           records.push({
             ...current,
-            relevanceScore:
-              candidate.relevanceScore
+            relevanceScore: candidate.relevanceScore
           });
         }
-
       } catch (error) {
+        failures++;
         console.warn(
           "[KnowledgeSearch] Record unavailable:",
           candidate.knowledgeId,
@@ -105,14 +111,18 @@ export async function searchKnowledge(
     }
 
     const result = {
-      status:
-        records.length > 0
-          ? "found"
+      status: records.length > 0
+        ? "found"
+        : failures > 0
+          ? "unavailable"
           : "no_matching_knowledge",
       candidateCount: candidates.length,
+      checked,
+      failures,
       records,
       durationMs: Date.now() - startedAt
     };
+
 
     console.log(
       "[KnowledgeSearch]",
@@ -120,6 +130,8 @@ export async function searchKnowledge(
         status: result.status,
         candidateCount:
           result.candidateCount,
+        checked: result.checked,
+        failures: result.failures,
         returned: records.length,
         durationMs: result.durationMs
       })
