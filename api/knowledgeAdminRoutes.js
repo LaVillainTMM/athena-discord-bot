@@ -1,3 +1,4 @@
+import { getEvidenceReview, reviewKnowledgeEvidence } from "../knowledge/evidenceReview.js";
 import {
   classifyLegacyRecord
 } from "../knowledge/legacyClassificationRepository.js";
@@ -59,6 +60,16 @@ export function registerKnowledgeAdminRoutes(app) {
       });
     }
   };
+
+  const evidencePath = "/api/admin/knowledge/evidence/:evidenceId";
+
+  app.get(evidencePath, candidateHandler(
+    (req, token) => getEvidenceReview(req.params.evidenceId, token)
+  ));
+
+  app.post(evidencePath + "/review", candidateHandler(
+    (req, token) => reviewKnowledgeEvidence(req.params.evidenceId, req.body, token)
+  ));
 
   const candidatePath = "/api/admin/knowledge/candidates/:candidateId";
 
