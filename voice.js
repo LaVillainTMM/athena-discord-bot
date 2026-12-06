@@ -99,6 +99,7 @@ async function azureTtsToFile(text, filepath) {
         "User-Agent":                "AthenaBot",
       },
       body: ssml,
+      signal: AbortSignal.timeout(15000),
     }
   );
 
@@ -115,19 +116,37 @@ async function azureTtsToFile(text, filepath) {
 
 /* Split long text at sentence boundaries for Google TTS 190-char limit */
 function splitText(text, maxLen = 190) {
-  const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+
+  maxLen = Math.max(2, Math.floor(maxLen) || 190);
+
+  let remaining = text.trim();
+
   const chunks = [];
-  let current = "";
-  for (const s of sentences) {
-    if ((current + s).length > maxLen) {
-      if (current) chunks.push(current.trim());
-      current = s.length > maxLen ? s.substring(0, maxLen) : s;
-    } else {
-      current += s;
+
+  while (remaining.length > maxLen) {
+
+    let end = remaining
+      .slice(0, maxLen + 1)
+      .search(/\s+\S*$/u);
+
+    if (end <= 0) end = maxLen;
+
+    // Do not split a UTF-16 surrogate pair.
+
+    if (/[\uD800-\uDBFF]/.test(remaining[end - 1])) {
+      end--;
     }
+
+    const chunk = remaining.slice(0, end).trim();
+
+    if (chunk) chunks.push(chunk);
+
+    remaining = remaining.slice(end).trimStart();
   }
-  if (current.trim()) chunks.push(current.trim());
-  return chunks.length ? chunks : [text.substring(0, maxLen)];
+
+  if (remaining) chunks.push(remaining);
+
+  return chunks;
 }
 
 async function gttsTtsStream(text) {
@@ -599,11 +618,23 @@ function playAndWait(
       onError
     );
 
+    const deadline = Date.now() + 300000;
+
     monitor = setInterval(() => {
-      if (!isCurrent()) {
-        finish("interrupted");
+
+      const current = isCurrent();
+
+      if (!current || Date.now() >= deadline) {
+
+        finish(current ? "failed" : "interrupted");
+
         player.stop(true);
+
+        if (current) {
+          console.warn("[Voice] Playback watchdog expired");
+        }
       }
+
     }, 100);
 
     try {
@@ -622,8 +653,9 @@ async function waitForVoiceOpening(
   state,
   isCurrent
 ) {
+  const deadline = Date.now() + 15000;
   const sessionIsCurrent = () =>
-    isCurrent() &&
+    Date.now() < deadline && isCurrent() &&
     voiceConnections.get(guild.id) === state &&
     state.channelId === voiceChannel.id &&
     state.connection.state.status ===

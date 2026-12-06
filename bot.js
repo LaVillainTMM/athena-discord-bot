@@ -1752,10 +1752,10 @@ async function handleVoiceTranscript({
       sessionKey,
       busy: false,
       pending: null,
+      currentUser: null,
       activeUser: null,
       activeUntil: 0,
-      recentInputs: new Map(),
-      recentReplies: new Map()
+      recentInputs: new Map()
     };
 
     voiceTurns.set(guild.id, state);
@@ -1763,36 +1763,36 @@ async function handleVoiceTranscript({
 
   const now = Date.now();
 
-const followup =
-  humans === 1 &&
-  !state.busy &&
-  state.activeUser === userId &&
-  now < state.activeUntil;
+  const followup = humans === 1 && !state.busy &&
+    state.activeUser === userId && now < state.activeUntil;
+
+  const sameRequester = state.currentUser === userId;
+
+  const directlyAddressed =
+    /^(?:(?:hey|okay|ok) )?(?:athena|atina|athina|athene)\b/.test(normalized);
 
   const stopCommand =
-    /^(athena stop|athena be quiet|stop|be quiet|stop talking)$/
-      .test(normalized);
+    /^(?:(?:hey |okay |ok )?(?:athena|atina|athina|athene) )?(?:stop|be quiet|stop talking)$/.test(normalized);
 
-  // Require direct engagement before responding.
-  if (!addressed && !followup) {
-    console.log(
-      "[VoiceConversation] Background speech ignored"
-    );
-    return;
-  }
-
-  // Handle intentional stop commands.
   if (stopCommand) {
-    acceptTurn();
+
+    const allowed = state.busy
+      ? sameRequester && (directlyAddressed || humans === 1)
+      : directlyAddressed || followup;
+
+    if (!allowed || !acceptTurn()) return;
 
     state.pending = null;
     state.activeUser = null;
     state.activeUntil = 0;
 
-    console.log(
-      "[VoiceConversation] Stop command accepted"
-    );
+    console.log("[VoiceConversation] Stop command accepted");
 
+    return;
+  }
+
+  if (!addressed && !followup) {
+    console.log("[VoiceConversation] Background speech ignored");
     return;
   }
 
@@ -1813,11 +1813,10 @@ if (!addressed && likelyArtifact) {
   return;
 }
 
-// Protect an accepted question from unrelated speech.
-if (state.busy) {
-  console.log(
-    "[VoiceConversation] Active response protected"
-  );
+// During an active response, only an explicit redirection
+// by its requester can replace the current turn.
+if (state.busy && !(sameRequester && directlyAddressed)) {
+  console.log("[VoiceConversation] Active response protected");
   return;
 }
 
@@ -1844,9 +1843,10 @@ if (state.busy) {
 
   state.recentInputs.set(inputKey, now);
 
-  // Follow-up access opens only after completed playback.
-state.activeUser = null;
-state.activeUntil = 0;
+  // Only this speaker may redirect an in-flight response.
+  state.currentUser = userId;
+  state.activeUser = null;
+  state.activeUntil = 0;
   state.pending = {
     user,
     userId,
@@ -1952,29 +1952,6 @@ state.activeUntil = 0;
                 .replace(/\s+\S*$/, "") + "..."
             : reply;
 
-        const replyKey =
-          normalizeVoiceText(spokenReply);
-
-        const replyTime = Date.now();
-
-        for (const [key, time] of state.recentReplies) {
-          if (replyTime - time > VOICE_DUPLICATE_MS) {
-            state.recentReplies.delete(key);
-          }
-        }
-
-        if (state.recentReplies.has(replyKey)) {
-          console.log(
-            "[VoiceConversation] Duplicate reply suppressed"
-          );
-          continue;
-        }
-
-        state.recentReplies.set(
-          replyKey,
-          replyTime
-        );
-
         const completed = await speak(
           turn.guild,
           turn.channel,
@@ -1998,6 +1975,7 @@ state.activeUntil = 0;
 
   } finally {
     state.busy = false;
+    state.currentUser = null;
   }
 }
 
