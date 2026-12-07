@@ -599,9 +599,9 @@ def mode():
 
     if not token or not messagebox.askyesno(
         "Full System",
-        "Allow this session to launch the listed apps "
-        "and create a new Blender demo project?"
-        " The visualizer reads desktop icon positions and wallpaper path locally; image upload requires approval."
+        "Allow this session to launch installed apps, capture pictures locally, "
+        "request window closure, and create Blender projects? "
+        "Closing windows and webcam selection require confirmation. Wallpaper upload requires approval."
     ):
         full.set(False)
         return
@@ -746,166 +746,814 @@ def clear_image():
     show("Image selection cleared.")
 
 
-# LOCAL APPLICATION REGISTRATION
+# NATIVE WINDOWS DEVICE ACTIONS
 
-def choose_blender():
-
-    global blender
-
-    f = filedialog.askopenfilename(
-        title="Select installed blender.exe",
-        filetypes=[("Blender", "blender.exe")]
-    )
-
-    if f and Path(f).name.lower() == "blender.exe":
-
-        blender = f
-        show("Blender registered for this session.")
-
-
-# VALIDATE ACTIONS AGAINST THE ORIGINAL USER REQUEST
-
-def expected_action(text):
+def command_key(value):
 
     import re
+    import unicodedata
 
-    s = re.sub(r'["“”\',.!?]', " ", text.lower())
-    s = " ".join(s.split())
-    s = re.sub(r"^athena\s+", "", s)
+    value = unicodedata.normalize(
+        'NFKC',
+        value.replace('™', '').replace('®', '')
+    ).lower()
 
-    if re.fullmatch(
-        r"open (?:naruto storm connections|"
-        r"naruto x boruto ultimate ninja storm connections)"
-        r"(?: from my steam game list)?",
-        s
-    ):
-        return "steam_naruto"
+    value = ' '.join(re.findall(r'[^\W_]+', value))
 
-    return {
-        "open blender": "open_blender",
-        "create a rotating cube animation in blender": "blender_cube"
-    }.get(s)
+    value = value.replace('starwars', 'star wars')
+
+    return re.sub(
+        r'\bbattlefront ii\b',
+        'battlefront 2',
+        value
+    )
 
 
-# WINDOWS EXECUTION ENGINE
+# AUTOMATIC STEAM LIBRARY DISCOVERY
 
-def launch(action):
+def steam_libraries():
 
-    global process
+    import re
+    import winreg
+
+    roots = []
 
     try:
 
-        if action == "steam_naruto":
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r'Software\Valve\Steam'
+        ) as key:
 
-            os.startfile("steam://rungameid/1020790")
-
-            show(
-                "Launch request sent to Steam; "
-                "game readiness is not verified."
+            roots.append(
+                Path(winreg.QueryValueEx(key, 'SteamPath')[0])
             )
 
-            return
+    except OSError:
 
-        if not blender or not Path(blender).is_file():
+        pass
 
-            show("Select your installed Blender executable first.")
-            return
+    roots.append(
+        Path(
+            os.environ.get(
+                'ProgramFiles(x86)',
+                r'C:\Program Files (x86)'
+            )
+        ) / 'Steam'
+    )
 
-        if action == "open_blender":
+    for base in list(roots):
 
-            subprocess.Popen([blender])
-            show("Blender process started.")
-            return
+        try:
 
-        if process is not None and process.poll() is None:
+            config = base / 'steamapps' / 'libraryfolders.vdf'
 
-            show("A Blender demo is already running.")
-            return
+            if config.stat().st_size <= 2_000_000:
 
-        parent = filedialog.askdirectory(
-            title="Select output folder for a new project"
+                data = config.read_text(
+                    encoding='utf-8',
+                    errors='replace'
+                )
+
+                for value in re.findall(
+                    r'"path"\s+"([^"\n]+)"',
+                    data
+                )[:32]:
+
+                    p = Path(value.replace('\\\\', '\\'))
+
+                    if p.is_absolute() and not str(p).startswith('\\\\'):
+
+                        roots.append(p)
+
+        except OSError:
+
+            pass
+
+    return list(dict.fromkeys(
+        p for p in roots
+        if p.is_absolute() and not str(p).startswith('\\\\')
+    ))
+
+
+# AUTOMATIC BLENDER DISCOVERY
+
+def find_blender():
+
+    import re
+
+    candidates = []
+
+    for env in (
+        'ProgramFiles',
+        'ProgramW6432',
+        'ProgramFiles(x86)'
+    ):
+
+        base = os.environ.get(env)
+
+        if base:
+
+            candidates.extend(
+                (Path(base) / 'Blender Foundation')
+                    .glob('Blender*/blender.exe')
+            )
+
+    candidates.extend(
+
+        p / 'steamapps' / 'common' / 'Blender' / 'blender.exe'
+
+        for p in steam_libraries()
+    )
+
+    candidates = [
+        p for p in candidates if p.is_file()
+    ]
+
+    return str(max(
+        candidates,
+        key=lambda p: tuple(
+            map(int, re.findall(r'\d+', p.parent.name))
+        )
+    )) if candidates else None
+
+
+# DISCOVER INSTALLED GAMES AND APPLICATIONS
+
+def discover_application(name):
+
+    import re
+
+    wanted = command_key(name)
+
+    if wanted == 'naruto storm connections':
+
+        wanted = 'naruto x boruto ultimate ninja storm connections'
+
+    if wanted == 'blender':
+
+        path = find_blender()
+
+        if path:
+
+            return ('exe', path, 'Blender')
+
+    matches = {}
+
+    for library in steam_libraries():
+
+        for manifest in (
+            library / 'steamapps'
+        ).glob('appmanifest_*.acf'):
+
+            try:
+
+                if manifest.stat().st_size > 1_000_000:
+
+                    continue
+
+                data = manifest.read_text(
+                    encoding='utf-8',
+                    errors='replace'
+                )
+
+                appid = re.search(
+                    r'"appid"\s+"(\d+)"',
+                    data
+                )
+
+                title = re.search(
+                    r'"name"\s+"([^"\n]+)"',
+                    data
+                )
+
+                if (
+                    appid and title
+                    and command_key(title.group(1)) == wanted
+                    and manifest.name ==
+                        'appmanifest_' + appid.group(1) + '.acf'
+                ):
+
+                    matches[appid.group(1)] = title.group(1)
+
+            except OSError:
+
+                continue
+
+    if len(matches) == 1:
+
+        appid, title = next(iter(matches.items()))
+
+        return ('steam', appid, title)
+
+    if len(matches) > 1:
+
+        return (
+            'error', '',
+            'More than one installed Steam game matches.'
         )
 
-        if not parent or not full.get() or not token:
+    # Discover the applications registered with Windows.
+    # The user request is not interpolated into PowerShell.
+
+    cmd = (
+        '[Console]::OutputEncoding=[Text.Encoding]::UTF8; '
+        'Get-StartApps | Select-Object Name,AppID | '
+        'ConvertTo-Json -Compress'
+    )
+
+    raw = subprocess.check_output(
+
+        [
+            'powershell.exe',
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command', cmd
+        ],
+
+        timeout=15,
+        encoding='utf-8-sig',
+
+        creationflags=subprocess.CREATE_NO_WINDOW
+    )
+
+    apps = json.loads(raw or '[]')
+
+    if isinstance(apps, dict):
+
+        apps = [apps]
+
+    matches = {
+
+        a['AppID']: a['Name']
+
+        for a in apps
+
+        if isinstance(a.get('Name'), str)
+        and isinstance(a.get('AppID'), str)
+        and command_key(a['Name']) == wanted
+    }
+
+    if len(matches) == 1:
+
+        appid, title = next(iter(matches.items()))
+
+        if (
+            0 < len(appid) <= 512
+            and not any(c in appid for c in '\r\n"')
+        ):
+
+            return ('app', appid, title)
+
+    return (
+        'error', '',
+        'Application not found or name is ambiguous. '
+        'Use its installed name.'
+    )
+
+
+# NATIVE APPLICATION LAUNCHING
+
+def start_application(result):
+
+    kind, value, name = result
+
+    try:
+
+        if kind == 'error':
+
+            show('Athena: ' + name)
             return
 
-        output = Path(
-            tempfile.mkdtemp(
-                prefix="Athena-animation-",
-                dir=parent
+        if kind == 'steam':
+
+            if not value.isdecimal():
+
+                return
+
+            os.startfile(
+                'steam://rungameid/' + value
             )
-        ) / "animation.blend"
 
-        # Fixed, bounded Blender operation.
-        # No AI-generated Python is executed.
+        elif kind == 'exe':
 
-        script = (
-            "import bpy, os; "
+            subprocess.Popen([value])
+
+        elif kind == 'app':
+
+            subprocess.Popen([
+
+                str(
+                    Path(os.environ['SystemRoot'])
+                    / 'explorer.exe'
+                ),
+
+                'shell:AppsFolder\\' + value
+            ])
+
+        else:
+
+            return
+
+        show(
+            'Athena: Launch requested for ' + name
+            + '. Readiness is not yet verified.'
+        )
+
+        visual_state('reply', 'Opening ' + name)
+
+    except OSError:
+
+        show(
+            'Athena: Windows could not launch that application.'
+        )
+
+
+# CLOSE USER APPLICATION WINDOWS
+
+def close_user_windows():
+
+    import win32gui
+    import win32process
+    import win32con
+
+    protected = {os.getpid()}
+
+    if (
+        visual_process is not None
+        and visual_process.poll() is None
+    ):
+
+        protected.add(visual_process.pid)
+
+    windows = []
+
+    shell_classes = {
+
+        'Progman',
+        'WorkerW',
+        'Shell_TrayWnd',
+        'Shell_SecondaryTrayWnd'
+    }
+
+    def collect(hwnd, _):
+
+        if (
+            not win32gui.IsWindowVisible(hwnd)
+            or win32gui.GetWindow(hwnd, win32con.GW_OWNER)
+        ):
+
+            return True
+
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+
+        if (
+            pid not in protected
+            and win32gui.GetClassName(hwnd) not in shell_classes
+            and win32gui.GetWindowText(hwnd).strip()
+        ):
+
+            windows.append((hwnd, pid))
+
+        return True
+
+    win32gui.EnumWindows(collect, None)
+
+    if not windows:
+
+        show('Athena: No eligible application windows found.')
+        return
+
+    generation = epoch
+
+    if not messagebox.askyesno(
+
+        'Close applications',
+
+        f'Request normal closure of {len(windows)} windows? '
+        'Save unsaved work when prompted. '
+        'Athena and the Windows desktop remain open.'
+
+    ):
+
+        return
+
+    if (
+        generation != epoch
+        or not token
+        or not full.get()
+    ):
+
+        return
+
+    sent = 0
+
+    for hwnd, pid in windows:
+
+        try:
+
+            if (
+                win32gui.IsWindow(hwnd)
+                and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+            ):
+
+                win32gui.PostMessage(
+                    hwnd,
+                    win32con.WM_CLOSE,
+                    0,
+                    0
+                )
+
+                sent += 1
+
+        except Exception:
+
+            continue
+
+    show(
+        f'Athena: Close requests sent to {sent} windows. '
+        'Save prompts or protected windows may remain.'
+    )
+
+
+# CAMERA AND SCREEN CAPTURE
+
+def take_picture(camera=None):
+
+    generation = epoch
+
+    if camera is None:
+
+        camera = messagebox.askyesnocancel(
+
+            'Take a picture',
+
+            'Yes = webcam photo. '
+            'No = screenshot. '
+            'Cancel = do nothing.'
+        )
+
+        if camera is None:
+
+            return
+
+    if (
+        generation != epoch
+        or not token
+        or not full.get()
+    ):
+
+        return
+
+    def capture():
+
+        from io import BytesIO
+
+        if camera:
+
+            import cv2
+
+            cap = cv2.VideoCapture(
+                0,
+                cv2.CAP_DSHOW
+            )
+
+            try:
+
+                if not cap.isOpened():
+
+                    raise RuntimeError('Camera unavailable')
+
+                for _ in range(10):
+
+                    ok, frame = cap.read()
+
+                    if ok:
+
+                        success, data = cv2.imencode(
+                            '.jpg',
+                            frame
+                        )
+
+                        if success:
+
+                            return data.tobytes(), '.jpg'
+
+                raise RuntimeError('No camera frame')
+
+            finally:
+
+                cap.release()
+
+        from PIL import ImageGrab
+
+        buf = BytesIO()
+
+        ImageGrab.grab().save(
+            buf,
+            format='PNG'
+        )
+
+        return buf.getvalue(), '.png'
+
+    def saved(result):
+
+        raw, ext = result
+
+        output = Path.home() / 'Pictures' / 'Athena'
+
+        output.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        path = output / (
+            time.strftime('%Y%m%d-%H%M%S')
+            + '-'
+            + secrets.token_hex(4)
+            + ext
+        )
+
+        with path.open('xb') as f:
+
+            f.write(raw)
+
+        show(
+            'Athena: Picture saved locally: ' + str(path)
+        )
+
+        visual_state('reply', 'Picture saved')
+
+    work(capture, saved, 'observe')
+
+
+# NATIVE BLENDER CREATIVE EXECUTION
+
+def create_blender_project(kind):
+
+    global process
+
+    if process is not None and process.poll() is None:
+
+        show('Athena: A Blender operation is already running.')
+        return
+
+    executable = find_blender()
+
+    if not executable:
+
+        show(
+            'Athena: Install Blender in its default location first.'
+        )
+
+        return
+
+    parent = Path.home() / 'Documents' / 'Athena Projects'
+
+    parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    output = Path(
+
+        tempfile.mkdtemp(
+            prefix='Athena-',
+            dir=parent
+        )
+
+    ) / 'scene.blend'
+
+    scripts = {
+
+        'shapes':
+            "bpy.ops.object.select_all(action='SELECT'); "
+            "bpy.ops.object.delete(use_global=False); "
+            "bpy.ops.mesh.primitive_cube_add(location=(-1.6,0,0)); "
+            "bpy.ops.mesh.primitive_uv_sphere_add(location=(1.6,0,0)); ",
+
+        'animation':
             "c=bpy.data.objects['Cube']; "
             "c.rotation_euler.z=0; "
             "c.keyframe_insert(data_path='rotation_euler',frame=1); "
             "c.rotation_euler.z=6.283185307; "
             "c.keyframe_insert(data_path='rotation_euler',frame=120); "
             "bpy.context.scene.frame_end=120; "
-            "bpy.ops.wm.save_as_mainfile("
-            "filepath=os.environ['ATHENA_BLEND_OUTPUT'])"
-        )
+    }
 
-        env = dict(
-            os.environ,
-            ATHENA_BLEND_OUTPUT=str(output)
-        )
+    script = (
 
-        process = subprocess.Popen(
+        'import bpy, os; '
 
-            [
-                blender,
-                "--background",
-                "--factory-startup",
-                "--disable-autoexec",
-                "--python-exit-code", "1",
-                "--python-expr", script
-            ],
+        + scripts[kind]
 
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
+        + "bpy.ops.wm.save_as_mainfile("
+          "filepath=os.environ['ATHENA_BLEND_OUTPUT'])"
+    )
 
-        )
+    env = dict(
 
-        p = process
-        deadline = time.monotonic() + 120
-        generation = epoch
+        os.environ,
 
-        def check():
+        ATHENA_BLEND_OUTPUT=str(output)
+    )
 
-            if generation != epoch:
-                return
+    process = subprocess.Popen(
 
-            code = p.poll()
+        [
 
-            if code is None and time.monotonic() < deadline:
+            executable,
 
-                root.after(250, check)
-                return
+            '--background',
+            '--factory-startup',
+            '--disable-autoexec',
 
-            if code is None:
+            '--python-exit-code', '1',
 
-                p.terminate()
-                show("Blender demo timed out.")
-                return
+            '--python-expr', script
+        ],
+
+        env=env,
+
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+
+    p, generation = process, epoch
+
+    deadline = time.monotonic() + 120
+
+    visual_state(
+        'execute',
+        'Creating Blender project'
+    )
+
+    def check():
+
+        if (
+            generation != epoch
+            or not token
+            or not full.get()
+        ):
+
+            return
+
+        code = p.poll()
+
+        if code is None and time.monotonic() < deadline:
+
+            root.after(250, check)
+            return
+
+        if code is None:
+
+            p.terminate()
+
+            show('Athena: Blender task timed out.')
+
+        elif code == 0 and output.is_file():
 
             show(
-                "Project saved: " + str(output)
-                if code == 0 and output.is_file()
-                else "Blender demo failed or was canceled."
+                'Athena: Project saved: ' + str(output)
             )
 
-        root.after(250, check)
+            try:
 
-    except (OSError, ValueError):
+                subprocess.Popen([
 
-        show("Local action could not start.")
+                    executable,
+
+                    '--disable-autoexec',
+
+                    str(output)
+                ])
+
+                show(
+                    'Athena: Opening the completed project in Blender.'
+                )
+
+            except OSError:
+
+                show(
+                    'Athena: Project saved, but Blender UI did not start.'
+                )
+
+        else:
+
+            show('Athena: Blender project creation failed.')
+
+        visual_state('idle')
+
+    root.after(250, check)
+
+
+# UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
+
+def device_command(text):
+
+    import re
+
+    s = re.sub(
+        r'^athena\s+',
+        '',
+        command_key(text)
+    )
+
+    action = None
+
+    if s in (
+
+        'close all windows',
+        'close all applications',
+        'close all windows and applications'
+
+    ) or re.fullmatch(
+
+        r'close all windows and applications on my '
+        r'(?:desktop|laptop|desktop laptop|computer|pc)',
+
+        s
+    ):
+
+        action = close_user_windows
+
+    elif s in (
+        'take a picture',
+        'take a photo'
+    ):
+
+        action = take_picture
+
+    elif s in (
+        'take a screenshot',
+        'capture my screen'
+    ):
+
+        action = lambda: take_picture(False)
+
+    elif s in (
+
+        'create a 3d sphere and square inside of blender',
+        'create a 3d sphere and square inside blender',
+        'create a sphere and cube in blender',
+        'create a 3d sphere and cube in blender'
+
+    ):
+
+        action = lambda: create_blender_project('shapes')
+
+    elif s == 'create a rotating cube animation in blender':
+
+        action = lambda: create_blender_project('animation')
+
+    else:
+
+        match = re.fullmatch(
+            r'(?:open|start|launch) (.{1,100})',
+            s
+        )
+
+        if match:
+
+            name = re.sub(
+                r' from my steam game list$',
+                '',
+                match.group(1)
+            )
+
+            action = lambda: work(
+
+                lambda: discover_application(name),
+
+                start_application,
+
+                'execute'
+            )
+
+    if action is None:
+
+        return False
+
+    if not token or not full.get():
+
+        show(
+            'Athena: Activate Full System before operating Windows.'
+        )
+
+        return True
+
+    try:
+
+        action()
+
+    except Exception as e:
+
+        show(
+            'Athena: Local action failed: '
+            + type(e).__name__
+        )
+
+    return True
 
 
 # ATHENA COMMUNICATION
@@ -931,6 +1579,9 @@ def send(event=None):
 
     if not text:
         return
+    if not image and device_command(text):
+        entry.delete(0, "end")
+        return
 
     if image and not messagebox.askyesno(
         "Upload image",
@@ -946,10 +1597,6 @@ def send(event=None):
     if image:
         payload["image"] = image
 
-    allowed = (
-        expected_action(text)
-        if full.get() and not image else None
-    )
 
     auth = token
 
@@ -962,14 +1609,6 @@ def send(event=None):
 
         show("Athena: " + result["reply"])
 
-        if (
-            result.get("action") and
-            full.get() and
-            token == auth and
-            result["action"] == allowed
-        ):
-            visual_state("execute")
-            launch(allowed)
 
         visual_state("reply", result["reply"])
 
@@ -1033,7 +1672,6 @@ for label, fn in [
 
     ("Sign in", start_login),
     ("Sign out", logout),
-    ("Select Blender", choose_blender)
 
 ]:
 
