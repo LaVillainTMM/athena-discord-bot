@@ -162,6 +162,8 @@ def show(text):
     log.insert("end", text + "\n\n")
     log.see("end")
     log.configure(state="disabled")
+    if text.startswith("Athena: "):
+        voice_say(text[8:])
 
 
 # LOCAL VISUALIZER BRIDGE
@@ -516,6 +518,7 @@ def stop_control():
 
     epoch += 1
     full.set(False)
+    voice_stop()
     visual_state("idle")
 
     if process is not None and process.poll() is None:
@@ -1484,6 +1487,9 @@ def send(event=None):
 
     global image
 
+    if voice_kind == "listen":
+        voice_cancel()
+
     text = entry.get().strip()
 
     if visual_local_command(text):
@@ -1543,9 +1549,418 @@ def send(event=None):
     )
 
 
+
+# HANDS-FREE WINDOWS VOICE
+
+voice_enabled = tk.BooleanVar(value=False)
+
+voice_job = None
+voice_kind = None
+voice_discard = False
+voice_deadline = 0
+voice_next = 0
+voice_pending = None
+voice_dispatching = False
+
+
+WAKE_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName System.Speech
+
+$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+
+try {
+
+    $g = New-Object System.Speech.Recognition.GrammarBuilder
+
+    $g.Culture = $r.RecognizerInfo.Culture
+
+    $g.Append('Athena')
+    $g.AppendDictation()
+
+    $r.LoadGrammar(
+        (New-Object System.Speech.Recognition.Grammar -ArgumentList $g)
+    )
+
+    $r.SetInputToDefaultAudioDevice()
+
+    $s = $r.Recognize(
+        [TimeSpan]::FromSeconds(12)
+    )
+
+    if ($s -and $s.Confidence -ge 0.8) {
+
+        [Console]::WriteLine(
+            [Convert]::ToBase64String(
+                [Text.Encoding]::UTF8.GetBytes($s.Text)
+            )
+        )
+    }
+
+} finally {
+
+    $r.Dispose()
+}
+'''
+
+
+SPEAK_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName System.Speech
+
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+
+try {
+
+    try {
+
+        $s.SelectVoiceByHints(
+            [System.Speech.Synthesis.VoiceGender]::Female
+        )
+
+    } catch {}
+
+    $s.Speak($env:ATHENA_SPEECH_TEXT)
+
+} finally {
+
+    $s.Dispose()
+}
+'''
+
+
+def voice_cancel():
+
+    global voice_discard
+
+    if voice_job is not None:
+
+        voice_discard = True
+
+        if voice_job.poll() is None:
+
+            try:
+
+                voice_job.terminate()
+
+            except OSError:
+
+                pass
+
+
+def voice_stop():
+
+    global voice_pending
+
+    voice_enabled.set(False)
+
+    voice_pending = None
+
+    voice_cancel()
+
+
+def voice_toggle():
+
+    if not voice_enabled.get():
+
+        voice_stop()
+
+        return
+
+    # Prevent recognition during the consent dialog.
+
+    voice_enabled.set(False)
+
+    if messagebox.askyesno(
+
+        'Hands-free voice',
+
+        'Enable local microphone recognition while Athena is open? '
+        'Say Athena followed by your instruction. Recognized chat may '
+        'be sent to the existing cloud backend, and replies may be spoken aloud. '
+        'Anyone near the microphone could trigger commands. '
+        'Turn off Hands-free voice or use STOP CONTROL to disable it.'
+
+    ):
+
+        voice_enabled.set(True)
+
+        show(
+            'Hands-free voice enabled. '
+            'Say Athena followed by your instruction.'
+        )
+
+
+# QUEUE SPOKEN RESPONSES
+
+def voice_say(text):
+
+    global voice_pending
+
+    if voice_enabled.get():
+
+        voice_pending = text[:600]
+
+        if voice_kind == 'listen':
+
+            voice_cancel()
+
+
+# LOCAL SPEECH PROCESS MANAGEMENT
+
+def voice_start(kind, text=''):
+
+    global voice_job, voice_kind
+    global voice_discard, voice_deadline
+
+    script = WAKE_SCRIPT if kind == 'listen' else SPEAK_SCRIPT
+
+    encoded = base64.b64encode(
+        script.encode('utf-16-le')
+    ).decode('ascii')
+
+    env = dict(
+        os.environ,
+        ATHENA_SPEECH_TEXT=text
+    )
+
+    exe = (
+        Path(os.environ['SystemRoot'])
+        / 'System32'
+        / 'WindowsPowerShell'
+        / 'v1.0'
+        / 'powershell.exe'
+    )
+
+    voice_job = subprocess.Popen(
+
+        [
+            str(exe),
+            '-NoProfile',
+            '-NonInteractive',
+            '-EncodedCommand',
+            encoded
+        ],
+
+        stdin=subprocess.DEVNULL,
+
+        stdout=subprocess.PIPE,
+
+        stderr=subprocess.DEVNULL,
+
+        env=env,
+
+        creationflags=subprocess.CREATE_NO_WINDOW
+    )
+
+    voice_kind = kind
+
+    voice_discard = False
+
+    voice_deadline = time.monotonic() + (
+        25 if kind == 'listen' else 65
+    )
+
+    if kind == 'speak':
+
+        visual_state('reply', text)
+
+
+# DIRECT NATURAL LANGUAGE COMMAND EXECUTION
+
+def voice_dispatch(text):
+
+    global voice_dispatching
+
+    key = command_key(text)
+
+    if (
+        not voice_enabled.get()
+        or busy
+        or voice_pending
+        or image is not None
+        or entry.get().strip()
+    ):
+
+        return
+
+    if not key.startswith('athena ') or len(key) <= 7:
+
+        return
+
+    voice_dispatching = True
+
+    try:
+
+        show('Heard: ' + text)
+
+        if key in (
+            'athena stop control',
+            'athena stop listening'
+        ):
+
+            stop_control()
+
+            return
+
+        # Voice recognition is not authentication.
+
+        if key in (
+            'athena take a screenshot',
+            'athena capture my screen'
+        ):
+
+            if not messagebox.askyesno(
+
+                'Screen capture',
+
+                'Save a local screenshot?'
+
+            ):
+
+                return
+
+            if not voice_enabled.get():
+
+                return
+
+        entry.insert(0, text)
+
+        send()
+
+    finally:
+
+        voice_dispatching = False
+
+
+# NONBLOCKING RECOGNITION AND PLAYBACK LOOP
+
+def voice_tick():
+
+    global voice_job, voice_kind
+    global voice_pending, voice_next
+
+    try:
+
+        now = time.monotonic()
+
+        if voice_job is not None:
+
+            code = voice_job.poll()
+
+            if code is None:
+
+                if now >= voice_deadline:
+
+                    voice_cancel()
+
+                    voice_stop()
+
+                    show(
+                        'Voice operation timed out; '
+                        'hands-free voice disabled.'
+                    )
+
+                elif voice_kind == 'listen' and (
+
+                    busy
+                    or voice_dispatching
+                    or voice_pending
+                    or not voice_enabled.get()
+
+                ):
+
+                    voice_cancel()
+
+                return
+
+            data = voice_job.communicate()[0]
+
+            kind, discard = voice_kind, voice_discard
+
+            voice_job = voice_kind = None
+
+            voice_next = now + .7
+
+            if discard or not voice_enabled.get():
+
+                return
+
+            if code != 0:
+
+                voice_stop()
+
+                show(
+                    'Windows speech engine unavailable. '
+                    'Check microphone and installed speech language.'
+                )
+
+                return
+
+            if (
+                kind == 'listen'
+                and data.strip()
+                and not root.grab_current()
+            ):
+
+                text = base64.b64decode(
+                    data.strip(),
+                    validate=True
+                ).decode('utf-8')
+
+                voice_dispatch(text[:1000])
+
+            elif kind == 'speak' and not busy:
+
+                visual_state('idle')
+
+            return
+
+        if (
+
+            not voice_enabled.get()
+            or busy
+            or voice_dispatching
+            or root.grab_current()
+            or now < voice_next
+
+        ):
+
+            return
+
+        if voice_pending:
+
+            text, voice_pending = voice_pending, None
+
+            voice_start('speak', text)
+
+        elif image is None and not entry.get().strip():
+
+            voice_start('listen')
+
+    except (OSError, ValueError, RuntimeError):
+
+        voice_stop()
+
+        show(
+            'Hands-free voice stopped because '
+            'the local speech engine failed.'
+        )
+
+    finally:
+
+        root.after(200, voice_tick)
+
+
 # LOCAL WINDOWS VOICE DICTATION
 
 def dictate():
+
+    if voice_enabled.get() or voice_job is not None:
+        show("Turn off hands-free voice before using Dictate.")
+        return
 
     cmd = (
         "Add-Type -AssemblyName System.Speech; "
@@ -1648,6 +2063,14 @@ for label, fn in [
     ).pack(side="left")
 
 
+tk.Checkbutton(
+    bar,
+    text="Hands-free voice",
+    variable=voice_enabled,
+    command=voice_toggle
+).pack(side="left")
+
+root.after(200, voice_tick)
 root.after(6000, wallpaper_watch)
 root.after(300, lambda: activate_visualizer(False))
 
