@@ -92,6 +92,52 @@ canvas {
     overflow:hidden;
 }
 
+#presence {
+    position:absolute;
+    z-index:1;
+    top:88px;
+    left:35px;
+    right:35px;
+    height:174px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    animation:float 3s ease-in-out infinite;
+    pointer-events:none;
+}
+
+#presence[hidden], #preview[hidden] {
+    display:none;
+}
+
+#core {
+    width:88px;
+    height:88px;
+    border-radius:50%;
+    position:absolute;
+    border:2px solid #42d8d1;
+    box-shadow:0 0 26px #20a7a8;
+    background:radial-gradient(
+        circle,#8fffff,#164f60 65%,transparent 70%
+    );
+}
+
+#preview {
+    width:100%;
+    height:100%;
+    object-fit:contain;
+    position:relative;
+    filter:drop-shadow(0 0 8px #30a9a7);
+}
+
+@keyframes float {
+    50% { transform:translateY(-8px); }
+}
+
+#message, #notice {
+    z-index:2;
+}
+
 #notice {
     position:absolute;
     bottom:8px;
@@ -117,7 +163,20 @@ canvas {
 <body>
 
 <div id="message">ATHENA</div>
-<div id="notice">Initializing 3D renderer...</div>
+<div id="presence">
+    <div id="core"></div>
+    <img id="preview" src="./preview.webp"
+        onerror="this.hidden=true" alt="">
+</div>
+
+<div id="notice">Preview - 3D model not loaded</div>
+
+<script>
+window.athenaState = (s,text,dir) => {
+    document.getElementById('message').textContent =
+        'ATHENA - ' + (text || s);
+};
+</script>
 
 <script type="module">
 
@@ -316,6 +375,7 @@ try {
             model = new THREE.Group();
 
             model.add(root);
+            document.getElementById("presence").hidden = true;
             scene.add(model);
 
             clips = g.animations;
@@ -433,6 +493,12 @@ def main():
 
                     p = model
                     mime = "model/gltf-binary"
+
+                elif path == prefix + "preview.webp":
+
+                    p = model.with_name("Athena_Preview.webp")
+
+                    mime = "image/webp"
 
                 elif path.startswith(prefix + "three/"):
 
@@ -804,15 +870,12 @@ def main():
 
             desktop = False
 
-        if (
-            not desktop
-            or icons is None
-            or now - sample_at > 8
-        ):
+        fresh = icons is not None and now - sample_at <= 8
 
-            view.hide()
+        can_walk = desktop and fresh
+
+        if not can_walk:
             target = None
-            return
 
         screen = app.primaryScreen()
 
@@ -829,7 +892,7 @@ def main():
 
         rects = [
             tuple(v / ratio for v in r)
-            for r in icons
+            for r in (icons if fresh else [])
         ]
 
 
@@ -839,7 +902,6 @@ def main():
             pos, pos, rects, bounds
         ):
 
-            view.hide()
             target = None
 
             spots = free_positions(
@@ -847,26 +909,33 @@ def main():
                 bounds
             )
 
-            if not spots:
+            if not spots or not fresh:
 
-                pos = None
-                return
-
-            cursor = QCursor.pos()
-
-            pos = min(
-                spots,
-                key=lambda p: (
-                    (p[0] + W / 2 - cursor.x()) ** 2
-                    + (p[1] + H / 2 - cursor.y()) ** 2
+                pos = (
+                    max(bounds[0], bounds[2]-W-16),
+                    max(bounds[1], bounds[3]-H-16)
                 )
-            )
+
+                can_walk = False
+
+            else:
+
+                cursor = QCursor.pos()
+
+                pos = min(
+                    spots,
+                    key=lambda p: (
+                        (p[0]+W/2-cursor.x())**2
+                        + (p[1]+H/2-cursor.y())**2
+                    )
+                )
 
 
         # CHOOSE A SAFE MOVEMENT PATH
 
         if (
-            requested == "idle"
+            can_walk
+            and requested == "idle"
             and target is None
             and now >= next_walk
         ):
@@ -931,7 +1000,8 @@ def main():
             round(pos[1])
         )
 
-        view.show()
+        if not view.isVisible():
+            view.show()
 
         if requested == "appear" and not expires:
 

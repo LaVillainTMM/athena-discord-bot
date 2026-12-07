@@ -1,5 +1,6 @@
 
 import express from "express";
+import { timingSafeEqual } from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId } from "../athenaUser.js";
@@ -49,8 +50,7 @@ function registerClientRoutes(app) {
     const appId = process.env.ATHENA_DESKTOP_CLIENT_ID;
 
     if (
-      !/^\d{17,20}$/.test(owner || "") ||
-      !/^\d{17,20}$/.test(appId || "")
+      !/^\d{17,20}$/.test(owner || "")
     ) return res.sendStatus(404);
 
     const token = (req.get("authorization") || "")
@@ -63,6 +63,37 @@ function registerClientRoutes(app) {
     verifying++;
 
     try {
+
+      if (token.startsWith("athena_device_")) {
+
+        const key =
+          process.env.ATHENA_DESKTOP_DEVICE_KEY || "";
+
+        if (
+          !/^athena_device_[0-9a-f]{64}$/.test(token) ||
+          !/^athena_device_[0-9a-f]{64}$/.test(key) ||
+          !timingSafeEqual(Buffer.from(token), Buffer.from(key))
+        ) {
+          return res.sendStatus(403);
+        }
+
+        const identity =
+          await getAthenaUserIdForDiscordId(owner);
+
+        if (!identity) return res.sendStatus(409);
+
+        req.athenaClient = {
+          owner,
+          identity,
+          name: "Athena owner"
+        };
+
+        return next();
+      }
+
+      if (!/^\d{17,20}$/.test(appId || "")) {
+        return res.sendStatus(404);
+      }
 
       const result = await fetch(
         "https://discord.com/api/v10/oauth2/@me",

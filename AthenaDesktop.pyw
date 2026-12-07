@@ -17,7 +17,8 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlencode, urlsplit, parse_qs
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
-API, CLIENT_ID = sys.argv[1:3]
+API = (sys.argv[1] if len(sys.argv) > 1 else
+       "https://athena-discord-bot-production.up.railway.app").rstrip("/")
 
 REDIRECT = "http://127.0.0.1:8765/callback"
 
@@ -60,93 +61,46 @@ def request(url, data=None, token=None, form=False):
         return json.loads(res.read(2_000_000))
 
 
-# DISCORD SIGN-IN
+# PRIVATE DEVICE CREDENTIAL
+# Optional for native local operations.
 
-def login():
+def load_device_token():
 
-    state = secrets.token_urlsafe(32)
-    verifier = secrets.token_urlsafe(64)
+    try:
 
-    challenge = base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode()).digest()
-    ).decode().rstrip("=")
+        import win32crypt
+        import re
 
-    result = {}
-
-    class Callback(BaseHTTPRequestHandler):
-
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-
-            parts = urlsplit(self.path)
-            q = parse_qs(parts.query)
-
-            valid = (
-                parts.path == "/callback"
-                and q.get("state") == [state]
-            )
-
-            if valid:
-                result["code"] = q.get("code", [None])[0]
-
-            self.send_response(200 if valid else 400)
-
-            self.send_header(
-                "Content-Type",
-                "text/plain; charset=utf-8"
-            )
-
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-
-            self.wfile.write(
-                b"Return to Athena." if valid
-                else b"Invalid callback."
-            )
-
-    with HTTPServer(("127.0.0.1", 8765), Callback) as server:
-
-        server.timeout = 1
-
-        webbrowser.open(
-            "https://discord.com/oauth2/authorize?" +
-            urlencode({
-                "client_id": CLIENT_ID,
-                "response_type": "code",
-                "redirect_uri": REDIRECT,
-                "scope": "identify",
-                "state": state,
-                "code_challenge": challenge,
-                "code_challenge_method": "S256"
-            })
+        p = (
+            Path(os.environ['LOCALAPPDATA'])
+            / 'Athena' / 'device.key'
         )
 
-        deadline = time.monotonic() + 120
+        _, raw = win32crypt.CryptUnprotectData(
+            p.read_bytes(),
+            None,
+            None,
+            None,
+            1
+        )
 
-        while "code" not in result and time.monotonic() < deadline:
-            server.handle_request()
+        value = json.loads(raw.decode('utf-8'))
 
-    if not result.get("code"):
-        raise RuntimeError("Login canceled or expired")
+        key = value['key']
 
-    token = request(
-        "https://discord.com/api/v10/oauth2/token",
-        {
-            "client_id": CLIENT_ID,
-            "grant_type": "authorization_code",
-            "code": result["code"],
-            "redirect_uri": REDIRECT,
-            "code_verifier": verifier
-        },
-        form=True
-    )["access_token"]
+        if (
+            value['api'] == API
+            and re.fullmatch(
+                r'athena_device_[0-9a-f]{64}',
+                key
+            )
+        ):
+            return key
 
-    return token, request(
-        API + "/api/client/me",
-        token=token
-    )
+    except Exception:
+        pass
+
+    return None
 
 
 # ATHENA DESKTOP INTERFACE
@@ -157,7 +111,7 @@ root.title("Athena AI")
 root.geometry("820x560")
 root.configure(bg="#101827")
 
-token = None
+token = load_device_token()
 epoch = 0
 busy = False
 image = None
@@ -165,7 +119,7 @@ blender = None
 process = None
 
 full = tk.BooleanVar(value=False)
-status = tk.StringVar(value="Sign in with Discord")
+status = tk.StringVar(value="Assistant mode - local ready")
 
 tk.Label(
     root,
@@ -217,9 +171,6 @@ last_wallpaper = None
 
 
 def visual_state(state, text=''):
-
-    if not token or not full.get():
-        return
 
     visual_command({
         'cmd': 'state',
@@ -273,11 +224,6 @@ def activate_visualizer(minimize=True):
 
     global visual_process
 
-    if not token or not full.get():
-
-        show('Sign in and activate Full System first.')
-        return
-
     if (
         visual_process is None
         or visual_process.poll() is not None
@@ -289,17 +235,26 @@ def activate_visualizer(minimize=True):
 
         try:
 
-            visual_process = subprocess.Popen(
+            log_path = Path(os.environ['LOCALAPPDATA']) / 'Athena' / 'visualizer.log'
 
-                [sys.executable, str(path)],
+            log_path.parent.mkdir(parents=True, exist_ok=True)
 
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+            with log_path.open('w', encoding='utf-8') as errors:
 
-                text=True,
-                encoding='utf-8'
-            )
+                visual_process = subprocess.Popen(
+
+                    [sys.executable, str(path)],
+
+                    stdin=subprocess.PIPE,
+
+                    stdout=subprocess.DEVNULL,
+
+                    stderr=errors,
+
+                    text=True,
+
+                    encoding='utf-8'
+                )
 
         except OSError:
 
@@ -308,7 +263,7 @@ def activate_visualizer(minimize=True):
 
         show(
             'Visualizer started. '
-            'It is visible only on the Windows desktop.'
+            'It remains visible while Athena runs.'
         )
 
         if not (
@@ -326,8 +281,7 @@ def activate_visualizer(minimize=True):
             ):
 
                 show(
-                    'Visualizer exited. Check dependencies '
-                    'or run it in a terminal for errors.'
+                    'Visualizer exited. See local log: ' + str(log_path)
                 )
 
             elif visual_process is p:
@@ -343,16 +297,13 @@ def activate_visualizer(minimize=True):
 
 def summon_visualizer():
 
-    if token and full.get():
+    activate_visualizer(False)
 
-        activate_visualizer()
-
-        visual_command({
-            'cmd': 'summon'
-        })
+    visual_command({'cmd': 'summon'})
 
 
 # DESKTOP WALLPAPER DISCOVERY
+
 
 def wallpaper_path():
 
@@ -386,7 +337,7 @@ def wallpaper_watch():
 
     try:
 
-        if token and full.get():
+        if full.get():
 
             p = wallpaper_path()
 
@@ -414,7 +365,11 @@ def wallpaper_watch():
 
 def analyze_wallpaper():
 
-    if not token or not full.get() or busy:
+    if not token:
+        show('Cloud analysis requires the one-time device credential.')
+        return
+
+    if not full.get() or busy:
         return
 
     p = wallpaper_path()
@@ -531,8 +486,10 @@ def visual_local_command(text):
         'activate your visualizer':
             activate_visualizer,
 
-        'hide your visualizer':
-            hide_visualizer,
+        'hide your visualizer': hide_visualizer,
+        'hide': hide_visualizer,
+        'go away': hide_visualizer,
+        'show yourself': lambda: activate_visualizer(False),
 
         'come here':
             summon_visualizer,
@@ -545,13 +502,7 @@ def visual_local_command(text):
 
         return False
 
-    if token and full.get():
-
-        commands[s]()
-
-    else:
-
-        show('Activate Full System first.')
+    commands[s]()
 
     return True
 
@@ -565,28 +516,15 @@ def stop_control():
 
     epoch += 1
     full.set(False)
-    hide_visualizer()
+    visual_state("idle")
 
     if process is not None and process.poll() is None:
         process.terminate()
 
-    status.set("Assistant mode" if token else "Signed out")
+    status.set("Assistant mode - local ready")
 
 
-def logout():
 
-    global token, image
-
-    stop_control()
-
-    token = None
-    image = None
-
-    status.set("Signed out")
-
-    log.configure(state="normal")
-    log.delete("1.0", "end")
-    log.configure(state="disabled")
 
 
 def mode():
@@ -597,7 +535,7 @@ def mode():
         stop_control()
         return
 
-    if not token or not messagebox.askyesno(
+    if not messagebox.askyesno(
         "Full System",
         "Allow this session to launch installed apps, capture pictures locally, "
         "request window closure, and create Blender projects? "
@@ -610,7 +548,7 @@ def mode():
     status.set("Full System active")
     global last_wallpaper
     last_wallpaper = None
-    activate_visualizer(False)
+    visual_state("wave", "Full System active")
 
 
 # NONBLOCKING NETWORK REQUESTS
@@ -662,7 +600,7 @@ def work(fn, done, activity="thinking"):
         else:
             show(
                 "Request failed: " + value +
-                ". Check sign-in, network and gateway configuration."
+                ". Check local dependencies, device credential or network."
             )
 
     threading.Thread(
@@ -673,24 +611,7 @@ def work(fn, done, activity="thinking"):
     root.after(100, poll)
 
 
-def signed(result):
 
-    global token
-
-    token, profile = result
-
-    status.set("Assistant mode - " + profile["name"])
-
-    show("Signed in with your existing Athena identity.")
-
-
-def start_login():
-
-    if token:
-        show("Already signed in.")
-        return
-
-    work(login, signed)
 
 
 # MULTIMODAL VISUAL INPUT
@@ -700,6 +621,7 @@ def choose_image():
     global image
 
     if not token:
+        show("Cloud analysis requires the device credential.")
         return
 
     f = filedialog.askopenfilename(
@@ -1016,6 +938,9 @@ def discover_application(name):
 
 def start_application(result):
 
+    if not full.get():
+        return
+
     kind, value, name = result
 
     try:
@@ -1140,7 +1065,6 @@ def close_user_windows():
 
     if (
         generation != epoch
-        or not token
         or not full.get()
     ):
 
@@ -1199,7 +1123,6 @@ def take_picture(camera=None):
 
     if (
         generation != epoch
-        or not token
         or not full.get()
     ):
 
@@ -1392,7 +1315,6 @@ def create_blender_project(kind):
 
         if (
             generation != epoch
-            or not token
             or not full.get()
         ):
 
@@ -1534,7 +1456,7 @@ def device_command(text):
 
         return False
 
-    if not token or not full.get():
+    if not full.get():
 
         show(
             'Athena: Activate Full System before operating Windows.'
@@ -1562,11 +1484,6 @@ def send(event=None):
 
     global image
 
-    if not token:
-
-        show("Sign in first.")
-        return
-
     text = entry.get().strip()
 
     if visual_local_command(text):
@@ -1581,6 +1498,10 @@ def send(event=None):
         return
     if not image and device_command(text):
         entry.delete(0, "end")
+        return
+
+    if not token:
+        show("Local actions are ready. Configure the private device credential for cloud chat.")
         return
 
     if image and not messagebox.askyesno(
@@ -1626,9 +1547,6 @@ def send(event=None):
 
 def dictate():
 
-    if not token:
-        return
-
     cmd = (
         "Add-Type -AssemblyName System.Speech; "
         "$r=New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
@@ -1661,25 +1579,15 @@ def dictate():
         entry.delete(0, "end")
         entry.insert(0, text)
 
-        show("Review the transcription, then press Send.")
+        if command_key(text).startswith('athena '):
+            send()
+        else:
+            show("Review the transcription, then press Send.")
 
     work(listen, insert, "listening")
 
 
 # APPLICATION CONTROLS
-
-for label, fn in [
-
-    ("Sign in", start_login),
-    ("Sign out", logout),
-
-]:
-
-    tk.Button(
-        bar,
-        text=label,
-        command=fn
-    ).pack(side="left")
 
 
 tk.Checkbutton(
@@ -1741,6 +1649,7 @@ for label, fn in [
 
 
 root.after(6000, wallpaper_watch)
+root.after(300, lambda: activate_visualizer(False))
 
 entry.bind("<Return>", send)
 
@@ -1748,6 +1657,9 @@ entry.bind("<Return>", send)
 def close():
 
     stop_control()
+
+    hide_visualizer()
+
     root.destroy()
 
 
