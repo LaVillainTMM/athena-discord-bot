@@ -1,0 +1,979 @@
+import json
+import math
+import os
+import queue
+import random
+import secrets
+import sys
+import threading
+import time
+
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+
+W, H = 240, 340
+
+STATES = {
+    "idle", "walk", "wave", "listening",
+    "thinking", "reply", "observe",
+    "execute", "appear"
+}
+
+
+# DESKTOP COLLISION DETECTION
+
+def clear_area(a, b, icons, bounds):
+
+    x = min(a[0], b[0])
+    y = min(a[1], b[1])
+
+    r = max(a[0], b[0]) + W
+    d = max(a[1], b[1]) + H
+
+    l, t, rr, dd = bounds
+
+    return (
+        l <= x and t <= y and r <= rr and d <= dd
+        and all(
+            r + 8 <= i[0] or x - 8 >= i[2]
+            or d + 8 <= i[1] or y - 8 >= i[3]
+            for i in icons
+        )
+    )
+
+
+def free_positions(icons, bounds):
+
+    l, t, r, b = bounds
+
+    return [
+        (x, y)
+        for x in range(l, r - W + 1, 32)
+        for y in range(t, b - H + 1, 32)
+        if clear_area((x, y), (x, y), icons, bounds)
+    ]
+
+
+# REAL-TIME CHARACTER RENDERER
+
+HTML = r'''<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+
+<style>
+html,body {
+    margin:0;
+    background:transparent;
+    overflow:hidden;
+    color:white;
+    font:13px Segoe UI,sans-serif;
+}
+
+canvas {
+    display:block;
+    position:absolute;
+    inset:0;
+}
+
+#message {
+    position:absolute;
+    top:5px;
+    left:5px;
+    right:5px;
+    background:rgba(13,25,35,.88);
+    border:1px solid #26b8b2;
+    border-radius:12px;
+    padding:9px;
+    overflow-wrap:anywhere;
+    max-height:86px;
+    overflow:hidden;
+}
+
+#notice {
+    position:absolute;
+    bottom:8px;
+    left:5px;
+    right:5px;
+    text-align:center;
+    color:#f5d38b;
+    text-shadow:0 1px 3px black;
+}
+</style>
+
+<script type="importmap">
+{
+    "imports":{
+        "three":"./three/build/three.module.js",
+        "three/addons/":"./three/examples/jsm/"
+    }
+}
+</script>
+
+</head>
+
+<body>
+
+<div id="message">ATHENA</div>
+<div id="notice">Initializing 3D renderer...</div>
+
+<script type="module">
+
+import * as THREE from 'three';
+
+import {
+    GLTFLoader
+} from 'three/addons/loaders/GLTFLoader.js';
+
+const msg = document.getElementById('message');
+const notice = document.getElementById('notice');
+
+let wanted = 'idle';
+let mixer = null;
+let active = null;
+let clips = [];
+let model = null;
+
+const names = {
+    idle: 'Idle',
+    walk: 'Walk',
+    wave: 'Wave',
+    listening: 'Listen',
+    thinking: 'Think',
+    reply: 'Talk',
+    observe: 'Observe',
+    execute: 'Execute',
+    appear: 'Appear'
+};
+
+
+// ANIMATION STATE ENGINE
+
+function play() {
+
+    if (!mixer) return;
+
+    const clip = clips.find(
+        c => c.name.toLowerCase() === names[wanted].toLowerCase()
+    ) || clips.find(
+        c => c.name.toLowerCase() === 'idle'
+    );
+
+    if (!clip) {
+        notice.textContent = 'No matching animation clip';
+        return;
+    }
+
+    const next = mixer.clipAction(clip);
+
+    if (next === active) return;
+
+    const one = ['wave','appear'].includes(wanted)
+        && clip.name.toLowerCase() === names[wanted].toLowerCase();
+
+    next.reset()
+        .setEffectiveWeight(1)
+        .setEffectiveTimeScale(1);
+
+    next.setLoop(
+        one ? THREE.LoopOnce : THREE.LoopRepeat,
+        one ? 1 : Infinity
+    );
+
+    next.clampWhenFinished = one;
+    next.play();
+
+    if (active) {
+        active.crossFadeTo(next, .22, false);
+    }
+
+    active = next;
+}
+
+
+window.athenaState = (s, text, dir) => {
+
+    if (!Object.hasOwn(names, s)) return;
+
+    wanted = s;
+
+    msg.textContent = text
+        ? `ATHENA · ${text}`
+        : `ATHENA · ${s}`;
+
+    if (model) {
+        model.rotation.y = dir * .65;
+    }
+
+    play();
+};
+
+
+// 3D LIGHTING AND MATERIALS
+
+try {
+
+    const renderer = new THREE.WebGLRenderer({
+        alpha:true,
+        antialias:true
+    });
+
+    renderer.setPixelRatio(
+        Math.min(devicePixelRatio, 1.5)
+    );
+
+    renderer.setSize(innerWidth, innerHeight);
+
+    renderer.setClearColor(0, 0);
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+    document.body.prepend(renderer.domElement);
+
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+        35,
+        innerWidth / innerHeight,
+        .01,
+        100
+    );
+
+    camera.position.set(0, 1.35, 5.3);
+    camera.lookAt(0, 1.15, 0);
+
+    scene.add(
+        new THREE.HemisphereLight(
+            0xffffff,
+            0x8a7966,
+            2
+        )
+    );
+
+    const key = new THREE.DirectionalLight(
+        0xffebd0,
+        3
+    );
+
+    key.position.set(3, 5, 4);
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(
+        0xcceeff,
+        1.6
+    );
+
+    fill.position.set(-4, 2, -3);
+    scene.add(fill);
+
+
+    // LOAD ATHENA'S ACTUAL CHARACTER ASSET
+
+    new GLTFLoader().load(
+
+        './model.glb',
+
+        g => {
+
+            const root = g.scene;
+
+            const box = new THREE.Box3()
+                .setFromObject(root);
+
+            const size = box.getSize(
+                new THREE.Vector3()
+            );
+
+            const center = box.getCenter(
+                new THREE.Vector3()
+            );
+
+            if (!Number.isFinite(size.y) || size.y <= 0) {
+                notice.textContent = 'Invalid character dimensions';
+                return;
+            }
+
+            const scale = 2 / Math.max(
+                size.y,
+                size.x * 1.35,
+                size.z
+            );
+
+            root.scale.multiplyScalar(scale);
+
+            root.position.add(
+                new THREE.Vector3(
+                    -center.x * scale,
+                    -box.min.y * scale,
+                    -center.z * scale
+                )
+            );
+
+            model = new THREE.Group();
+
+            model.add(root);
+            scene.add(model);
+
+            clips = g.animations;
+
+            mixer = new THREE.AnimationMixer(root);
+
+            mixer.addEventListener('finished', e => {
+                if (e.action === active) {
+                    wanted = 'idle';
+                    play();
+                }
+            });
+
+            notice.textContent = clips.length
+                ? ''
+                : 'Model loaded — animation clips missing';
+
+            play();
+        },
+
+        undefined,
+
+        () => {
+            notice.textContent =
+                'Athena_FullSystem.glb missing or invalid';
+        }
+    );
+
+
+    let last = performance.now();
+
+    renderer.setAnimationLoop(() => {
+
+        const now = performance.now();
+
+        const dt = Math.min(
+            (now - last) / 1000,
+            .05
+        );
+
+        last = now;
+
+        if (mixer) {
+            mixer.update(dt);
+        }
+
+        renderer.render(scene, camera);
+    });
+
+} catch (e) {
+
+    notice.textContent =
+        'WebGL 2 unavailable: ' + e.message;
+}
+
+</script>
+</body>
+</html>'''
+
+
+def main():
+
+    import win32gui
+    import comtypes
+
+    from PySide6.QtCore import Qt, QTimer, QUrl
+    from PySide6.QtGui import QColor, QCursor
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+
+    from PySide6.QtWebEngineCore import (
+        QWebEnginePage,
+        QWebEngineProfile,
+        QWebEngineUrlRequestInterceptor
+    )
+
+    app = QApplication(sys.argv)
+
+    folder = Path(__file__).resolve().parent
+
+    model = (
+        folder / "assets" / "athena"
+        / "Athena_FullSystem.glb"
+    )
+
+    three = (
+        Path(os.environ["LOCALAPPDATA"])
+        / "AthenaVisualizer"
+        / "node_modules"
+        / "three"
+    ).resolve()
+
+    prefix = "/" + secrets.token_urlsafe(24) + "/"
+
+
+    # PRIVATE LOCAL ASSET SERVER
+
+    class Handler(BaseHTTPRequestHandler):
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+
+            path = urlsplit(self.path).path
+
+            if path == prefix:
+
+                data = HTML.encode()
+                mime = "text/html; charset=utf-8"
+
+            else:
+
+                if path == prefix + "model.glb":
+
+                    p = model
+                    mime = "model/gltf-binary"
+
+                elif path.startswith(prefix + "three/"):
+
+                    p = (
+                        three / path[len(prefix + "three/"):]
+                    ).resolve()
+
+                    mime = "text/javascript"
+
+                    if (
+                        not p.is_relative_to(three)
+                        or p.suffix != ".js"
+                    ):
+                        self.send_error(404)
+                        return
+
+                else:
+
+                    self.send_error(404)
+                    return
+
+                if (
+                    not p.is_file()
+                    or p.stat().st_size > 100 * 1024 * 1024
+                ):
+                    self.send_error(404)
+                    return
+
+                data = p.read_bytes()
+
+            self.send_response(200)
+
+            self.send_header(
+                "Content-Type",
+                mime
+            )
+
+            self.send_header(
+                "Cache-Control",
+                "no-store"
+            )
+
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; "
+                "script-src 'self' 'unsafe-inline'; "
+                "style-src 'unsafe-inline'; "
+                "connect-src 'self'; "
+                "img-src 'self' blob: data:; "
+                "worker-src blob:;"
+            )
+
+            self.send_header(
+                "Content-Length",
+                str(len(data))
+            )
+
+            self.end_headers()
+            self.wfile.write(data)
+
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        Handler
+    )
+
+    threading.Thread(
+        target=server.serve_forever,
+        daemon=True
+    ).start()
+
+    origin = (
+        "http://127.0.0.1:"
+        + str(server.server_port)
+        + prefix
+    )
+
+
+    class LocalOnly(QWebEngineUrlRequestInterceptor):
+
+        def interceptRequest(self, info):
+
+            url = info.requestUrl().toString()
+
+            if not (
+                url.startswith(origin)
+                or url.startswith((
+                    "blob:" + origin.split(prefix)[0] + "/",
+                    "data:"
+                ))
+            ):
+                info.block(True)
+
+
+    # TRANSPARENT WINDOWS OVERLAY
+
+    view = QWebEngineView()
+
+    profile = QWebEngineProfile(view)
+
+    guard = LocalOnly(profile)
+
+    profile.setUrlRequestInterceptor(guard)
+
+    page = QWebEnginePage(profile, view)
+
+    view.setPage(page)
+
+    page.setBackgroundColor(
+        QColor(0, 0, 0, 0)
+    )
+
+    view.setWindowFlags(
+        Qt.FramelessWindowHint
+        | Qt.Tool
+        | Qt.WindowStaysOnTopHint
+        | Qt.WindowTransparentForInput
+        | Qt.WindowDoesNotAcceptFocus
+    )
+
+    view.setAttribute(
+        Qt.WA_TranslucentBackground
+    )
+
+    view.setAttribute(
+        Qt.WA_ShowWithoutActivating
+    )
+
+    view.resize(W, H)
+
+    view.load(QUrl(origin))
+
+    commands = queue.Queue()
+
+    samples = queue.Queue(maxsize=1)
+
+
+    # PRIVATE DESKTOP COMMAND BRIDGE
+
+    def read_commands():
+
+        try:
+
+            for line in sys.stdin:
+
+                if len(line) > 4096:
+                    continue
+
+                try:
+                    commands.put(json.loads(line))
+
+                except ValueError:
+                    pass
+
+        finally:
+
+            commands.put({"cmd": "shutdown"})
+
+
+    # READ WINDOWS EXPLORER ICON POSITIONS
+
+    def desktop_icons():
+
+        handles = []
+
+        def collect(hwnd, _):
+
+            if win32gui.GetClassName(hwnd) in (
+                "Progman", "WorkerW"
+            ):
+
+                child = win32gui.FindWindowEx(
+                    hwnd,
+                    0,
+                    "SHELLDLL_DefView",
+                    None
+                )
+
+                if child:
+
+                    lv = win32gui.FindWindowEx(
+                        child,
+                        0,
+                        "SysListView32",
+                        None
+                    )
+
+                    if lv and win32gui.IsWindowVisible(lv):
+                        handles.append(lv)
+
+            return True
+
+        win32gui.EnumWindows(collect, None)
+
+        if not handles:
+            return None
+
+        from pywinauto import Desktop
+
+        from pywinauto.controls.common_controls import (
+            ListViewWrapper
+        )
+
+        lv = handles[0]
+
+        count = ListViewWrapper(lv).item_count()
+
+        if count > 500:
+            return None
+
+        items = Desktop(
+            backend="uia"
+        ).window(
+            handle=lv
+        ).descendants(
+            control_type="ListItem"
+        )
+
+        if len(items) != count:
+            return None
+
+        rects = []
+
+        for item in items:
+
+            r = item.rectangle()
+
+            if r.right <= r.left or r.bottom <= r.top:
+                return None
+
+            rects.append((
+                r.left, r.top,
+                r.right, r.bottom
+            ))
+
+        return rects
+
+
+    def scan():
+
+        comtypes.CoInitialize()
+
+        try:
+
+            while True:
+
+                try:
+                    value = desktop_icons()
+
+                except Exception:
+                    value = None
+
+                try:
+                    samples.get_nowait()
+
+                except queue.Empty:
+                    pass
+
+                samples.put((
+                    time.monotonic(),
+                    value
+                ))
+
+                time.sleep(3)
+
+        finally:
+
+            comtypes.CoUninitialize()
+
+
+    threading.Thread(
+        target=read_commands,
+        daemon=True
+    ).start()
+
+    threading.Thread(
+        target=scan,
+        daemon=True
+    ).start()
+
+
+    # AUTONOMOUS CHARACTER BEHAVIOR
+
+    icons = None
+    sample_at = 0
+    pos = None
+    target = None
+    requested = "appear"
+    text = ""
+    expires = 0
+
+    last = None
+    direction = 0
+    next_walk = 0
+
+
+    def tick():
+
+        nonlocal icons, sample_at, pos, target
+        nonlocal requested, text, expires
+        nonlocal last, direction, next_walk
+
+        while not commands.empty():
+
+            c = commands.get_nowait()
+
+            if not isinstance(c, dict):
+                continue
+
+            if c.get("cmd") == "shutdown":
+
+                app.quit()
+                return
+
+            if c.get("cmd") == "summon":
+
+                view.hide()
+
+                pos = None
+                target = None
+                requested = "appear"
+                expires = 0
+                text = ""
+
+            if (
+                c.get("cmd") == "state"
+                and c.get("state") in STATES
+            ):
+
+                requested = c["state"]
+                text = str(c.get("text", ""))[:180]
+                target = None
+
+                expires = (
+                    time.monotonic()
+                    + (8 if requested == "reply" else 3)
+                    if requested in ("reply", "wave", "appear")
+                    else 0
+                )
+
+        try:
+
+            sample_at, icons = samples.get_nowait()
+
+        except queue.Empty:
+
+            pass
+
+        now = time.monotonic()
+
+        if expires and now >= expires:
+
+            requested = "idle"
+            text = ""
+            expires = 0
+
+        try:
+
+            desktop = win32gui.GetClassName(
+                win32gui.GetForegroundWindow()
+            ) in (
+                "Progman",
+                "WorkerW",
+                "SHELLDLL_DefView",
+                "SysListView32"
+            )
+
+        except Exception:
+
+            desktop = False
+
+        if (
+            not desktop
+            or icons is None
+            or now - sample_at > 8
+        ):
+
+            view.hide()
+            target = None
+            return
+
+        screen = app.primaryScreen()
+
+        g = screen.availableGeometry()
+
+        ratio = screen.devicePixelRatio()
+
+        bounds = (
+            g.left(),
+            g.top(),
+            g.left() + g.width(),
+            g.top() + g.height()
+        )
+
+        rects = [
+            tuple(v / ratio for v in r)
+            for r in icons
+        ]
+
+
+        # FIND UNOCCUPIED DESKTOP SPACE
+
+        if pos is None or not clear_area(
+            pos, pos, rects, bounds
+        ):
+
+            view.hide()
+            target = None
+
+            spots = free_positions(
+                rects,
+                bounds
+            )
+
+            if not spots:
+
+                pos = None
+                return
+
+            cursor = QCursor.pos()
+
+            pos = min(
+                spots,
+                key=lambda p: (
+                    (p[0] + W / 2 - cursor.x()) ** 2
+                    + (p[1] + H / 2 - cursor.y()) ** 2
+                )
+            )
+
+
+        # CHOOSE A SAFE MOVEMENT PATH
+
+        if (
+            requested == "idle"
+            and target is None
+            and now >= next_walk
+        ):
+
+            candidates = [
+                (pos[0] + x, pos[1] + y)
+                for x, y in (
+                    (128, 0), (-128, 0),
+                    (0, 128), (0, -128)
+                )
+            ]
+
+            candidates = [
+                p for p in candidates
+                if clear_area(pos, p, rects, bounds)
+            ]
+
+            target = (
+                random.choice(candidates)
+                if candidates else None
+            )
+
+            next_walk = now + 7
+
+        state = requested
+
+        if target is not None and requested == "idle":
+
+            if not clear_area(pos, target, rects, bounds):
+
+                target = None
+
+            else:
+
+                dx = target[0] - pos[0]
+                dy = target[1] - pos[1]
+
+                dist = math.hypot(dx, dy)
+
+                if dist <= 4:
+
+                    pos = target
+                    target = None
+
+                else:
+
+                    pos = (
+                        pos[0] + dx * 4 / dist,
+                        pos[1] + dy * 4 / dist
+                    )
+
+                    state = "walk"
+
+                    direction = (
+                        1 if dx > 0
+                        else -1 if dx < 0
+                        else 0
+                    )
+
+        view.move(
+            round(pos[0]),
+            round(pos[1])
+        )
+
+        view.show()
+
+        if requested == "appear" and not expires:
+
+            expires = now + 3
+
+        current = (
+            state,
+            text,
+            direction
+        )
+
+        if current != last:
+
+            page.runJavaScript(
+                "window.athenaState?.(..."
+                + json.dumps(current)
+                + ")"
+            )
+
+            last = current
+
+
+    def loaded(ok):
+
+        nonlocal last
+
+        last = None
+
+
+    view.loadFinished.connect(loaded)
+
+    timer = QTimer()
+
+    timer.timeout.connect(tick)
+
+    timer.start(50)
+
+    app.exec()
+
+    server.shutdown()
+
+
+if __name__ == "__main__":
+
+    main()
