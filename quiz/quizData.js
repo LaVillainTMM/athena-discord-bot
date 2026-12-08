@@ -1,4 +1,4 @@
-// NationZ Quiz — Full Question Pool (401 questions)
+// NationZ Quiz — Canonical question and answer bank
 // Session randomly samples QUIZ_SESSION_SIZE questions each time
 
 export const QUIZ_SESSION_SIZE = 59;

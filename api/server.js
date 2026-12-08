@@ -1,5 +1,6 @@
 
 import express from "express";
+import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { timingSafeEqual } from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
@@ -219,27 +220,8 @@ function registerClientRoutes(app) {
 
         // Reuse existing private Discord conversation memory.
 
-        const snapshot = await firestore
-          .collection("messages")
-          .where("athena_user_id", "==", identity)
-          .orderBy("createdAt", "desc")
-          .limit(30)
-          .get();
-
-        const history = snapshot.docs
-          .map(d => d.data())
-          .filter(d =>
-            d.discord_user_id === owner &&
-            d.conversation_scope === "private_dm" &&
-            typeof d.text === "string" &&
-            typeof d.response === "string"
-          )
-          .slice(0, 6)
-          .reverse()
-          .map(d => ({
-            question: d.text.slice(0, 1200),
-            answer: d.response.slice(0, 1200)
-          }));
+        const memory = await loadActiveMemory(identity, owner, { kind: "private_dm" }, text);
+        const history = memory.history;
 
         // Reuse Athena's existing knowledge retrieval.
 
@@ -272,6 +254,7 @@ function registerClientRoutes(app) {
             "\n" +
             JSON.stringify({
               history,
+              recalled: memory.recalled,
               question: text
             })
 

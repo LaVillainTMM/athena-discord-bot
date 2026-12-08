@@ -23,9 +23,7 @@ function fallbackSort(qaPairs) {
   const counts = { SleeperZ: 0, ESpireZ: 0, BoroZ: 0, PsycZ: 0 };
   const nations = Object.keys(counts);
   qaPairs.forEach((pair) => {
-    nations.forEach((n) => {
-      if (pair.answer && pair.answer.includes(n)) counts[n]++;
-    });
+    if (Object.hasOwn(counts, pair.nation)) counts[pair.nation]++;
   });
   return nations.reduce((a, b) => (counts[a] >= counts[b] ? a : b));
 }
@@ -36,7 +34,7 @@ export default async function assignRole(qaPairs) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+    const model = genAI.getGenerativeModel({ model: process.env.GEMINI_FAST_MODEL || "gemini-2.5-flash" });
 
     const answersText = qaPairs
       .map((pair, i) => `Q${i + 1}: ${pair.question}\nA: ${pair.answer}`)

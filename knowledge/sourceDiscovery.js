@@ -1,3 +1,4 @@
+import { researchFetch } from "../lib/researchControl.js";
 import {
   DISCOVERY_LIMITS,
   buildSourceCandidate,
@@ -43,7 +44,7 @@ function normalizeLimit(value) {
   );
 }
 
-async function fetchResearchJSON(url) {
+export async function fetchResearchJSON(url) {
   const target = new URL(url);
 
   if (
@@ -58,7 +59,7 @@ async function fetchResearchJSON(url) {
     );
   }
 
-  const response = await fetch(
+  const response = await researchFetch(
     target,
     {
       method: "GET",

@@ -1,4 +1,4 @@
-import { selectQuizSession, MANDATORY_COUNT, RANDOM_COUNT } from "./quizData.js";
+import { quizQuestions, selectQuizSession, MANDATORY_COUNT, RANDOM_COUNT } from "./quizData.js";
 import { firestore, admin } from "../firebase.js";
 import assignRole from "./roleAssigner.js";
 
@@ -76,7 +76,7 @@ export default async function runQuiz(user) {
       "_This may take up to 30 seconds._"
     );
 
-    const qaPairs       = answers.map(a => ({ question: a.question, answer: a.answer }));
+    const qaPairs       = answers.map(a => ({ question: a.question, answer: a.answer, nation: a.nation }));
     const assignedNation = await assignRole(qaPairs);
 
     const nationCounts = { SleeperZ: 0, ESpireZ: 0, BoroZ: 0, PsycZ: 0 };
@@ -92,7 +92,7 @@ export default async function runQuiz(user) {
         assignedNation,
         aiSorted:          true,
         totalQuestions:    questions.length,
-        totalQuestionPool: 401,
+        totalQuestionPool: quizQuestions.length,
         mandatoryCount:    MANDATORY_COUNT,
         randomCount:       RANDOM_COUNT,
         discordId:         user.id,
