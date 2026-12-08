@@ -48,7 +48,15 @@ RULES:
 
 10. Do not approve, verify or promote any claim.
 
-11. Do not extract private personal information,
+11. For event evidence, separate event date/time from publication date.
+    Preserve attribution of witness statements, official findings and
+    reported observations. Do not combine separate events or turn a
+    technical recall, background defect or possible mechanism into an
+    incident-specific finding. Extract competing explanations separately
+    and keep their qualifications. If the supplied source merely describes
+    footage, identify it as a description, not as footage inspected by you.
+
+Do not extract private personal information,
     credentials or confidential material.
 
 12. Return no more than ten proposed claims.

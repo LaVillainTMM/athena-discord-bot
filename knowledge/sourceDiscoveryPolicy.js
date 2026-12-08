@@ -246,7 +246,12 @@ export function gapReviewSources(task, target, record) {
 
   direct(target.source, target.topic);
 
-  for (const n of (Array.isArray(target.news) ? target.news : []).slice(0,3)) {
+  // Direct alternate leads are pending candidates, not corroboration.
+  for (const url of (Array.isArray(record.alternateSources) ? record.alternateSources : []).slice(0, 5)) {
+    direct(url, target.topic);
+  }
+
+  for (const n of (Array.isArray(target.news) ? target.news : []).slice(0,12)) {
     if (n?.url && n?.title) direct(n.url, n.title);
   }
 
