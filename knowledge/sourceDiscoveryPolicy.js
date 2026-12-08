@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 
 export const SOURCE_PROVIDERS = Object.freeze([
   "crossref",
-  "pubmed"
+  "pubmed",
+  "public_web"
 ]);
 
 export const DISCOVERY_LIMITS = Object.freeze({
@@ -11,6 +12,38 @@ export const DISCOVERY_LIMITS = Object.freeze({
   maxQueryLength: 250,
   maxResponseBytes: 2000000
 });
+
+// Direct evidence retrieval is restricted to known public hosts.
+// Other discovered links remain leads for manual inspection.
+const evidenceHosts = new Set([
+  "www.britannica.com", "www.justice.gov", "www.nasa.gov",
+  "science.nasa.gov", "www.census.gov", "www.noaa.gov",
+  "www.loc.gov", "www.npr.org", "apnews.com", "www.space.com",
+  "www.nhtsa.gov", "www.ntsb.gov", "www.faa.gov", "www.usgs.gov",
+  "www.weather.gov", "isp.idaho.gov", "itd.idaho.gov",
+  "www.reuters.com", "www.bbc.com", "www.cbsnews.com",
+  "www.nbcnews.com", "www.pbs.org", "www.cdc.gov", "www.nih.gov"
+]);
+
+export function normalizeGapURL(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:" || u.username || u.password ||
+        u.port || u.href.length > 1500) return null;
+    u.hash = "";
+    for (const k of [...u.searchParams.keys()]) {
+      if (/^(utm_.*|gclid|fbclid|oc)$/i.test(k)) u.searchParams.delete(k);
+    }
+    return u.search ? null : u.href;
+  } catch { return null; }
+}
+
+export function publicEvidenceURL(value) {
+  const url = normalizeGapURL(value);
+  if (!url) return null;
+  const u = new URL(url);
+  return evidenceHosts.has(u.hostname) && u.pathname !== "/" ? url : null;
+}
 
 export function normalizeDOI(value) {
   const doi = String(value ?? "")
@@ -98,7 +131,8 @@ export function buildSourceCandidate({
         : url
     );
 
-  if (!normalizedURL) {
+  if (!normalizedURL || (provider === "public_web" &&
+      (normalizedDOI || publicEvidenceURL(normalizedURL) !== normalizedURL))) {
     throw new Error(
       "Invalid source URL"
     );
@@ -180,4 +214,49 @@ export function deduplicateSources(
 
   return [...unique.values()]
     .slice(0, safeLimit);
+}
+
+
+// Only reuse leads from the same public autonomous record and approved proposal.
+export function gapReviewSources(task, target, record) {
+  if (!target || !record || target.proposalId !== task.proposalId ||
+      target.topic !== task.topic || record.platform !== "athena_autonomous" ||
+      record.user_id !== null ||
+      !["general", "unclassified"].includes(record.knowledgeScope) ||
+      typeof record.title !== "string" ||
+      record.title.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0,250) !== task.topic ||
+      !normalizeGapURL(record.source) || normalizeGapURL(record.source) !== target.source) return [];
+
+  const sources = [];
+
+  const direct = (url, title) => {
+    const clean = publicEvidenceURL(url);
+    if (!clean) return;
+
+    try {
+      sources.push(buildSourceCandidate({
+        provider: "public_web",
+        title,
+        publisher: new URL(clean).hostname,
+        url: clean,
+        publicationType: "public_document"
+      }));
+    } catch { /* invalid lead */ }
+  };
+
+  direct(target.source, target.topic);
+
+  for (const n of (Array.isArray(target.news) ? target.news : []).slice(0,3)) {
+    if (n?.url && n?.title) direct(n.url, n.title);
+  }
+
+  for (const s of (Array.isArray(target.candidates) ? target.candidates : []).slice(0,8)) {
+    if (!["crossref", "pubmed"].includes(s?.provider)) continue;
+
+    try {
+      sources.push(buildSourceCandidate(s));
+    } catch { /* invalid lead */ }
+  }
+
+  return deduplicateSources(sources, task.maxSources);
 }
