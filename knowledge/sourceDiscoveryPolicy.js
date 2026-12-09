@@ -22,7 +22,8 @@ const evidenceHosts = new Set([
   "www.nhtsa.gov", "www.ntsb.gov", "www.faa.gov", "www.usgs.gov",
   "www.weather.gov", "isp.idaho.gov", "itd.idaho.gov",
   "www.reuters.com", "www.bbc.com", "www.cbsnews.com",
-  "www.nbcnews.com", "www.pbs.org", "www.cdc.gov", "www.nih.gov"
+  "www.nbcnews.com", "www.pbs.org", "www.cdc.gov", "www.nih.gov",
+  "pubmed.ncbi.nlm.nih.gov"
 ]);
 
 export function normalizeGapURL(value) {
@@ -256,7 +257,7 @@ export function gapReviewSources(task, target, record) {
   }
 
   for (const s of (Array.isArray(target.candidates) ? target.candidates : []).slice(0,8)) {
-    if (!["crossref", "pubmed"].includes(s?.provider)) continue;
+    if (!["crossref", "pubmed", "public_web"].includes(s?.provider)) continue;
 
     try {
       sources.push(buildSourceCandidate(s));
@@ -264,4 +265,17 @@ export function gapReviewSources(task, target, record) {
   }
 
   return deduplicateSources(sources, task.maxSources);
+}
+
+// Only direct allowlisted result URLs become inspectable candidates.
+export function directWebCandidates(data, limit = 5) {
+  const candidates = [];
+  for (const r of (Array.isArray(data?.web?.results) ? data.web.results.slice(0,20) : [])) {
+    const url = publicEvidenceURL(r?.url);
+    if (!url || typeof r.title !== "string" || !r.title.trim()) continue;
+    try { candidates.push(buildSourceCandidate({ provider: "public_web", url,
+      title: r.title, publisher: new URL(url).hostname, publicationType: "public_document" })); }
+    catch { /* invalid search result */ }
+  }
+  return deduplicateSources(candidates, limit);
 }

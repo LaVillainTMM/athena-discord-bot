@@ -2,12 +2,14 @@ import { researchFetch } from "../lib/researchControl.js";
 import {
   DISCOVERY_LIMITS,
   buildSourceCandidate,
-  deduplicateSources
+  deduplicateSources,
+  directWebCandidates
 } from "./sourceDiscoveryPolicy.js";
 
 const ALLOWED_HOSTS = new Set([
   "api.crossref.org",
-  "eutils.ncbi.nlm.nih.gov"
+  "eutils.ncbi.nlm.nih.gov",
+  "api.search.brave.com"
 ]);
 
 function validateQuery(value) {
@@ -59,6 +61,11 @@ export async function fetchResearchJSON(url) {
     );
   }
 
+  const brave = target.hostname === "api.search.brave.com";
+  if (brave && (target.pathname !== "/res/v1/web/search" || !process.env.ATHENA_BRAVE_SEARCH_API_KEY)) {
+    throw new Error("Direct web discovery not configured");
+  }
+
   const response = await researchFetch(
     target,
     {
@@ -72,6 +79,7 @@ export async function fetchResearchJSON(url) {
 
       headers: {
         Accept: "application/json",
+        ...(brave ? { "X-Subscription-Token": process.env.ATHENA_BRAVE_SEARCH_API_KEY } : {}),
         "User-Agent":
           "AthenaAI-Research/1.0"
       }
@@ -400,4 +408,14 @@ export async function discoverResearchSources(
     sources: uniqueSources,
     failedProviders: failures
   };
+}
+
+// Opt-in direct publisher link discovery. Never treat search snippets as inspected evidence.
+export async function discoverDirectWebSources(query, limit = 5) {
+  if (!process.env.ATHENA_BRAVE_SEARCH_API_KEY) return [];
+  const url = new URL("https://api.search.brave.com/res/v1/web/search");
+  url.searchParams.set("q", validateQuery(query));
+  url.searchParams.set("count", "10");
+  url.searchParams.set("safesearch", "strict");
+  return directWebCandidates(await fetchResearchJSON(url), limit);
 }

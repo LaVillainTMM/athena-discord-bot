@@ -7,7 +7,7 @@ import { gapReviewSources } from "./sourceDiscoveryPolicy.js";
 
 test("transport event separates official, observation and technical leads", () => {
   const plans = buildEventResearchPlan("Idaho crash on US 95 December 7");
-  assert.deepEqual(plans.map(p => p.dimension), ["general_coverage", "official_findings", "observations", "technical_context"]);
+  assert.deepEqual(plans.map(p => p.dimension), ["general_coverage", "official_findings", "observations", "technical_context", "alternative_causes"]);
   assert(plans.every(p => p.query.includes("Idaho crash on US 95 December 7")));
 });
 test("non-event does not manufacture accident hypotheses", () => {
