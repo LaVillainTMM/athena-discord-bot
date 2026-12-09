@@ -116,20 +116,31 @@ export function formatKnowledgeContext(
     )
   );
 
-  const accepted = [];
-
+  const accepted = [], remaining = [];
+  const fits = value => JSON.stringify(value,null,2).length <= safeLimit;
+  // Give each relevant claim room for its first two citations before
+  // spending the remaining context on additional sources for one claim.
   for (const entry of entries) {
-    const candidate = JSON.stringify(
-      [...accepted, entry],
-      null,
-      2
-    );
-
-    if (candidate.length > safeLimit) {
-      continue;
+    const all = Array.isArray(entry.citations) ? entry.citations : [];
+    const compact = all.length > 2 ? {
+      ...entry, citations:all.slice(0,2), totalCitationCount:all.length,
+      omittedCitationCount:all.length-2
+    } : entry;
+    if (!fits([...accepted,compact])) continue;
+    accepted.push(compact);
+    remaining.push(all.slice(2));
+  }
+  let progress = true;
+  while (progress) {
+    progress = false;
+    for (let i=0;i<accepted.length;i++) {
+      if (!remaining[i].length) continue;
+      const next = {...accepted[i], citations:[...accepted[i].citations,remaining[i][0]],
+        omittedCitationCount:remaining[i].length-1};
+      const trial = accepted.map((e,j)=>j===i ? next : e);
+      if (!fits(trial)) continue;
+      accepted[i]=next; remaining[i].shift(); progress=true;
     }
-
-    accepted.push(entry);
   }
 
   return JSON.stringify(

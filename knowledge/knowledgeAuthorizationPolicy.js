@@ -1,5 +1,6 @@
 export const REVIEW_ACTIONS = Object.freeze([
   "view_legacy_review",
+  "view_gap_review",
     "classify_legacy_knowledge",
   "discover_research_sources",
   "approve_research_proposal",

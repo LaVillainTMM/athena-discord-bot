@@ -1,21 +1,28 @@
 import { createHash } from "node:crypto";
 import { buildInspectionQueue } from "./eventEvidencePolicy.js";
+import { normalizeGapURL } from "./sourceDiscoveryPolicy.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const kinds = new Set(["reported_observation", "witness_statement", "official_finding", "technical_context", "source_interpretation"]);
 
 // A source assertion is not a verified fact. IDs bind drafts to exact excerpts.
-export function investigationInput(topic, snapshots) {
+// Reviewed citation URLs are data, not network destinations. The allowlist
+// remains mandatory for autonomous intake and fetching.
+function admissibleURL(url, reviewed) {
+  return reviewed ? normalizeGapURL(url) === url && typeof url === "string"
+    : buildInspectionQueue(url, [], []).includes(url);
+}
+export function investigationInput(topic, snapshots, reviewed = false) {
   const sources = [];
   for (const s of Array.isArray(snapshots) ? snapshots.slice(-12) : []) {
     if (!s || typeof s.excerpt !== "string" || !s.excerpt.trim() || s.excerpt.length > 1800 ||
-        hash(s.excerpt) !== s.excerptHash || !buildInspectionQueue(s.url, [], []).includes(s.url)) continue;
+        hash(s.excerpt) !== s.excerptHash || !admissibleURL(s.url, reviewed)) continue;
     const id = hash(JSON.stringify([s.url, s.excerptHash]));
-    if (!sources.some(x => x.id === id)) sources.push({ id, url: s.url, excerpt: s.excerpt, kind: text(s.kind, 80) || "unknown" });
+    if (!sources.some(x => x.id === id)) sources.push({ id, url: s.url, excerpt: s.excerpt, kind: text(s.kind, 80) || "unknown", ...(reviewed ? { publisher: text(s.publisher,250), sourceType: text(s.sourceType,80), publishedAt: text(s.publishedAt,100) } : {}) });
   }
   sources.sort((a,b) => a.id.localeCompare(b.id));
-  const input = { schemaVersion: 2, analysisVersion: 5, topic: text(topic, 250), sources };
+  const input = { schemaVersion: 2, analysisVersion: 6, topic: text(topic, 250), sources };
   return { ...input, inputHash: hash(JSON.stringify(input)) };
 }
 
@@ -246,7 +253,7 @@ export function buildInvestigationDraft(input, proposal = {}) {
       status:"reported_time_unconfirmed"}));
   // Retain literal times without imposing chronology across unknown dates/time zones.
   const evidenceNeeds = [...new Set([...missingEvidence,...causalLinks.map(l=>l.missingEvidence),...hypotheses.map(h=>h.missingEvidence),...conflictPairs.map(c=>c.missingEvidence)])].slice(0,16);
-  return { schemaVersion: 2, analysisVersion: 5, inputHash: input.inputHash, topic: input.topic,
+  return { schemaVersion: 2, analysisVersion: 6, inputHash: input.inputHash, topic: input.topic,
     status: claims.length ? "pending_operator_review" : "insufficient_evidence", verified: false,
     sharedRetrievalAllowed: false, sourceCount: input.sources.length, approvedEvidenceRefs: input.approvedEvidenceRefs || [], claims, hypotheses,
     causalLinks, identityAnchors, conflictPairs, reportedTimeline, ...buildCausalNetwork(causalLinks), coverage: { incidentAssertions: claims.filter(c=>eventKinds.has(c.kind)).length,
@@ -259,9 +266,26 @@ export function buildInvestigationDraft(input, proposal = {}) {
 
 // Rotate through uninspected links, retaining outcomes across restarts.
 export function chooseInspectionLinks(queue, snapshots, attempts, max = 3) {
+  const now = Date.now(), day = 86400000;
   const seen = new Set((Array.isArray(snapshots) ? snapshots : []).map(x => x?.url));
-  const when = url => Math.max(0, ...(Array.isArray(attempts) ? attempts : []).filter(a => a?.url === url && Number.isFinite(a.at)).map(a => a.at));
-  return [...new Set(queue)].sort((a,b) => Number(seen.has(a)) - Number(seen.has(b)) || when(a)-when(b)).slice(0,max);
+  const history = Array.isArray(attempts) ? attempts : [];
+  const forURL = url => history.filter(a => a?.url === url && Number.isFinite(a.at));
+  const when = url => Math.max(0, ...forURL(url).map(a => a.at));
+  const eligible = url => {
+    const recent = forURL(url).filter(a => a.at <= now && now-a.at < day);
+    return recent.length < 2 && !recent.some(a => ["source_limit","excerpt_obtained","media_review_required"].includes(a.status));
+  };
+  const ranked = [...new Set(queue)].filter(eligible).sort((a,b) => Number(seen.has(a)) - Number(seen.has(b)) || when(a)-when(b));
+  // Prefer different hosts within an inspection batch. Host diversity is
+  // not evidence of independence. Fall back to remaining eligible URLs.
+  const picked = [], hosts = new Set();
+  for (const url of ranked) {
+    let host; try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { host = url; }
+    if (hosts.has(host)) continue;
+    picked.push(url); hosts.add(host);
+    if (picked.length >= max) break;
+  }
+  return [...picked, ...ranked.filter(url => !picked.includes(url))].slice(0,max);
 }
 
 // Only call this adapter with results from the authoritative knowledge bridge.
@@ -269,17 +293,25 @@ export function chooseInspectionLinks(queue, snapshots, attempts, max = 3) {
 export function authorizedInvestigationInput(topic, context) {
   const snapshots = [], lineage = [];
   if (context?.status === "found") {
-    for (const record of (Array.isArray(context.records) ? context.records.slice(0,5) : [])) {
-      for (const c of (Array.isArray(record.citations) ? record.citations.slice(0,10) : [])) {
+    const records = Array.isArray(context.records) ? context.records.slice(0,5) : [];
+    // Round-robin across reviewed records to prevent a citation-heavy record
+    // crowding out a different component of the event.
+    for (let position=0; position<10; position++) {
+      for (const record of records) {
+        const c = Array.isArray(record.citations) ? record.citations[position] : null;
+        if (!c) continue;
         if (typeof c.excerpt !== "string" || !c.excerpt.trim() || !c.evidenceId) continue;
         const excerpt = c.excerpt.slice(0,1200);
-        if (!buildInspectionQueue(c.url,[],[]).includes(c.url)) continue;
-        snapshots.push({ url:c.url, excerpt, excerptHash:hash(excerpt), kind:"authorized_evidence_excerpt" });
+        if (!admissibleURL(c.url,true)) continue;
+        if (!snapshots.some(s => s.url === c.url && s.excerptHash === hash(excerpt))) {
+          if (snapshots.length >= 12) continue;
+          snapshots.push({ url:c.url, excerpt, excerptHash:hash(excerpt), kind:"authorized_evidence_excerpt", publisher:c.publisher, sourceType:c.sourceType, publishedAt:c.publishedAt });
+        }
         lineage.push({knowledgeId:record.knowledgeId, revision:record.revision, evidenceId:c.evidenceId, url:c.url, excerptHash:hash(excerpt)});
       }
     }
   }
-  const input = investigationInput(topic,snapshots);
+  const input = investigationInput(topic,snapshots,true);
   const selected = new Set(input.sources.map(s=>JSON.stringify([s.url,hash(s.excerpt)])));
   const refs = [...new Map(lineage.filter(r=>selected.has(JSON.stringify([r.url,r.excerptHash])))
     .map(r=>[JSON.stringify(r),r])).entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([,r])=>r).slice(0,50);

@@ -25,7 +25,29 @@ import {
   registerResearchCandidate
 } from "../knowledge/claimRegistration.js";
 
+import { listGapReviews, getGapReview } from "../knowledge/gapReviewDirectory.js";
+
 export function registerKnowledgeAdminRoutes(app) {
+  const gapRead = operation => async (req,res) => {
+    res.set("Cache-Control","no-store");
+    if (process.env.ATHENA_KNOWLEDGE_APPROVAL !== "true") return res.sendStatus(404);
+    const match = (req.get("authorization") || "").match(/^Bearer (\S+)$/i);
+    if (!match) return res.sendStatus(401);
+    let reviewer;
+    try { reviewer = await requireKnowledgeReviewer(match[1],"view_gap_review"); }
+    catch { return res.sendStatus(403); }
+    try {
+      const result = await operation(req,reviewer.uid);
+      return result ? res.json(result) : res.sendStatus(404);
+    } catch { return res.sendStatus(503); }
+  };
+  const validCursor = v => v === undefined || (typeof v === "string" && /^[a-f0-9]{64}$/.test(v));
+  app.get("/api/admin/knowledge/gaps", gapRead(req =>
+    validCursor(req.query.after) ? listGapReviews(req.query.after) : null));
+  app.get("/api/admin/knowledge/gaps/:gapId", gapRead((req,uid) =>
+    validCursor(req.params.gapId) && validCursor(req.query.after)
+      ? getGapReview(req.params.gapId,req.query.after,uid) : null));
+
 
   const candidateHandler = operation => async (req, res) => {
 

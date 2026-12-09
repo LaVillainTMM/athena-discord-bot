@@ -17,8 +17,9 @@ export function selectEvidencePassages(raw, topic, plain = false) {
   if (!chunks.length) return "";
   const ranked = chunks.map((value,index)=>({value,index,score:overlap(value,words)}));
   const chosen = ranked.filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,3);
-  // If there is no lexical match, retain a short sample for review, never as a verified match.
-  return (chosen.length ? chosen : ranked.slice(0,2)).sort((a,b)=>a.index-b.index).map(x=>x.value).join("\n").slice(0,1800);
+  // No lexical match is not evidence of relevance. Do not fill the dossier
+  // with unrelated opening paragraphs or boilerplate.
+  return chosen.sort((a,b)=>a.index-b.index).map(x=>x.value).join("\n").slice(0,1800);
 }
 
 // Discover relevant links explicitly present in a public document. No arbitrary crawl,
@@ -85,18 +86,27 @@ export function buildEventResearchPlan(topic) {
 
 // Alternate a complete dimension rotation with missing-coverage priorities.
 // Only fixed query templates are used; never forward free-form model hypotheses.
-export function chooseEventResearchDimensions(plan, pass, draft) {
+export function chooseEventResearchDimensions(plan, pass, draft, pending) {
   if (!Array.isArray(plan) || plan.length < 2) return plan || [];
   const n = plan.length - 1;
   const index = Number.isSafeInteger(pass) && pass >= 0 ? pass : 0;
-  const regular = plan[1 + (draft?.coverage ? Math.floor(index/2) : index) % n];
-  if (!draft?.coverage || index % 2 === 0) return [plan[0], regular];
-  const c = draft.coverage;
+  const coverage = draft?.coverage || pending?.coverage;
+  const regular = plan[1 + (coverage ? Math.floor(index/2) : index) % n];
+  if (!coverage || index % 2 === 0) return [plan[0], regular];
   const gaps = new Set();
-  if (c.officialAssertions === 0) gaps.add("official_findings");
-  if (c.witnessAssertions === 0 || !draft.reportedTimeClaims?.length) gaps.add("observations");
-  if (c.technicalAssertions === 0) gaps.add("technical_context");
-  if (draft.hypotheses?.length || draft.causalLinks?.length) gaps.add("alternative_causes");
+  if (draft?.coverage) {
+    const c = draft.coverage;
+    if (c.officialAssertions === 0) gaps.add("official_findings");
+    if (c.witnessAssertions === 0 || !draft.reportedTimeClaims?.length) gaps.add("observations");
+    if (c.technicalAssertions === 0) gaps.add("technical_context");
+    if (draft.hypotheses?.length || draft.causalLinks?.length) gaps.add("alternative_causes");
+  } else {
+    // Local cue counts guide acquisition, never establish facts or authorize AI.
+    if (!coverage.official_record) gaps.add("official_findings");
+    if (!coverage.witness_account || !coverage.reported_timing || !coverage.media_reference) gaps.add("observations");
+    if (!coverage.technical_context) gaps.add("technical_context");
+    if (!coverage.environmental_context || coverage.uncertainty) gaps.add("alternative_causes");
+  }
   const selected = plan.slice(1).filter(p=>gaps.has(p.dimension));
   return [plan[0], selected.length ? selected[Math.floor(index/2)%selected.length] : regular];
 }
