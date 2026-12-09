@@ -1,7 +1,9 @@
 
 import express from "express";
+import { prepareEvidence, inspectEvidence } from "../knowledge/multimodalEvidence.js";
 import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.js";
+import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.js";
 import { timingSafeEqual } from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
@@ -161,6 +163,32 @@ function registerClientRoutes(app) {
 
   });
 
+  // Owner-authenticated, explicitly consented evidence inspection.
+  // No raw evidence, model observations or reports enter shared knowledge.
+  let evidenceNextAt = 0;
+  app.post("/api/client/evidence", auth, (req, res, next) => {
+    if (active || Date.now() < evidenceNextAt) return res.sendStatus(429);
+    if (!req.is("application/json")) return res.sendStatus(415);
+    active = true;
+    return express.json({limit:"9mb", inflate:false})(req, res, async err => {
+      try {
+        if (err) return res.sendStatus(err.status === 413 ? 413 : 400);
+        if (res.destroyed) return;
+        let input;
+        try { input = prepareEvidence(req.body); }
+        catch { return res.status(400).json({error:"Invalid or duplicate evidence, size limit exceeded, or consent missing."}); }
+        evidenceNextAt = Date.now() + 15000;
+        const modelName = process.env.ATHENA_EVIDENCE_MODEL || process.env.GEMINI_MODEL || "gemini-3.1-pro-preview";
+        const result = await inspectEvidence(input, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY), modelName);
+        console.log("[MultimodalEvidence] Provisional report completed", JSON.stringify({files:input.files.length, observations:result.report.observations.length, interpretations:result.report.interpretations.length}));
+        if (!res.destroyed) res.json(result);
+      } catch {
+        console.warn("[MultimodalEvidence] Inspection unavailable");
+        if (!res.destroyed && !res.headersSent) res.status(503).json({error:"Evidence analysis unavailable; no findings were saved."});
+      } finally { active = false; }
+    });
+  });
+
   // PRIVATE CROSS-PLATFORM CHAT AND EXECUTION
 
   app.post(
@@ -253,6 +281,7 @@ function registerClientRoutes(app) {
 
           text:
             buildCognitiveKnowledgeBlock(knowledge) +
+            (await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY))) +
             "\n" +
             JSON.stringify({
               history,

@@ -59,6 +59,7 @@ import {
 import { startAthenaAPI } from "./api/server.js";
 import { loadActiveMemory, memoryBlock } from "./memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS, groundedSourceLinks } from "./knowledge/eventEvidencePolicy.js";
+import { buildLiveInvestigationBlock } from "./knowledge/investigationContext.js";
 import { handlePersonalTaskCommand } from "./strategy/athenaGoalManager.js";
 import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
@@ -1147,9 +1148,8 @@ if (options.voice) {
 
   const liveContext = buildLiveContext();
     const knowledgeBlock =
-    buildCognitiveKnowledgeBlock(
-      knowledgeResult
-    );
+    buildCognitiveKnowledgeBlock(knowledgeResult) +
+    (options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI));
 
   /* ── Live weather lookup ──────────────────────────────────────────────────
      If the user asked about weather, fetch real-time data and inject it as a

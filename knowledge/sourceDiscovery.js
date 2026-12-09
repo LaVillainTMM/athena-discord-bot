@@ -1,4 +1,5 @@
-import { researchFetch } from "../lib/researchControl.js";
+import { researchFetch, runDueJob, HOUR } from "../lib/researchControl.js";
+import { buildEventResearchPlan } from "./eventEvidencePolicy.js";
 import {
   DISCOVERY_LIMITS,
   buildSourceCandidate,
@@ -136,8 +137,12 @@ export async function fetchResearchJSON(url) {
 
 export async function discoverCrossrefSources(
   query,
-  limit = 5
+  limit = 5,
+  offset = 0
 ) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100) {
+    throw new Error("Invalid bounded research offset");
+  }
   const url = new URL(
     "https://api.crossref.org/works"
   );
@@ -151,6 +156,8 @@ export async function discoverCrossrefSources(
     "rows",
     String(normalizeLimit(limit))
   );
+
+  if (offset) url.searchParams.set("offset", String(offset));
 
   const email =
     process.env.ATHENA_RESEARCH_EMAIL;
@@ -353,7 +360,7 @@ export async function discoverResearchSources(
 
   const biomedical =
     /\b(medicine|biology|neuroscience|health|biochemistry|pharmacology)\b/i
-      .test(task.subject || "");
+      .test(`${task.subject || ""} ${query}`);
 
   const providers = biomedical
     ? [
@@ -366,6 +373,19 @@ export async function discoverResearchSources(
 
   const sources = [];
   const failures = [];
+
+  // The task has already passed the explicit external-query approval gate.
+  // Preserve slots for primary records as well as scientific context.
+  if (process.env.ATHENA_BRAVE_SEARCH_API_KEY) {
+    const plan = buildEventResearchPlan(query);
+    const primary = plan.find(p => p.dimension === "official_findings") || plan[1] || plan[0];
+    try {
+      const result = await runDueJob("direct_web_discovery", HOUR, async () => ({
+        sources: await discoverDirectWebSources(primary?.query || query, Math.min(3, limit))
+      }));
+      sources.push(...(result.result?.sources || []));
+    } catch { failures.push("public_web"); }
+  }
 
   for (const [name, discover] of providers) {
     try {
@@ -384,8 +404,12 @@ export async function discoverResearchSources(
     }
   }
 
-  const uniqueSources =
-    deduplicateSources(sources, limit);
+  // Interleave provider groups before applying the total cap, so a
+  // single publisher search cannot consume every slot.
+  const groups = [...new Set(sources.map(s=>s.provider))].map(provider=>sources.filter(s=>s.provider===provider));
+  const interleaved = [];
+  for (let i=0;i<limit;i++) for (const group of groups) if (group[i]) interleaved.push(group[i]);
+  const uniqueSources = deduplicateSources(interleaved, limit);
 
   const status =
     uniqueSources.length > 0

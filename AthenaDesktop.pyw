@@ -622,53 +622,79 @@ def work(fn, done, activity="thinking"):
 def choose_image():
 
     global image
-
+    if busy:
+        return
     if not token:
         show("Cloud analysis requires the device credential.")
         return
-
-    f = filedialog.askopenfilename(
-        filetypes=[("Images", "*.png *.jpg *.jpeg")]
-    )
-
-    if not f:
+    paths = filedialog.askopenfilenames(filetypes=[
+        ("Evidence files", "*.pdf *.png *.jpg *.jpeg *.mp4"),
+        ("PDF documents", "*.pdf"), ("Images", "*.png *.jpg *.jpeg"),
+        ("MP4 recordings", "*.mp4")])
+    if not paths:
         return
-
-    p = Path(f)
-
-    if p.stat().st_size > 2 * 1024 * 1024:
-        show("Choose an image under 2 MiB.")
+    image = None
+    if len(paths) > 3:
+        show("Choose no more than three evidence files.")
         return
-
-    data = p.read_bytes()
-
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        mime = "image/png"
-
-    elif data.startswith(b"\xff\xd8\xff"):
-        mime = "image/jpeg"
-
-    else:
-        show("Invalid image format.")
+    files = []
+    remaining = 6 * 1024 * 1024
+    seen = set()
+    try:
+        for path in paths:
+            p = Path(path)
+            if not p.is_file() or len(p.name) > 160 or p.stat().st_size > remaining:
+                raise ValueError("Choose a combined total of at most 6 MiB.")
+            with p.open("rb") as f:
+                data = f.read(remaining + 1)
+            if len(data) > remaining:
+                raise ValueError("Combined evidence exceeds 6 MiB.")
+            if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                mime = "image/png"
+            elif data.startswith(b"\xff\xd8\xff"):
+                mime = "image/jpeg"
+            elif data.startswith(b"%PDF-"):
+                mime = "application/pdf"
+            elif len(data) >= 12 and data[4:8] == b"ftyp" and p.suffix.lower() == ".mp4":
+                mime = "video/mp4"
+            else:
+                raise ValueError("Unsupported evidence format.")
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                raise ValueError("Exact duplicate evidence selected.")
+            seen.add(digest)
+            remaining -= len(data)
+            files.append({"name": p.name, "mimeType": mime,
+                          "data": base64.b64encode(data).decode("ascii")})
+    except (OSError, ValueError) as e:
+        show("Evidence selection failed: " + (str(e) if isinstance(e, ValueError) else type(e).__name__))
         return
-
-    image = {
-        "mimeType": mime,
-        "data": base64.b64encode(data).decode()
-    }
-
-    show(
-        "Image selected. Sending your next message "
-        "uploads it to Athena and Gemini."
-    )
+    image = {"files": files}
+    show(f"{len(files)} evidence file(s) selected. Enter a question and press Send. "
+         "For MP4 use short clips; the model may miss brief events.")
 
 
 def clear_image():
-
     global image
-
     image = None
-    show("Image selection cleared.")
+    show("Evidence selection cleared.")
+
+
+def save_evidence_report(report):
+    if not messagebox.askyesno("Private evidence report", "Save the provisional report locally? It may contain sensitive information. Original files are not copied."):
+        return
+    path = filedialog.asksaveasfilename(title="Save provisional evidence report", defaultextension=".json",
+                                       filetypes=[("JSON report", "*.json")], initialfile="Athena_Evidence_Report.json")
+    if not path:
+        return
+    try:
+        with open(path, "x", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        show("Private evidence report saved locally.")
+    except FileExistsError:
+        show("Report not saved: choose a new filename to avoid overwriting evidence.")
+    except OSError:
+        show("Report could not be saved.")
 
 
 # NATIVE WINDOWS DEVICE ACTIONS
@@ -1492,7 +1518,7 @@ def send(event=None):
 
     text = entry.get().strip()
 
-    if visual_local_command(text):
+    if not image and visual_local_command(text):
 
         entry.delete(0, "end")
         return
@@ -1511,8 +1537,8 @@ def send(event=None):
         return
 
     if image and not messagebox.askyesno(
-        "Upload image",
-        "Send the selected image for cloud analysis?"
+        "Upload evidence",
+        "Send the selected files (including video audio, if present) to Athena and Google Gemini for cloud analysis? Only submit material you are authorized to share. No automatic shared-memory storage."
     ):
         return
 
@@ -1521,8 +1547,9 @@ def send(event=None):
         "fullSystem": full.get()
     }
 
-    if image:
-        payload["image"] = image
+    evidence_request = image is not None
+    if evidence_request:
+        payload = {"text": text, "files": image["files"], "consent": True}
 
 
     auth = token
@@ -1534,14 +1561,16 @@ def send(event=None):
 
     def received(result):
 
-        show("Athena: " + result["reply"])
-
-
-        visual_state("reply", result["reply"])
+        if evidence_request:
+            show("Athena evidence report:\n" + result["reply"])
+            save_evidence_report(result["report"])
+        else:
+            show("Athena: " + result["reply"])
+            visual_state("reply", result["reply"])
 
     work(
         lambda: request(
-            API + "/api/client/chat",
+            API + ("/api/client/evidence" if evidence_request else "/api/client/chat"),
             payload,
             auth
         ),
@@ -2024,8 +2053,8 @@ for label, fn in [
 
     ("Send", send),
     ("Dictate", dictate),
-    ("Attach image", choose_image),
-    ("Clear image", clear_image)
+    ("Attach evidence", choose_image),
+    ("Clear evidence", clear_image)
 
 ]:
 

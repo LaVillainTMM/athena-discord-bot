@@ -1,3 +1,4 @@
+import { isInvestigationRequest } from "./investigationContext.js";
 import {
   normalizeSearchText
 } from "./knowledgeSearchPolicy.js";
@@ -71,6 +72,7 @@ export function classifyIntelligenceRequest(
   if (
     !text ||
     wordCount > 12 ||
+    isInvestigationRequest(text) ||
     COMPLEX_REQUEST.test(text) ||
     TIME_SENSITIVE_REQUEST.test(text) ||
     PERSONAL_REQUEST.test(text) ||
