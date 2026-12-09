@@ -252,6 +252,12 @@ export function gapReviewSources(task, target, record) {
     direct(url, target.topic);
   }
 
+  // Linked documents are leads, not verified corroboration. The parent must
+  // also be a permitted public document; inspection still requires approval.
+  for (const n of (Array.isArray(target.relatedLeads) ? target.relatedLeads : []).slice(0,12)) {
+    if (publicEvidenceURL(n?.fromURL) && n?.title) direct(n.url,n.title);
+  }
+
   for (const n of (Array.isArray(target.news) ? target.news : []).slice(0,12)) {
     if (n?.url && n?.title) direct(n.url, n.title);
   }
