@@ -73,10 +73,10 @@ export function buildEventResearchPlan(topic) {
   const transport = /\b(crash|collision|accident|derailment)\b/i.test(subject);
   const plans = [{ dimension: "general_coverage", query: subject }];
   if (event) {
-    plans.push({ dimension: "official_findings", query: subject + " official report investigation" });
-    plans.push({ dimension: "observations", query: subject + " witness footage timeline" });
-    if (transport) plans.push({ dimension: "technical_context", query: subject + " vehicle mechanical inspection recall" });
-    plans.push({ dimension: "alternative_causes", query: subject + " investigation contributing factors conflicting reports" });
+    plans.push({ dimension: "official_findings", query: subject + " police official report findings incident date location" });
+    plans.push({ dimension: "observations", query: subject + " witness statement dashcam surveillance timeline" });
+    if (transport) plans.push({ dimension: "technical_context", query: subject + " vehicle model year mechanical inspection recall manufacturer" });
+    plans.push({ dimension: "alternative_causes", query: subject + " contributing factors road conditions weather conflicting accounts" });
   } else {
     plans.push({ dimension: "primary_records", query: subject + " official report" });
   }

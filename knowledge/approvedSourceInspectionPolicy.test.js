@@ -1268,3 +1268,64 @@ test("corroboration preserves authoritative records skips completed tasks and do
 
   assert.equal(m.calls(), before + 1);
 });
+
+function retainedGapFixture() {
+  const m = fixture();
+  const digest = value => createHash("sha256").update(value).digest("hex");
+  const task = m.records.get(m.taskKey);
+  const proposal = m.records.get(`athena_research_proposals/${task.proposalId}`);
+  const key = digest(proposal.topic.toLowerCase());
+  const knowledgeId = "auto_" + "a".repeat(64);
+  const excerpt = "A retained public publication abstract.";
+  const excerptHash = digest(excerpt);
+  const revision = {
+    url:m.input.contentURL, excerpt, excerptHash, kind:"publication_abstract",
+    verified:false, sharedRetrievalAllowed:false, reviewStatus:"pending"
+  };
+  const revisionId = digest(JSON.stringify([revision.url, excerptHash, null]));
+  const gapPath = `athena_gap_targets/${key}`;
+  const recordPath = `athena_knowledge/${knowledgeId}`;
+  const revPath = `${gapPath}/source_revisions/${revisionId}`;
+  m.records.set(gapPath, {topic:proposal.topic, source:revision.url,
+    knowledgeId, proposalId:task.proposalId});
+  m.records.set(recordPath, {title:proposal.topic, source:revision.url,
+    platform:"athena_autonomous", user_id:null, knowledgeScope:"unclassified"});
+  m.records.set(revPath, revision);
+  const input = {taskId:task.taskId, sourceId:m.input.sourceId, gapTargetId:key,
+    gapRevisionId:revisionId, expectedContentHash:excerptHash, rightsBasis:"Reviewed rights basis"};
+  return {m,input,gapPath,recordPath,revPath,excerpt};
+}
+
+test("retained gap revision registers exact text, pending approval, with lineage", async () => {
+  const {m,input,excerpt} = retainedGapFixture();
+  const result = await m.api.registerSourceSnapshot(input,"valid");
+  const record = m.records.get(`athena_source_snapshots/${result.snapshotId}`);
+  assert.equal(result.status,"pending_inspection");
+  assert.equal(record.content,excerpt);
+  assert.equal(record.gapRevisionId,input.gapRevisionId);
+  assert.equal(record.gapTargetId,input.gapTargetId);
+  assert.equal(record.aiProcessingAllowed,false);
+  assert.equal(record.verified,false);
+  assert.equal(record.sharedRetrievalAllowed,false);
+  assert.equal((await m.api.registerSourceSnapshot(input,"valid")).status,"existing");
+});
+
+test("retained gap import refuses changed text, source, private origin, wrong task or reviewer", async () => {
+  const changes = [
+    x => {x.m.records.get(x.revPath).excerpt = "Altered text";},
+    x => {x.m.records.get(x.revPath).url = "https://doi.org/10.1234/other";},
+    x => {x.m.records.get(x.recordPath).user_id = "private";},
+    x => {x.m.records.get(x.gapPath).proposalId = "a".repeat(64);},
+    x => {x.input.expectedContentHash = "b".repeat(64);},
+    x => {x.input.content = "supplied override";},
+    x => {x.m.records.get(x.m.taskKey).requestedBy = "another";}
+  ];
+  for (const change of changes) {
+    const x = retainedGapFixture();
+    change(x);
+    await assert.rejects(x.m.api.registerSourceSnapshot(x.input,"valid"));
+    assert(![...x.m.records.keys()].some(k=>k.startsWith("athena_source_snapshots/")));
+  }
+  const {m,input} = retainedGapFixture();
+  await assert.rejects(m.api.registerSourceSnapshot(input,"bad"));
+});

@@ -317,7 +317,15 @@ export function gapReviewSources(task, target, record) {
     } catch { /* invalid lead */ }
   }
 
-  return deduplicateSources(sources, task.maxSources);
+  // Prioritize acquired text over uninspected search-result metadata.
+  // The excerpt is still pending and does not prove source authenticity.
+  const retained = new Set((Array.isArray(target.evidenceIntake) ? target.evidenceIntake.slice(-12) : [])
+    .filter(s => s && typeof s.excerpt === "string" && s.excerpt.trim() &&
+      s.excerpt.length <= 1800 && createHash("sha256").update(s.excerpt).digest("hex") === s.excerptHash)
+    .map(s => s.url));
+  for (const url of retained) direct(url, target.topic);
+  return deduplicateSources(sources.sort((a,b) =>
+    Number(retained.has(b.url)) - Number(retained.has(a.url))), task.maxSources);
 }
 
 // Only direct allowlisted result URLs become inspectable candidates.
