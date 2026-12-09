@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { nextBreadthPlan, BREADTH_TOPICS } from "./breadthExpansionPolicy.js";
-import { extractMediaLeads, buildEventResearchPlan, chooseEventResearchDimensions } from "./eventEvidencePolicy.js";
+import { extractMediaLeads, buildEventResearchPlan, chooseEventResearchDimensions, selectEvidencePassages } from "./eventEvidencePolicy.js";
 import { investigationInput, buildInvestigationDraft } from "./investigationPolicy.js";
 import { buildLiveInvestigationBlock, isInvestigationRequest } from "./investigationContext.js";
 import { classifyIntelligenceRequest } from "./intelligenceRoutingPolicy.js";
@@ -160,4 +160,45 @@ test("real literal anchor is retained without establishing event identity",()=>{
  ));
 
  assert.equal(d.coverage.eventIdentityConfirmed,false);
+});
+
+const interaction={
+ links:[0,1],
+ mechanism:"A component failure during a lane change might reduce control.",
+ interactionSupports:[],
+ challenges:[],
+ alternativeExplanation:"Road conditions alone may explain the movement.",
+ missingEvidence:"Inspect the vehicle and synchronize the reported timeline.",
+ disconfirmingEvidence:"Evidence that the component remained intact during the maneuver."
+};
+
+test("interaction is conditional, not established by converging links",()=>{
+ const d=buildInvestigationDraft(input,{claims,causalLinks:valid,factorInteractions:[interaction]});
+ assert.equal(d.factorInteractions.length,1);
+ assert.equal(d.factorInteractions[0].status,"untested_conditional_interaction");
+ assert.equal(d.factorInteractions[0].interactionConfirmed,false);
+ assert.deepEqual(d.factorInteractions[0].linkIds,d.causalLinks.slice(0,2).map(l=>l.id));
+ assert(d.missingEvidence.includes(interaction.disconfirmingEvidence));
+});
+
+test("interaction rejects invalid links, technical-only support and contradictory references",()=>{
+ const d=buildInvestigationDraft(input,{claims,causalLinks:valid,factorInteractions:[{...interaction,links:[0,2]},{...interaction,interactionSupports:[1]},{...interaction,interactionSupports:[0],challenges:[0]}]});
+ assert.equal(d.factorInteractions.length,0);
+ const rejected=buildInvestigationDraft(input,{claims,causalLinks:[{...valid[0],incidentSupports:[1]},...valid.slice(1)],factorInteractions:[interaction]});
+ assert.equal(rejected.factorInteractions.length,0);
+});
+
+test("reported interaction remains unverified even with incident assertion",()=>{
+ const d=buildInvestigationDraft(input,{claims,causalLinks:valid,factorInteractions:[{...interaction,interactionSupports:[0]}]});
+ assert.equal(d.factorInteractions[0].status,"unverified_reported_interaction");
+ assert.equal(d.factorInteractions[0].causationConfirmed,false);
+});
+
+test("report lists, tables and quotations can supply bounded relevant excerpts",()=>{
+ const html='<nav><li>Idaho crash irrelevant navigation text should not be retained.</li></nav><li>Idaho officers reported a collision near the highway junction.</li><table><tr><td>Idaho crash</td><td>Inspection of the vehicle remains incomplete.</td></tr></table><blockquote>A witness in Idaho described a lane change before the crash.</blockquote>';
+ const out=selectEvidencePassages(html,"Idaho crash");
+ assert.match(out,/officers reported/);
+ assert.match(out,/Inspection of the vehicle/);
+ assert.match(out,/witness in Idaho/);
+ assert(!out.includes("navigation text"));
 });

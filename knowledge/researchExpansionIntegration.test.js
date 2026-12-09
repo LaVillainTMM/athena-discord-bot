@@ -14,7 +14,7 @@ async function harness(work) {
   await mkdir(join(dir,"knowledge"));await mkdir(join(dir,"lib"));
   await writeFile(join(dir,"package.json"),' {"type":"module"} ');
   for(const f of ["lib/researchControl.js","lib/fetchFact.js","knowledge/sourceDiscovery.js","knowledge/sourceDiscoveryPolicy.js","knowledge/eventEvidencePolicy.js","knowledge/breadthExpansionPolicy.js"]) await copyFile(join(root,f),join(dir,f));
-  await writeFile(join(dir,"firebase.js"),`export const state=new Map(); export const firestore={collection(name){return {doc(id){return name+'/'+id}}},async runTransaction(work){return work({async get(ref){return {data:()=>state.get(ref)}},set(ref,value,options){state.set(ref,options?.merge?{...state.get(ref),...value}:value)},update(ref,value){state.set(ref,{...state.get(ref),...value})}})}};`);
+  await writeFile(join(dir,"firebase.js"),`export const state=new Map(); export const firestore={collection(name){return {doc(id){return {path:name+'/'+id}}}},async getAll(...refs){return refs.map(ref=>({data:()=>state.get(ref.path)}))},async runTransaction(work){return work({async get(ref){return {data:()=>state.get(ref.path)}},set(ref,value,options){state.set(ref.path,options?.merge?{...state.get(ref.path),...value}:value)},update(ref,value){state.set(ref.path,{...state.get(ref.path),...value})}})}};`);
   await writeFile(join(dir,"lib/knowledgeGapAnalyzer.js"),"export async function researchTargets(){return {discovered:0}};");
   await writeFile(join(dir,"lib/knowledgeUpdater.js"),"export const stored=[]; export async function storeKnowledgeResult(record){stored.push(record);return 'stored'};");
   const load=path=>import(pathToFileURL(join(dir,path)).href);
@@ -67,4 +67,20 @@ test("authorized discovery interleaves primary web leads and scholarly candidate
  globalThis.fetch=async u=>new URL(u).hostname==="api.crossref.org"?json({message:{items:[paper,{...paper,DOI:"10.1234/second",title:["Second paper"]}]}}):json({web:{results:[{title:"Synthetic Idaho police report",url:"https://isp.idaho.gov/report"},{title:"Synthetic recall report",url:"https://www.nhtsa.gov/report"}]}});
  const {discoverResearchSources}=await load("knowledge/sourceDiscovery.js");const v=await discoverResearchSources({topic:"Idaho crash",subject:"Unclassified",status:"pending",origin:"authorized_manual",knowledgeScope:"general",maxSources:4});
  assert.deepEqual(v.sources.map(s=>s.provider),["public_web","crossref","public_web","crossref"]);assert(v.sources.every(s=>!s.verified&&!s.sourceInspected&&!s.sharedRetrievalAllowed));
+}));
+
+test("availability skips exhausted shared ledger keys without consuming an attempt",()=>harness(async({control,advance})=>{
+ let calls=0;
+ globalThis.fetch=async()=>{calls++;return new Response("ok")};
+ const url="https://www.nhtsa.gov/report", other="https://isp.idaho.gov/report";
+ await control.researchFetch(url);
+ await control.researchFetch(url);
+ assert.deepEqual(await control.availableResearchURLs([url,url+"?utm_source=test",other]),[other]);
+ assert.equal(calls,2);
+ await control.researchFetch(other);
+ await control.researchFetch(other);
+ await assert.rejects(control.researchFetch(other),{code:"SOURCE_LIMIT"});
+ advance(control.DAY+1);
+ assert.deepEqual(await control.availableResearchURLs([url,other]),[url,other]);
+ assert.equal(calls,4);
 }));
