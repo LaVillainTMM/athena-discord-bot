@@ -218,6 +218,53 @@ export function deduplicateSources(
 }
 
 
+// A queue seed is discovery metadata, not verified knowledge.
+export function publicGapSeed(record, knowledgeId) {
+  if (record?.platform !== "athena_autonomous" ||
+      record.user_id !== null ||
+      record.knowledgeScope !== "unclassified" ||
+      record.verified !== false ||
+      record.sharedRetrievalAllowed !== false ||
+      record.verificationStatus !== "pending" ||
+      !/^auto_[a-f0-9]{64}$/.test(knowledgeId)) return null;
+
+  const source = normalizeGapURL(record.source);
+
+  if (!source) return null;
+
+  const u = new URL(source);
+
+  if (!publicEvidenceURL(source) &&
+      !(u.hostname === "doi.org" && normalizeDOI(source)) &&
+      !(u.hostname === "news.google.com" &&
+        /^\/(rss\/)?articles\//.test(u.pathname)) &&
+      !(u.hostname === "spacenews.com" &&
+        u.pathname !== "/")) return null;
+
+  const topic = typeof record.title === "string"
+    ? record.title.normalize("NFKC")
+        .replace(/\s+/g," ").trim().slice(0,250)
+    : "";
+
+  if (topic.length < 3 ||
+      /[\u0000-\u001f\u007f]/u.test(topic)) return null;
+
+  return {
+    key: createHash("sha256")
+      .update(topic.toLowerCase()).digest("hex"),
+
+    data: {
+      topic,
+      source,
+      knowledgeId,
+      status:"pending",
+      nextAttemptAt:0,
+      verified:false,
+      sharedRetrievalAllowed:false
+    }
+  };
+}
+
 // Only reuse leads from the same public autonomous record and approved proposal.
 export function gapReviewSources(task, target, record) {
   if (!target || !record || target.proposalId !== task.proposalId ||

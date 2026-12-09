@@ -54,3 +54,110 @@ test("missing evidence changes safe follow-up priority without starving the comp
  const seen=new Set([0,2,4,6].map(i=>chooseEventResearchDimensions(plan,i,draft)[1].dimension));assert.equal(seen.size,4);
  assert(chooseEventResearchDimensions(plan,1,draft).every(p=>!p.query.includes("Do not forward")));
 });
+
+
+test("public acquisition seeds remain pending, private and unsupported sources are rejected", async()=>{
+ const {publicGapSeed}=await import("./sourceDiscoveryPolicy.js");
+ const record={
+   platform:"athena_autonomous",
+   user_id:null,
+   knowledgeScope:"unclassified",
+   verified:false,
+   sharedRetrievalAllowed:false,
+   verificationStatus:"pending",
+   title:"Synthetic Idaho crash",
+   source:url
+ };
+ const id="auto_"+"a".repeat(64);
+ const seed=publicGapSeed(record,id);
+
+ assert.equal(seed.data.knowledgeId,id);
+ assert.equal(seed.data.status,"pending");
+ assert.equal(seed.data.verified,false);
+ assert.equal(seed.data.sharedRetrievalAllowed,false);
+
+ for(const changes of [
+   {user_id:"private"},
+   {knowledgeScope:"private"},
+   {verified:true},
+   {source:"https://evil.example/report"},
+   {source:"https://isp.idaho.gov/report?token=secret"}
+ ]) {
+   assert.equal(publicGapSeed({...record,...changes},id),null);
+ }
+
+ assert.equal(publicGapSeed(record,"legacy"),null);
+});
+
+test("literal identity anchors and link accounting retain uncertainty across repeated quotes",()=>{
+ const same=snapshot("https://www.nhtsa.gov/synthetic",a.excerpt);
+ const i=investigationInput("Idaho crash",[a,same,b]);
+
+ const all=[a,same,b].map((s,n)=>({
+   sourceId:i.sources.find(x=>x.url===s.url).id,
+   quote:s.excerpt,
+   statement:s.excerpt,
+   kind:n===2?"technical_context":"witness_statement"
+ }));
+
+ const d=buildInvestigationDraft(i,{
+   claims:all,
+   causalLinks:[
+     link("Lane change","Loss of control",{
+       incidentSupports:[0,1],
+       contextSupports:[2]
+     })
+   ],
+   identityAnchors:[
+     {claim:0,type:"location",value:"Idaho"},
+     {claim:0,type:"date",value:"invented"},
+     {claim:2,type:"location",value:"notice"}
+   ]
+ });
+
+ assert.equal(d.identityAnchors.length,0);
+
+ const counts=d.causalLinks[0].evidenceAccounting;
+
+ assert.equal(counts.incident.hosts,2);
+ assert.equal(counts.incident.distinctQuotes,1);
+ assert.equal(counts.incident.repeatedQuote,true);
+ assert.equal(counts.incident.independenceConfirmed,false);
+ assert.equal(counts.context.assertions,1);
+ assert.equal(d.verified,false);
+
+ assert(d.missingEvidence.some(
+   x=>x.includes("independent incident-specific")
+ ));
+});
+
+test("real literal anchor is retained without establishing event identity",()=>{
+ const s=snapshot(
+   url,
+   "On December 2 a collision was reported in Idaho by investigators."
+ );
+
+ const i=investigationInput("Idaho crash",[s]);
+
+ const d=buildInvestigationDraft(i,{
+   claims:[{
+     sourceId:i.sources[0].id,
+     quote:s.excerpt,
+     statement:s.excerpt,
+     kind:"official_finding"
+   }],
+   identityAnchors:[
+     {claim:0,type:"date",value:"December 2"},
+     {claim:0,type:"location",value:"Idaho"},
+     {claim:0,type:"report_identifier",value:"made up"}
+   ]
+ });
+
+ assert.equal(d.identityAnchors.length,2);
+
+ assert(d.identityAnchors.every(
+   x=>x.status==="reported_unconfirmed"
+ ));
+
+ assert.equal(d.coverage.eventIdentityConfirmed,false);
+});
