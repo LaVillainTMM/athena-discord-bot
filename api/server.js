@@ -1,5 +1,7 @@
 
 import express from "express";
+import { parseResearchCommand } from "../knowledge/privateInvestigationPolicy.js";
+import { handlePrivateInvestigation } from "../knowledge/privateInvestigationRepository.js";
 import { prepareEvidence, inspectEvidence } from "../knowledge/multimodalEvidence.js";
 import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.js";
@@ -246,6 +248,33 @@ function registerClientRoutes(app) {
       try {
 
         const { owner, identity } = req.athenaClient;
+
+        if (!image) {
+
+          let research;
+
+          try {
+
+            research = parseResearchCommand(text);
+
+          } catch {
+
+            return res.json({
+              reply: "Invalid research command or case ID."
+            });
+
+          }
+
+          if (research) {
+
+            return res.json({
+              reply: await handlePrivateInvestigation(
+                identity,
+                research
+              )
+            });
+          }
+        }
 
         // Reuse existing private Discord conversation memory.
 
