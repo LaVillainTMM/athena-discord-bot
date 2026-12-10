@@ -292,7 +292,7 @@ def activate_visualizer(minimize=True):
 
         root.after(3000, check)
 
-    if minimize:
+    if minimize and not full.get():
 
         root.iconify()
 
@@ -532,6 +532,21 @@ def stop_control():
 
 
 
+def emergency_control_tick():
+    # Check only the designated emergency shortcut.
+    # No general keyboard logging or recording.
+    if full.get() and sys.platform == "win32":
+        import ctypes
+        pressed = ctypes.windll.user32.GetAsyncKeyState
+
+        if all(pressed(key) & 0x8000 for key in (
+            0x11, 0x12, 0x10, 0x79
+        )):
+            stop_control()
+
+    root.after(80, emergency_control_tick)
+
+
 def mode():
 
     global epoch
@@ -544,7 +559,8 @@ def mode():
         "Full System",
         "Allow this session to launch installed apps, capture pictures locally, "
         "request window closure, and create Blender projects? "
-        "Closing windows and webcam selection require confirmation. Wallpaper upload requires approval."
+        "Closing windows and webcam selection require confirmation. Wallpaper upload requires approval. "
+        "The chat will hide. Press Ctrl+Alt+Shift+F10 to stop control and restore it."
     ):
         full.set(False)
         return
@@ -555,7 +571,11 @@ def mode():
     last_wallpaper = None
     visual_state("wave", "Full System active")
     root.title("Athena AI - FULL SYSTEM ACTIVE")
-    root.iconify()
+
+    if sys.platform == "win32":
+        root.withdraw()
+    else:
+        root.iconify()
 
 
 # NONBLOCKING NETWORK REQUESTS
@@ -2104,6 +2124,7 @@ tk.Checkbutton(
 ).pack(side="left")
 
 root.after(200, voice_tick)
+root.after(80, emergency_control_tick)
 root.after(6000, wallpaper_watch)
 root.after(300, lambda: activate_visualizer(False))
 

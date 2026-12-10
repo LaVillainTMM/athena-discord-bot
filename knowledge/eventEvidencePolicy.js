@@ -16,9 +16,32 @@ export function selectEvidencePassages(raw, topic, plain = false) {
   // Each block stays separate; matching text is a lead, not a verified claim.
   const paragraphs = plain ? safe.split(/\n+/) : [...safe.matchAll(/<(p|li|blockquote|tr)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m=>m[2]);
   const chunks = paragraphs.flatMap(p=>{const t=cleanText(p); const out=[]; for(let i=0;i<t.length;i+=600) out.push(t.slice(i,i+650)); return out;}).filter(t=>t.length>=40).slice(0,1000);
-  if (!chunks.length) return "";
+
   const ranked = chunks.map((value,index)=>({value,index,score:overlap(value,words)}));
-  const chosen = ranked.filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,3);
+  let chosen = ranked.filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,3);
+
+  if (!chosen.length && !plain) {
+    const blocks = [...safe.matchAll(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
+      .map(m=>cleanText(m[2]));
+
+    const fallback = blocks.flatMap(t=>{
+      const out=[];
+      for(let i=0;i<t.length;i+=600) {
+        out.push(t.slice(i,i+650));
+      }
+      return out;
+    })
+      .filter(t=>t.length>=40)
+      .slice(0,1000);
+
+    chosen = fallback
+      .map((value,index)=>({
+        value,index,score:overlap(value,words)
+      }))
+      .filter(x=>x.score>0)
+      .sort((a,b)=>b.score-a.score||a.index-b.index)
+      .slice(0,3);
+  }
   // No lexical match is not evidence of relevance. Do not fill the dossier
   // with unrelated opening paragraphs or boilerplate.
   return chosen.sort((a,b)=>a.index-b.index).map(x=>x.value).join("\n").slice(0,1800);
@@ -115,8 +138,8 @@ export function chooseEventResearchDimensions(plan, pass, draft, pending) {
 
 // Links supplied by a publisher are leads, even when the publisher is reputable.
 // Do not follow opaque RSS redirects or arbitrary URLs automatically.
-export function buildInspectionQueue(source, alternates, news, academic = []) {
-  const items = [source, ...(Array.isArray(alternates) ? alternates.slice(0, 20) : []),
+export function buildInspectionQueue(source, alternates, news, academic = [], direct = []) {
+  const items = [...(Array.isArray(direct) ? direct.slice(0, 8).map(n => n?.url) : []), source, ...(Array.isArray(alternates) ? alternates.slice(0, 20) : []),
     ...(Array.isArray(news) ? news.slice(0, 12).map(n => n?.url) : []),
     ...(Array.isArray(academic) ? academic.slice(0, 8).map(n => n?.url) : [])];
   return [...new Set(items.map(normalizeGapURL).filter(url =>
