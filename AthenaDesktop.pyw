@@ -525,6 +525,8 @@ def stop_control():
         process.terminate()
 
     status.set("Assistant mode - local ready")
+    root.title("Athena AI")
+    root.deiconify()
 
 
 
@@ -552,6 +554,8 @@ def mode():
     global last_wallpaper
     last_wallpaper = None
     visual_state("wave", "Full System active")
+    root.title("Athena AI - FULL SYSTEM ACTIVE")
+    root.iconify()
 
 
 # NONBLOCKING NETWORK REQUESTS

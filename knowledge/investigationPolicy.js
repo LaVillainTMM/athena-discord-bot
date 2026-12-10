@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { buildInspectionQueue } from "./eventEvidencePolicy.js";
 import { normalizeGapURL } from "./sourceDiscoveryPolicy.js";
+import { buildInvestigationBrief } from "./investigationBrief.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -22,7 +23,7 @@ export function investigationInput(topic, snapshots, reviewed = false) {
     if (!sources.some(x => x.id === id)) sources.push({ id, url: s.url, excerpt: s.excerpt, kind: text(s.kind, 80) || "unknown", ...(reviewed ? { publisher: text(s.publisher,250), sourceType: text(s.sourceType,80), publishedAt: text(s.publishedAt,100) } : {}) });
   }
   sources.sort((a,b) => a.id.localeCompare(b.id));
-  const input = { schemaVersion: 2, analysisVersion: 7, topic: text(topic, 250), sources };
+  const input = { schemaVersion: 2, analysisVersion: 8, topic: text(topic, 250), sources };
   return { ...input, inputHash: hash(JSON.stringify(input)) };
 }
 
@@ -302,7 +303,7 @@ export function buildInvestigationDraft(input, proposal = {}) {
       status:"reported_time_unconfirmed"}));
   // Retain literal times without imposing chronology across unknown dates/time zones.
   const evidenceNeeds = [...new Set([...missingEvidence,...causalLinks.map(l=>l.missingEvidence),...hypotheses.map(h=>h.missingEvidence),...factorInteractions.map(i=>i.missingEvidence),...factorInteractions.map(i=>i.disconfirmingEvidence),...conflictPairs.map(c=>c.missingEvidence)])].slice(0,24);
-  return { schemaVersion: 2, analysisVersion: 7, inputHash: input.inputHash, topic: input.topic,
+  const draft = { schemaVersion: 2, analysisVersion: 8, inputHash: input.inputHash, topic: input.topic,
     status: claims.length ? "pending_operator_review" : "insufficient_evidence", verified: false,
     sharedRetrievalAllowed: false, sourceCount: input.sources.length, approvedEvidenceRefs: input.approvedEvidenceRefs || [], claims, hypotheses,
     causalLinks, factorInteractions, identityAnchors, conflictPairs, reportedTimeline, ...buildCausalNetwork(causalLinks), coverage: { incidentAssertions: claims.filter(c=>eventKinds.has(c.kind)).length,
@@ -311,6 +312,7 @@ export function buildInvestigationDraft(input, proposal = {}) {
       officialAssertions: claims.filter(c=>c.kind==="official_finding").length,
       distinctSourceURLs: new Set(claims.map(c=>c.url)).size, actualFootageInspected:false, eventIdentityConfirmed:false },
     missingEvidence: evidenceNeeds, reportedTimeClaims: claims.filter(c => c.eventTime).map(c => c.id), independenceConfirmed: false };
+  return { ...draft, explanation: buildInvestigationBrief(draft) };
 }
 
 // Rotate through uninspected links, retaining outcomes across restarts.

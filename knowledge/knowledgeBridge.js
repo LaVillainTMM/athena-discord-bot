@@ -7,7 +7,8 @@ import {
   normalizeSearchText
 } from "./knowledgeSearchPolicy.js";
 
-const MAX_WAIT_MS = 2500;
+const FAST_WAIT_MS = 2500;
+const FULL_WAIT_MS = 8000;
 
 const CONVERSATIONAL_REQUESTS = new Set([
   "",
@@ -132,7 +133,7 @@ export async function retrieveCognitiveKnowledge(
               mode
             )
           ),
-          MAX_WAIT_MS
+          mode === "fast" ? FAST_WAIT_MS : FULL_WAIT_MS
         );
       })
     ]);
