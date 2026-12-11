@@ -21,7 +21,7 @@ const hash = s =>
 export function parseResearchCommand(text) {
 
   const m =
-    /^research\s+(public|case|continue|analyze|evidence|report|remove-report):\s*(.*)$/is
+    /^research\s+(public|case|continue|analyze|evidence|report|remove-report|compare|items|relate|unlink):\s*(.*)$/is
       .exec(text.trim());
 
   if (!m) return null;
@@ -39,6 +39,15 @@ export function parseResearchCommand(text) {
     ) {
       throw Error('Invalid public topic');
     }
+
+  } else if (action === 'items') {
+    if (!/^[a-f0-9]{24}\/[1-9]\d?$/.test(value)) throw Error('Invalid page');
+
+  } else if (action === 'relate') {
+    if (!/^[a-f0-9]{24}\/[a-f0-9]{24}\/[a-f0-9]{24}\/(possible_support|possible_conflict|context_only|different_event|possible_cause)$/.test(value)) throw Error('Invalid relationship');
+
+  } else if (action === 'unlink') {
+    if (!/^[a-f0-9]{24}\/[a-f0-9]{24}\/[a-f0-9]{24}$/.test(value)) throw Error('Invalid relationship');
 
   } else if (['report', 'remove-report'].includes(action)) {
 
@@ -263,7 +272,8 @@ export function caseReport(c, status = 'saved') {
     `Resume: research continue: ${c.id}`,
 
     `Reviewed analysis: research analyze: ${c.id}`,
-    `Private media reports: research evidence: ${c.id}`
+    `Private media reports: research evidence: ${c.id}`,
+    `Compare evidence: research compare: ${c.id}`
 
   ].join('\n');
 }

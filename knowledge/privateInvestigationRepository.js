@@ -48,7 +48,7 @@ export async function handlePrivateInvestigation(
     return 'Private investigations disabled.';
   }
 
-  if (['evidence','report','remove-report'].includes(command.action)) {
+  if (['evidence','report','remove-report','compare','items','relate','unlink'].includes(command.action)) {
     return handleCaseMedia(owner,command);
   }
 

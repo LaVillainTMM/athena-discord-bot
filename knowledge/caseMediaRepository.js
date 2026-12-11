@@ -1,6 +1,7 @@
 
 import { createHash } from 'node:crypto';
 import { firestore } from '../firebase.js';
+import { compareCase, comparisonItems, liveRelations } from './caseComparisonPolicy.js';
 
 import {
   MAX_CASE_REPORTS,
@@ -91,7 +92,7 @@ export async function saveCaseMedia(
     if (!next.reused) {
       tx.set(archive,{
         entries:next.entries
-      });
+      },{merge:true});
     }
 
     return next.entry;
@@ -120,6 +121,27 @@ export async function handleCaseMedia(
     const entries =
       archiveSnap.data()?.entries || [];
 
+    if (['compare','items','relate','unlink'].includes(command.action)) {
+
+      const result=compareCase(
+        caseSnap.data(),
+        entries,
+        archiveSnap.data()?.relations,
+        command
+      );
+
+      if (result.relations) {
+
+        tx.set(
+          archive,
+          {relations:result.relations},
+          {merge:true}
+        );
+      }
+
+      return result.reply;
+    }
+
     if (command.action === 'evidence') {
 
       return [
@@ -146,11 +168,22 @@ export async function handleCaseMedia(
 
     if (command.action === 'remove-report') {
 
+      const remaining=entries.filter(
+        e=>e.id!==reportId
+      );
+
       tx.set(archive,{
-        entries:entries.filter(
-          e=>e.id!==reportId
+        entries:remaining,
+
+        relations:liveRelations(
+          comparisonItems(
+            caseSnap.data(),
+            remaining
+          ),
+          archiveSnap.data()?.relations
         )
-      });
+
+      },{merge:true});
 
       return `Report ${reportId} removed from this case archive. Local copies and provider retention are unaffected.`;
     }
