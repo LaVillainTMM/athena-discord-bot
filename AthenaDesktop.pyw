@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import secrets
+import re
 import subprocess
 import sys
 import tempfile
@@ -1566,6 +1567,34 @@ def send(event=None):
     ):
         return
 
+    case_id = None
+    evidence_text = text
+
+    if image and text.lower().startswith("research attach:"):
+
+        match = re.fullmatch(
+            r"research attach:\s*([a-f0-9]{24})\s*\|\s*(.+)",
+            text,
+            re.I | re.S
+        )
+
+        if not match:
+            show("Use research attach: CASE_ID | question")
+            return
+
+        case_id = match.group(1).lower()
+        evidence_text = match.group(2).strip()
+
+        if not evidence_text:
+            show("Enter an evidence question.")
+            return
+
+        if not messagebox.askyesno(
+            "Retain private case report",
+            "Save the provisional report, filenames and file hashes in the private Firebase case archive? Original files will not be stored there. The report may contain sensitive information."
+        ):
+            return
+
     payload = {
         "text": text,
         "fullSystem": full.get()
@@ -1573,7 +1602,17 @@ def send(event=None):
 
     evidence_request = image is not None
     if evidence_request:
-        payload = {"text": text, "files": image["files"], "consent": True}
+        payload = {
+            "text": evidence_text,
+            "files": image["files"],
+            "consent": True
+        }
+
+        if case_id:
+            payload.update({
+                "caseId": case_id,
+                "retainReport": True
+            })
 
 
     auth = token

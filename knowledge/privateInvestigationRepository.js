@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { firestore } from '../firebase.js';
+import { handleCaseMedia } from './caseMediaRepository.js';
 
 import {
   runDueJob,
@@ -45,6 +46,10 @@ export async function handlePrivateInvestigation(
     process.env.ATHENA_PRIVATE_INVESTIGATIONS !== 'true'
   ) {
     return 'Private investigations disabled.';
+  }
+
+  if (['evidence','report','remove-report'].includes(command.action)) {
+    return handleCaseMedia(owner,command);
   }
 
   const initial =

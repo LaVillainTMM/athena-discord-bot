@@ -21,7 +21,7 @@ const hash = s =>
 export function parseResearchCommand(text) {
 
   const m =
-    /^research\s+(public|case|continue|analyze):\s*(.*)$/is
+    /^research\s+(public|case|continue|analyze|evidence|report|remove-report):\s*(.*)$/is
       .exec(text.trim());
 
   if (!m) return null;
@@ -38,6 +38,12 @@ export function parseResearchCommand(text) {
       !buildEventResearchPlan(value).length
     ) {
       throw Error('Invalid public topic');
+    }
+
+  } else if (['report', 'remove-report'].includes(action)) {
+
+    if (!/^[a-f0-9]{24}\/[a-f0-9]{24}$/.test(value)) {
+      throw Error('Invalid case/report ID');
     }
 
   } else if (!/^[a-f0-9]{24}$/.test(value)) {
@@ -240,7 +246,7 @@ export function caseReport(c, status = 'saved') {
 
     `Source leads: ${c.candidates.length}; retained excerpts: ${d.sourceCount}; media leads: ${c.media.length}`,
 
-    'All retained excerpts are pending review. No event identity or causation established; no footage inspected.',
+    'All retained excerpts are pending review. No event identity or causation established; no footage inspected by web intake; private media reports are separate.',
 
     ...c.snapshots.slice(-3).map(s =>
       `Unreviewed excerpt: ${s.excerpt.slice(0,500)}\nSource: ${s.url}`
@@ -256,7 +262,8 @@ export function caseReport(c, status = 'saved') {
 
     `Resume: research continue: ${c.id}`,
 
-    `Reviewed analysis: research analyze: ${c.id}`
+    `Reviewed analysis: research analyze: ${c.id}`,
+    `Private media reports: research evidence: ${c.id}`
 
   ].join('\n');
 }

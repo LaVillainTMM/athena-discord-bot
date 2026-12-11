@@ -3,6 +3,8 @@ import express from "express";
 import { parseResearchCommand } from "../knowledge/privateInvestigationPolicy.js";
 import { handlePrivateInvestigation } from "../knowledge/privateInvestigationRepository.js";
 import { prepareEvidence, inspectEvidence } from "../knowledge/multimodalEvidence.js";
+import { caseMediaRequest, caseMediaReply } from "../knowledge/caseMediaPolicy.js";
+import { preflightCaseMedia, saveCaseMedia } from "../knowledge/caseMediaRepository.js";
 import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.js";
 import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.js";
@@ -176,14 +178,87 @@ function registerClientRoutes(app) {
       try {
         if (err) return res.sendStatus(err.status === 413 ? 413 : 400);
         if (res.destroyed) return;
-        let input;
-        try { input = prepareEvidence(req.body); }
+        let input, caseId;
+        try {
+          input = prepareEvidence(req.body);
+          caseId = caseMediaRequest(req.body);
+        }
         catch { return res.status(400).json({error:"Invalid or duplicate evidence, size limit exceeded, or consent missing."}); }
+        const identity = req.athenaClient.identity;
+
+        if (caseId) {
+
+          if (process.env.ATHENA_PRIVATE_INVESTIGATIONS !== 'true') {
+            return res.status(403).json({
+              error:'Private investigations disabled.'
+            });
+          }
+
+          const check = await preflightCaseMedia(
+            identity,caseId,input
+          );
+
+          if (check.status === 'not_found') {
+            return res.status(404).json({
+              error:'Case not found.'
+            });
+          }
+
+          if (check.status === 'full') {
+            return res.status(409).json({
+              error:'Case report limit reached.'
+            });
+          }
+
+          if (check.status === 'reused') {
+            return res.json({
+              report:check.entry.report,
+              reply:caseMediaReply(check.entry),
+              caseId,
+              reportId:check.entry.id,
+              retained:true
+            });
+          }
+        }
+
         evidenceNextAt = Date.now() + 15000;
         const modelName = process.env.ATHENA_EVIDENCE_MODEL || process.env.GEMINI_MODEL || "gemini-3.1-pro-preview";
         const result = await inspectEvidence(input, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY), modelName);
         console.log("[MultimodalEvidence] Provisional report completed", JSON.stringify({files:input.files.length, observations:result.report.observations.length, interpretations:result.report.interpretations.length}));
-        if (!res.destroyed) res.json(result);
+        if (caseId) {
+
+          try {
+
+            const saved = await saveCaseMedia(
+              identity,caseId,result.report
+            );
+
+            if (!res.destroyed) {
+              res.json({
+                report:saved.report,
+                reply:caseMediaReply(saved),
+                caseId,
+                reportId:saved.id,
+                retained:true
+              });
+            }
+
+          } catch {
+
+            console.warn('[CaseMedia] Archive write not confirmed');
+
+            if (!res.destroyed) {
+              res.json({
+                ...result,
+                retained:false,
+                reply:'Case storage not confirmed. You may save the report locally.\n'+result.reply
+              });
+            }
+          }
+
+        } else if (!res.destroyed) {
+          res.json(result);
+        }
       } catch {
         console.warn("[MultimodalEvidence] Inspection unavailable");
         if (!res.destroyed && !res.headersSent) res.status(503).json({error:"Evidence analysis unavailable; no findings were saved."});

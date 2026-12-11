@@ -34,7 +34,8 @@ test('invalid model response fails instead of returning fabricated findings',asy
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { timingSafeEqual } from 'node:crypto';
-function routeFixture({parseError, modelError}={}) {
+import { caseMediaRequest, caseMediaReply, makeCaseMediaEntry } from './caseMediaPolicy.js';
+function routeFixture({parseError, modelError, caseStatus, storageError}={}) {
   const source=readFileSync(new URL('../api/server.js',import.meta.url),'utf8');
   const start=source.indexOf('function registerClientRoutes(app)');
   const end=source.indexOf('export function startAthenaAPI()',start);
@@ -43,8 +44,22 @@ function routeFixture({parseError, modelError}={}) {
   let calls=0, writes=0;
   const routes=new Map();
   const app={get(){},post(path,...handlers){routes.set(path,handlers);}};
-  const sandbox={app,prepareEvidence,inspectEvidence,timingSafeEqual,Buffer,Date,console:{log(){},warn(){}},
-    process:{env:{ATHENA_DESKTOP_OWNER_ID:'123456789012345678',ATHENA_DESKTOP_DEVICE_KEY:key,GOOGLE_GENAI_API_KEY:'mock',ATHENA_EVIDENCE_MODEL:'mock'}},
+  const sandbox={app,prepareEvidence,inspectEvidence,caseMediaRequest,caseMediaReply,timingSafeEqual,Buffer,Date,console:{log(){},warn(){}},
+
+    preflightCaseMedia:async(owner,id)=>{
+      assert.equal(owner,'owner-id');
+      assert.equal(id,'a'.repeat(24));
+      return {status:caseStatus||'ready'};
+    },
+
+    saveCaseMedia:async(owner,id,report)=>{
+      assert.equal(owner,'owner-id');
+      assert.equal(id,'a'.repeat(24));
+      writes++;
+      if(storageError) throw Error('offline');
+      return makeCaseMediaEntry(report);
+    },
+    process:{env:{ATHENA_DESKTOP_OWNER_ID:'123456789012345678',ATHENA_DESKTOP_DEVICE_KEY:key,GOOGLE_GENAI_API_KEY:'mock',ATHENA_EVIDENCE_MODEL:'mock',ATHENA_PRIVATE_INVESTIGATIONS:'true'}},
     getAthenaUserIdForDiscordId:async()=> 'owner-id',
     firestore:{collection(){writes++;throw Error('Unexpected persistence');}},
     express:{json:()=> (req,res,cb)=>cb(parseError)},
@@ -63,3 +78,70 @@ test('route rejects incorrect owner device credential before analysis',async()=>
 test('route requires consent before model, never persists, and throttles repeat requests',async()=>{const r=routeFixture();assert.equal((await r.request({payload:{...body(),consent:false}})).code,400);assert.equal(r.counts().calls,0);const res=await r.request();assert.equal(res.code,200);assert.equal(res.data.report.status,'provisional_unreviewed');assert.equal(res.data.action,undefined);assert.deepEqual(r.counts(),{calls:1,writes:0});assert.equal((await r.request()).code,429);});
 test('route rejects incorrect content type and oversized parser body',async()=>{const r=routeFixture({parseError:{status:413}});assert.equal((await r.request({json:false})).code,415);assert.equal((await r.request()).code,413);assert.equal((await r.request()).code,413);assert.equal(r.counts().calls,0);});
 test('provider failure yields no report, no write and no second immediate call',async()=>{const r=routeFixture({modelError:true});const res=await r.request();assert.equal(res.code,503);assert.equal(res.data.report,undefined);assert.equal((await r.request()).code,429);assert.deepEqual(r.counts(),{calls:1,writes:0});});
+
+
+const casePayload = () => ({
+  ...body(),
+  caseId:'a'.repeat(24),
+  retainReport:true
+});
+
+test('case attachment checks ownership before model and persistence',async()=>{
+
+  const r=routeFixture({
+    caseStatus:'not_found'
+  });
+
+  assert.equal(
+    (await r.request({
+      payload:casePayload()
+    })).code,
+    404
+  );
+
+  assert.deepEqual(
+    r.counts(),
+    {calls:0,writes:0}
+  );
+});
+
+test('explicit case retention stores a provisional report only',async()=>{
+
+  const r=routeFixture();
+
+  const res=await r.request({
+    payload:casePayload()
+  });
+
+  assert.equal(res.code,200);
+  assert.equal(res.data.retained,true);
+
+  assert.equal(
+    res.data.report.status,
+    'provisional_unreviewed'
+  );
+
+  assert.deepEqual(
+    r.counts(),
+    {calls:1,writes:1}
+  );
+});
+
+test('failed archive write does not claim retention',async()=>{
+
+  const r=routeFixture({
+    storageError:true
+  });
+
+  const res=await r.request({
+    payload:casePayload()
+  });
+
+  assert.equal(res.code,200);
+  assert.equal(res.data.retained,false);
+
+  assert.match(
+    res.data.reply,
+    /storage not confirmed/
+  );
+});
