@@ -1,6 +1,7 @@
 
 import { createHash } from 'node:crypto';
 import { firestore } from '../firebase.js';
+import {retainSynthesis,historyCommand} from './caseHistoryPolicy.js';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { runCaseSynthesis, SYNTHESIS_PROMPT } from './caseSynthesisPolicy.js';
 import { compareCase, comparisonItems, liveRelations } from './caseComparisonPolicy.js';
@@ -143,6 +144,56 @@ export async function handleCaseMedia(
         );
       },
 
+      persist: async (id,revision,findings)=>{
+
+        const {c,archive}=refs(owner,id);
+
+        return firestore.runTransaction(async tx=>{
+
+          const cs=await tx.get(c);
+
+          const ms=await tx.get(archive);
+
+          if(!cs.exists) {
+            return {status:'stale'};
+          }
+
+          const data=ms.data()||{};
+
+          const result=retainSynthesis(
+            {
+              c:cs.data(),
+              entries:data.entries||[],
+              relations:data.relations||[]
+            },
+
+            data.synthesisHistory||[],
+
+            revision,
+            findings
+          );
+
+          if(result.status==='retained') {
+
+            tx.set(
+              archive,
+
+              {
+                synthesisHistory:
+                  result.history
+              },
+
+              {merge:true}
+            );
+          }
+
+          return {
+            status:result.status,
+            id:result.id
+          };
+        });
+      },
+
       generate: async input=>{
 
         const model=new GoogleGenerativeAI(
@@ -186,6 +237,39 @@ export async function handleCaseMedia(
 
     const entries =
       archiveSnap.data()?.entries || [];
+
+    if (['synthesis-history','synthesis-read','synthesis-review','synthesis-delete'].includes(command.action)) {
+
+      const data=archiveSnap.data()||{};
+
+      const result=historyCommand(
+
+        {
+          c:caseSnap.data(),
+          entries,
+          relations:data.relations||[]
+        },
+
+        data.synthesisHistory||[],
+
+        command
+      );
+
+      if(result.history) {
+
+        tx.set(
+          archive,
+
+          {
+            synthesisHistory:result.history
+          },
+
+          {merge:true}
+        );
+      }
+
+      return result.reply;
+    }
 
     if (['compare','items','relate','unlink'].includes(command.action)) {
 
@@ -241,6 +325,8 @@ export async function handleCaseMedia(
       tx.set(archive,{
         entries:remaining,
 
+        synthesisHistory:[],
+
         relations:liveRelations(
           comparisonItems(
             caseSnap.data(),
@@ -251,7 +337,7 @@ export async function handleCaseMedia(
 
       },{merge:true});
 
-      return `Report ${reportId} removed from this case archive. Local copies and provider retention are unaffected.`;
+      return `Report ${reportId} removed from this case archive; retained synthesis drafts also cleared. Local copies and provider retention are unaffected.`;
     }
 
     throw Error('Unsupported media command');

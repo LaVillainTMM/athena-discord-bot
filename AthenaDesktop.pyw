@@ -1565,10 +1565,28 @@ def send(event=None):
         re.match(r"^research\s+synthesize:", text, re.I)
     )
 
+    private_history = not image and bool(
+        re.match(r"^research\s+synthesis-(history|read|review|delete):", text, re.I)
+    )
+
+    if (synthesis_request or private_history) and voice_dispatching:
+
+        show("Enter private investigation commands manually.")
+
+        return
+
+    if private_history and re.match(r"^research\s+synthesis-delete:", text, re.I):
+
+        if not messagebox.askyesno(
+            "Delete private draft",
+            "Remove this retained draft and its review labels from the case archive?"
+        ):
+            return
+
     if synthesis_request:
 
         if not re.fullmatch(
-            r"research\s+synthesize:\s*[a-f0-9]{24}/send-to-gemini",
+            r"research\s+synthesize:\s*[a-f0-9]{24}/send-to-gemini(?:-and-retain)?",
             text
         ):
             show("Use research synthesize: CASE_ID/send-to-gemini")
@@ -1576,7 +1594,16 @@ def send(event=None):
 
         if not messagebox.askyesno(
             "Private case synthesis",
-            "Send the case topic, retained public excerpts, selected private model observations and related owner annotations to Google Gemini? Text can contain sensitive information. No original files are sent. Provider retention may apply. Only proceed if authorized. The draft is not stored in shared or case memory."
+            "Send the case topic, retained public excerpts, selected private model observations and related owner annotations to Google Gemini? Text can contain sensitive information. No original files are sent. Provider retention may apply. Only proceed if authorized. The draft is not stored in shared memory. A retained draft requires separate confirmation."
+        ):
+            return
+
+        if text.endswith("-and-retain") and not messagebox.askyesno(
+
+            "Retain private synthesis",
+
+            "Save the provisional findings, citations and review labels in the private Firebase archive? Sensitive text may be retained. This does not verify or share the findings."
+
         ):
             return
 
@@ -1646,7 +1673,7 @@ def send(event=None):
         if evidence_request:
             show("Athena evidence report:\n" + result["reply"])
             save_evidence_report(result["report"])
-        elif synthesis_request:
+        elif synthesis_request or private_history:
             show("Private synthesis:\n" + result["reply"])
         else:
             show("Athena: " + result["reply"])

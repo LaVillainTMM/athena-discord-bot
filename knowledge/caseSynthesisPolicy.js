@@ -312,7 +312,7 @@ export function validateSynthesis(input,raw) {
 // Restore source metadata locally rather than
 // requesting it from the reasoning model.
 
-export function formatSynthesis(snapshot,findings) {
+export function formatSynthesis(snapshot,findings,retained=false) {
 
   const sources=new Map(
     snapshot.selected.map(
@@ -362,7 +362,7 @@ export function formatSynthesis(snapshot,findings) {
       ? []
       : ['Insufficient grounded findings. Obtain and review additional evidence.']),
 
-    'Not saved to case or shared memory. Rerun with consent after evidence changes.'
+    retained ? 'Retained privately; not verified or shared.' : 'Not saved to case or shared memory. Rerun with consent after evidence changes.'
 
   ].join('\n\n');
 }
@@ -370,14 +370,20 @@ export function formatSynthesis(snapshot,findings) {
 // Consent, evidence integrity and revision checks.
 
 export async function runCaseSynthesis(
-  command,{load,generate}
+  command,{load,generate,persist}
 ) {
 
   if (
     command?.action!=='synthesize' ||
-    !/^[a-f0-9]{24}\/send-to-gemini$/.test(command.value)
+    !/^[a-f0-9]{24}\/send-to-gemini(?:-and-retain)?$/.test(command.value)
   ) {
     return 'Explicit Gemini processing consent required.';
+  }
+
+  const retain=command.value.endsWith('-and-retain');
+
+  if(retain&&typeof persist!=='function') {
+    return 'Private retention unavailable.';
   }
 
   const id=command.value.split('/')[0];
@@ -392,6 +398,7 @@ export async function runCaseSynthesis(
     return 'No retained evidence available for synthesis.';
   }
 
+  let persistenceAttempted=false;
   try {
 
     const raw=await generate(snapshot.input);
@@ -418,12 +425,40 @@ export async function runCaseSynthesis(
       return 'Case evidence changed during analysis. Draft discarded; rerun with consent.';
     }
 
+    if(retain) {
+
+      persistenceAttempted=true;
+
+      const saved=await persist(
+        id,
+        snapshot.revision,
+        findings
+      );
+
+      if(saved.status==='stale') {
+
+        return 'Case evidence changed during analysis. Draft discarded; rerun with consent.';
+      }
+
+      if(saved.status!=='retained') {
+
+        return 'Private retention not completed: '+saved.status+'. No new draft retained.';
+      }
+
+      return `Retained private draft: ${saved.id}\n`+
+        formatSynthesis(
+          snapshot,findings,true
+        );
+    }
+
     return formatSynthesis(
       snapshot,findings
     );
 
   } catch {
 
-    return 'Private synthesis unavailable or citation validation failed. No findings retained.';
+    return persistenceAttempted
+      ? 'Private retention not confirmed. Check synthesis history before retrying.'
+      : 'Private synthesis unavailable or citation validation failed. No findings retained.';
   }
 }

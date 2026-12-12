@@ -21,7 +21,7 @@ const hash = s =>
 export function parseResearchCommand(text) {
 
   const m =
-    /^research\s+(public|case|continue|analyze|evidence|report|remove-report|compare|items|relate|unlink|synthesize):\s*(.*)$/is
+    /^research\s+(public|case|continue|analyze|evidence|report|remove-report|compare|items|relate|unlink|synthesize|synthesis-history|synthesis-read|synthesis-review|synthesis-delete):\s*(.*)$/is
       .exec(text.trim());
 
   if (!m) return null;
@@ -42,8 +42,20 @@ export function parseResearchCommand(text) {
 
   } else if (action === 'synthesize') {
 
-    if (!/^[a-f0-9]{24}\/send-to-gemini$/.test(value)) {
+    if (!/^[a-f0-9]{24}\/send-to-gemini(?:-and-retain)?$/.test(value)) {
       throw Error('Explicit synthesis consent required');
+    }
+
+  } else if (action === 'synthesis-review') {
+
+    if(!/^[a-f0-9]{24}\/[a-f0-9]{24}\/[1-8]\/(needs_review|supported_for_review|disputed|rejected)$/.test(value)) {
+      throw Error('Invalid draft review');
+    }
+
+  } else if (['synthesis-read','synthesis-delete'].includes(action)) {
+
+    if(!/^[a-f0-9]{24}\/[a-f0-9]{24}$/.test(value)) {
+      throw Error('Invalid draft ID');
     }
 
   } else if (action === 'items') {
@@ -302,7 +314,11 @@ export function caseReport(c, status = 'saved') {
     `Reviewed analysis: research analyze: ${c.id}`,
     `Private media reports: research evidence: ${c.id}`,
     `Compare evidence: research compare: ${c.id}`,
-    `Optional Gemini processing of private evidence: research synthesize: ${c.id}/send-to-gemini`
+    `Optional Gemini processing of private evidence: research synthesize: ${c.id}/send-to-gemini`,
+
+    `Optional private retention: research synthesize: ${c.id}/send-to-gemini-and-retain`,
+
+    `Reasoning history: research synthesis-history: ${c.id}`
 
   ].join('\n');
 }
