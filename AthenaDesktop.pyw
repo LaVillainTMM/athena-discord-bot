@@ -77,6 +77,13 @@ def load_device_token():
             / 'Athena' / 'device.key'
         )
 
+        registered = p.with_name('registered-device.key')
+
+        use_registered = registered.exists()
+
+        if use_registered:
+            p = registered
+
         _, raw = win32crypt.CryptUnprotectData(
             p.read_bytes(),
             None,
@@ -92,7 +99,8 @@ def load_device_token():
         if (
             value['api'] == API
             and re.fullmatch(
-                r'athena_device_[0-9a-f]{64}',
+                (r'athena_registered_[0-9a-f]{24}\.[0-9a-f]{64}'
+                 if use_registered else r'athena_device_[0-9a-f]{64}'),
                 key
             )
         ):

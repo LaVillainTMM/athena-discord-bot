@@ -9,6 +9,7 @@ import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.js";
 import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.js";
 import { timingSafeEqual } from "node:crypto";
+import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId } from "../athenaUser.js";
@@ -72,7 +73,40 @@ function registerClientRoutes(app) {
 
     try {
 
+      if (token.startsWith("athena_registered_")) {
+
+        if (process.env.ATHENA_DEVICE_REGISTRY !== "true") {
+          return res.sendStatus(403);
+        }
+
+        const device = await authenticateRegisteredDevice(
+          token,
+          owner,
+          async id =>
+            (await firestore.collection(COLLECTION).doc(id).get()).data()
+        );
+
+        if (!device) return res.sendStatus(403);
+
+        const identity = await getAthenaUserIdForDiscordId(owner);
+
+        if (!identity) return res.sendStatus(409);
+
+        req.athenaClient = {
+          owner,
+          identity,
+          name:"Athena owner",
+          device
+        };
+
+        return next();
+      }
+
       if (token.startsWith("athena_device_")) {
+
+        if (process.env.ATHENA_REQUIRE_REGISTERED_DEVICE === "true") {
+          return res.sendStatus(403);
+        }
 
         const key =
           process.env.ATHENA_DESKTOP_DEVICE_KEY || "";
@@ -162,7 +196,8 @@ function registerClientRoutes(app) {
 
     res.json({
       name: req.athenaClient.name,
-      athenaUserId: req.athenaClient.identity
+      athenaUserId: req.athenaClient.identity,
+      device: req.athenaClient.device || null
     });
 
   });
@@ -171,6 +206,11 @@ function registerClientRoutes(app) {
   // No raw evidence, model observations or reports enter shared knowledge.
   let evidenceNextAt = 0;
   app.post("/api/client/evidence", auth, (req, res, next) => {
+
+    if (
+      req.athenaClient.device &&
+      !req.athenaClient.device.scopes.includes("owner_evidence")
+    ) return res.sendStatus(403);
     if (active || Date.now() < evidenceNextAt) return res.sendStatus(429);
     if (!req.is("application/json")) return res.sendStatus(415);
     active = true;
@@ -275,6 +315,13 @@ function registerClientRoutes(app) {
 
     async (req, res) => {
 
+      const device = req.athenaClient.device;
+
+      if (
+        device &&
+        !device.scopes.includes("owner_chat")
+      ) return res.sendStatus(403);
+
       const {
         text,
         image,
@@ -303,6 +350,11 @@ function registerClientRoutes(app) {
       const action = !image && desktopAction(text);
 
       if (action) {
+
+        if (
+          device &&
+          !device.scopes.includes("desktop_actions")
+        ) return res.sendStatus(403);
 
         return res.json(
           fullSystem === true
