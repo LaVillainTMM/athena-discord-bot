@@ -1,10 +1,11 @@
-import { researchFetch, runDueJob, HOUR } from "../lib/researchControl.js";
+import { researchFetch, runDirectWebJob, researchFailureCode } from "../lib/researchControl.js";
 import { buildEventResearchPlan } from "./eventEvidencePolicy.js";
 import {
   DISCOVERY_LIMITS,
   buildSourceCandidate,
   deduplicateSources,
-  directWebCandidates
+  directWebCandidates,
+  publicEvidenceURL
 } from "./sourceDiscoveryPolicy.js";
 
 const ALLOWED_HOSTS = new Set([
@@ -90,8 +91,9 @@ export async function fetchResearchJSON(url) {
   if (!response.ok) {
     await response.body?.cancel();
 
-    throw new Error(
-      `Research HTTP ${response.status}`
+    throw Object.assign(
+      new Error(`Research HTTP ${response.status}`),
+      {status:response.status}
     );
   }
 
@@ -380,7 +382,7 @@ export async function discoverResearchSources(
     const plan = buildEventResearchPlan(query);
     const primary = plan.find(p => p.dimension === "official_findings") || plan[1] || plan[0];
     try {
-      const result = await runDueJob("direct_web_discovery", HOUR, async () => ({
+      const result = await runDirectWebJob("interactive", async () => ({
         sources: await discoverDirectWebSources(primary?.query || query, Math.min(3, limit))
       }));
       sources.push(...(result.result?.sources || []));
@@ -399,7 +401,7 @@ export async function discoverResearchSources(
       console.warn(
         "[SourceDiscovery] Provider failed:",
         name,
-        error.message
+        researchFailureCode(error)
       );
     }
   }
@@ -441,5 +443,49 @@ export async function discoverDirectWebSources(query, limit = 5) {
   url.searchParams.set("q", validateQuery(query));
   url.searchParams.set("count", "10");
   url.searchParams.set("safesearch", "strict");
-  return directWebCandidates(await fetchResearchJSON(url), limit);
+  try {
+
+    const data = await fetchResearchJSON(url);
+
+    const raw = Array.isArray(data?.web?.results)
+      ? data.web.results.slice(0,20)
+      : [];
+
+    const sources = directWebCandidates(
+      data,limit
+    );
+
+    const policyEligible = raw.filter(r=>
+      publicEvidenceURL(r?.url) &&
+      typeof r.title === "string" &&
+      r.title.trim()
+    ).length;
+
+    console.log(
+      "[DirectWebDiscovery]",
+      JSON.stringify({
+
+        status:sources.length
+          ? "leads_found"
+          : "no_eligible_leads",
+
+        rawCount:raw.length,
+        policyEligible,
+        accepted:sources.length
+      })
+    );
+
+    return sources;
+
+  } catch(error) {
+
+    console.warn(
+      "[DirectWebDiscovery]",
+      JSON.stringify({
+        status:researchFailureCode(error)
+      })
+    );
+
+    throw error;
+  }
 }

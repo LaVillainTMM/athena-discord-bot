@@ -97,7 +97,7 @@ export function nextDimension(c) {
 
 export async function collectCase(
   c,
-  { discover, inspect, now = Date.now }
+  { discover, inspect, available = async urls => urls, now = Date.now }
 ) {
 
   const dimension = nextDimension(c);
@@ -150,11 +150,33 @@ export async function collectCase(
       reviewStatus: 'pending'
     }));
 
-  const links = chooseInspectionLinks(
+  const possible = chooseInspectionLinks(
     queue.filter(url => !mediaType(url)),
     c.snapshots,
     c.attempts,
-    2
+    12
+  );
+
+  let eligible = possible;
+
+  try {
+
+    const allowed =
+      new Set(await available(possible));
+
+    eligible = possible.filter(
+      url=>allowed.has(url)
+    );
+
+  } catch {
+
+    // Advisory only. The actual fetch still
+    // enforces the transactional source ledger.
+
+  }
+
+  const links = chooseInspectionLinks(
+    eligible,c.snapshots,c.attempts,2
   );
 
   const results = await Promise.allSettled(

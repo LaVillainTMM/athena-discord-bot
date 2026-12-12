@@ -4,8 +4,9 @@ import { firestore } from '../firebase.js';
 import { handleCaseMedia } from './caseMediaRepository.js';
 
 import {
-  runDueJob,
-  HOUR
+  runDirectWebJob,
+  researchFailureCode,
+  availableResearchURLs
 } from '../lib/researchControl.js';
 
 import {
@@ -189,12 +190,11 @@ export async function handlePrivateInvestigation(
 
   try {
 
-    // Preserve the existing global research budget
-    // and distributed execution lease.
+    // Use the reserved interactive research allowance
+    // and persistent execution lease.
 
-    result = await runDueJob(
-      'direct_web_discovery',
-      HOUR,
+    result = await runDirectWebJob(
+      'interactive',
 
       async () => {
 
@@ -203,6 +203,7 @@ export async function handlePrivateInvestigation(
           discover: q =>
             discoverDirectWebSources(q, 5),
 
+          available: availableResearchURLs,
           inspect: inspectPublicLink
 
         });
@@ -228,11 +229,11 @@ export async function handlePrivateInvestigation(
       }
     );
 
-  } catch {
+  } catch (error) {
 
     return caseReport(
       c,
-      'research unavailable; inspect provider or database configuration and retry'
+      'research unavailable: ' + researchFailureCode(error)
     );
   }
 
@@ -240,7 +241,7 @@ export async function handlePrivateInvestigation(
 
     return caseReport(
       c,
-      'shared research budget: ' + result.status
+      'reserved interactive research budget: ' + result.status
     );
   }
 

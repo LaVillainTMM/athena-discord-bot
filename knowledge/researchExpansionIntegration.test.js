@@ -31,6 +31,157 @@ async function harness(work) {
   await rm(dir,{recursive:true,force:true});
  }
 }
+test("direct search lanes reserve interactive capacity and limit retries",()=>harness(async({control,advance})=>{
+
+  const work=async()=>({ok:true});
+
+  assert.equal(
+    (await control.runDirectWebJob('background',work)).status,
+    'completed'
+  );
+
+  assert.equal(
+    (await control.runDirectWebJob('interactive',work)).status,
+    'completed'
+  );
+
+  advance(control.HOUR+1);
+
+  assert.equal(
+    (await control.runDirectWebJob('background',work)).status,
+    'recent'
+  );
+
+  assert.equal(
+    (await control.runDirectWebJob('interactive',work)).status,
+    'recent'
+  );
+
+  advance(control.HOUR);
+
+  await assert.rejects(
+    control.runDirectWebJob('interactive',async()=>{
+      throw Error('offline');
+    })
+  );
+
+  advance(control.HOUR+1);
+
+  assert.equal(
+    (await control.runDirectWebJob('interactive',work)).status,
+    'retry_wait'
+  );
+
+  assert.equal(
+    (await control.runDirectWebJob('background',work)).status,
+    'completed'
+  );
+}));
+
+test("provider cooldown spans different queries and preserves URL ledger",()=>harness(async({control,state,advance})=>{
+
+  let calls=0;
+
+  globalThis.fetch=async()=>{
+
+    calls++;
+
+    return new Response('slow down',{
+      status:429,
+      headers:{'Retry-After':'3600'}
+    });
+  };
+
+  const base=
+    'https://api.search.brave.com/res/v1/web/search?q=';
+
+  const first=await control.researchFetch(base+'a');
+
+  await first.body.cancel();
+
+  await assert.rejects(
+    control.researchFetch(base+'b'),
+    {code:'PROVIDER_COOLDOWN'}
+  );
+
+  assert.equal(calls,1);
+
+  assert.equal(
+    [...state.keys()].filter(k=>
+      k.startsWith('athena_research_url_attempts/')
+    ).length,
+    1
+  );
+
+  advance(control.HOUR+1);
+
+  globalThis.fetch=async()=>{
+
+    calls++;
+    return new Response('ok');
+  };
+
+  await control.researchFetch(base+'b');
+
+  assert.equal(calls,2);
+
+  await control.researchFetch(
+    'https://news.google.com/rss/search?q=a'
+  );
+
+  assert.equal(calls,3);
+}));
+
+test("provider diagnostics classify errors and gap quiet passes back off",()=>harness(async({control})=>{
+
+  const now=Date.now();
+
+  assert.equal(
+    control.providerBlockedUntil(429,'3600',now),
+    now+control.HOUR
+  );
+
+  assert.equal(
+    control.providerBlockedUntil(403,null,now),
+    now+control.DAY
+  );
+
+  assert.equal(
+    control.providerBlockedUntil(200,null,now),
+    0
+  );
+
+  assert.equal(
+    control.researchFailureCode({
+      status:429,
+      message:'secret'
+    }),
+    'http_429'
+  );
+
+  assert.equal(
+    control.researchFailureCode({
+      code:'secret'
+    }),
+    'unavailable'
+  );
+
+  assert.deepEqual(
+    control.gapRetryPlan(2,0,false),
+    {quietPasses:3,delay:3*control.DAY}
+  );
+
+  assert.deepEqual(
+    control.gapRetryPlan(3,1,false),
+    {quietPasses:0,delay:control.DAY}
+  );
+
+  assert.equal(
+    control.gapRetryPlan(3,0,true).delay,
+    control.HOUR
+  );
+}));
+
 const json=data=>new Response(JSON.stringify(data),{status:200,headers:{"Content-Type":"application/json"}});
 const paper={title:["Synthetic transport safety paper"],publisher:"Synthetic publisher",DOI:"10.1234/synthetic",published:{"date-parts":[[2024]]},type:"journal-article"};
 test("persistent source ledger enforces two attempts across normalized tracking URLs",()=>harness(async({control,load,advance})=>{
