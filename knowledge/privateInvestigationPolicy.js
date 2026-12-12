@@ -21,7 +21,7 @@ const hash = s =>
 export function parseResearchCommand(text) {
 
   const m =
-    /^research\s+(public|case|continue|analyze|evidence|report|remove-report|compare|items|relate|unlink):\s*(.*)$/is
+    /^research\s+(public|case|continue|analyze|evidence|report|remove-report|compare|items|relate|unlink|synthesize):\s*(.*)$/is
       .exec(text.trim());
 
   if (!m) return null;
@@ -38,6 +38,12 @@ export function parseResearchCommand(text) {
       !buildEventResearchPlan(value).length
     ) {
       throw Error('Invalid public topic');
+    }
+
+  } else if (action === 'synthesize') {
+
+    if (!/^[a-f0-9]{24}\/send-to-gemini$/.test(value)) {
+      throw Error('Explicit synthesis consent required');
     }
 
   } else if (action === 'items') {
@@ -295,7 +301,8 @@ export function caseReport(c, status = 'saved') {
 
     `Reviewed analysis: research analyze: ${c.id}`,
     `Private media reports: research evidence: ${c.id}`,
-    `Compare evidence: research compare: ${c.id}`
+    `Compare evidence: research compare: ${c.id}`,
+    `Optional Gemini processing of private evidence: research synthesize: ${c.id}/send-to-gemini`
 
   ].join('\n');
 }

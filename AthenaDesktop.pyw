@@ -1561,6 +1561,25 @@ def send(event=None):
         show("Local actions are ready. Configure the private device credential for cloud chat.")
         return
 
+    synthesis_request = not image and bool(
+        re.match(r"^research\s+synthesize:", text, re.I)
+    )
+
+    if synthesis_request:
+
+        if not re.fullmatch(
+            r"research\s+synthesize:\s*[a-f0-9]{24}/send-to-gemini",
+            text
+        ):
+            show("Use research synthesize: CASE_ID/send-to-gemini")
+            return
+
+        if not messagebox.askyesno(
+            "Private case synthesis",
+            "Send the case topic, retained public excerpts, selected private model observations and related owner annotations to Google Gemini? Text can contain sensitive information. No original files are sent. Provider retention may apply. Only proceed if authorized. The draft is not stored in shared or case memory."
+        ):
+            return
+
     if image and not messagebox.askyesno(
         "Upload evidence",
         "Send the selected files (including video audio, if present) to Athena and Google Gemini for cloud analysis? Only submit material you are authorized to share. No automatic shared-memory storage."
@@ -1627,6 +1646,8 @@ def send(event=None):
         if evidence_request:
             show("Athena evidence report:\n" + result["reply"])
             save_evidence_report(result["report"])
+        elif synthesis_request:
+            show("Private synthesis:\n" + result["reply"])
         else:
             show("Athena: " + result["reply"])
             visual_state("reply", result["reply"])

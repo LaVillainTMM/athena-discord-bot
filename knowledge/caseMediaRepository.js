@@ -1,6 +1,8 @@
 
 import { createHash } from 'node:crypto';
 import { firestore } from '../firebase.js';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { runCaseSynthesis, SYNTHESIS_PROMPT } from './caseSynthesisPolicy.js';
 import { compareCase, comparisonItems, liveRelations } from './caseComparisonPolicy.js';
 
 import {
@@ -102,6 +104,70 @@ export async function saveCaseMedia(
 export async function handleCaseMedia(
   owner,command
 ) {
+
+  if (command.action === 'synthesize') {
+
+    if (
+      process.env.ATHENA_CASE_SYNTHESIS !== 'true' ||
+      process.env.ATHENA_PRIVATE_INVESTIGATIONS !== 'true' ||
+      !process.env.GOOGLE_GENAI_API_KEY
+    ) {
+      return 'Private synthesis disabled or not configured.';
+    }
+
+    return runCaseSynthesis(command,{
+
+      load: async id=>{
+
+        const {c,archive}=refs(owner,id);
+
+        return firestore.runTransaction(
+          async tx=>{
+
+            const cs=await tx.get(c);
+
+            const ms=await tx.get(archive);
+
+            if (!cs.exists) return null;
+
+            return {
+              c:cs.data(),
+
+              entries:
+                ms.data()?.entries||[],
+
+              relations:
+                ms.data()?.relations||[]
+            };
+          }
+        );
+      },
+
+      generate: async input=>{
+
+        const model=new GoogleGenerativeAI(
+          process.env.GOOGLE_GENAI_API_KEY
+        ).getGenerativeModel({
+
+          model:'gemini-2.5-flash',
+
+          systemInstruction:SYNTHESIS_PROMPT,
+
+          generationConfig:{
+            responseMimeType:'application/json',
+            maxOutputTokens:4096
+          }
+
+        },{timeout:25000});
+
+        const result=await model.generateContent(
+          JSON.stringify(input)
+        );
+
+        return result.response.text();
+      }
+    });
+  }
 
   const [id,reportId] =
     command.value.split('/');
