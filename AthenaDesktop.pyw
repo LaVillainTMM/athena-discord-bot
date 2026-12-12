@@ -11,6 +11,7 @@ import threading
 import time
 import webbrowser
 import tkinter as tk
+from desktopPerception import PerceptionSession
 
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -526,6 +527,7 @@ def stop_control():
     global epoch
 
     epoch += 1
+    stop_perception()
     full.set(False)
     voice_stop()
     visual_state("idle")
@@ -544,7 +546,7 @@ def stop_control():
 def emergency_control_tick():
     # Check only the designated emergency shortcut.
     # No general keyboard logging or recording.
-    if full.get() and sys.platform == "win32":
+    if (full.get() or perception.active) and sys.platform == "win32":
         import ctypes
         pressed = ctypes.windll.user32.GetAsyncKeyState
 
@@ -2150,6 +2152,82 @@ def dictate():
     work(listen, insert, "listening")
 
 
+# LOCAL PERCEPTION - no cloud or disk writes
+
+perception = PerceptionSession()
+perception_panel = None
+perception_timer = None
+perception_label = None
+
+
+def stop_perception():
+    global perception_panel, perception_timer, perception_label
+    perception.stop()
+    if perception_timer is not None:
+        root.after_cancel(perception_timer)
+        perception_timer = None
+    panel, perception_panel = perception_panel, None
+    perception_label = None
+    if panel is not None:
+        panel.destroy()
+
+
+def perception_tick():
+    global perception_timer
+    perception_timer = None
+    panel = perception_panel
+    if panel is None:
+        perception.stop()
+        return
+    visible = bool(panel.winfo_viewable() and panel.state() == 'normal')
+    app = perception.poll(visible)
+    if not perception.active:
+        stop_perception()
+        return
+    remaining = max(0, int(perception.deadline - time.monotonic()))
+    perception_label.configure(text=(
+        'Foreground executable: ' + (app or 'Unavailable') +
+        '\nObserved transitions: ' + str(perception.changes) +
+        '\nSession remaining: ' + str(remaining) + ' s'
+    ))
+    perception_timer = root.after(1000, perception_tick)
+
+
+def start_perception():
+    global perception_panel, perception_label, perception_timer
+    if sys.platform != 'win32':
+        show('Desktop perception is available on Windows only.')
+        return
+    if perception.active:
+        return
+    if not messagebox.askyesno(
+        'Local desktop perception',
+        'Observe the foreground application executable name once per second '
+        'for up to 15 minutes? No window titles, screen pixels, typing, '
+        'files or network uploads. Close the indicator or press '
+        'Ctrl+Alt+Shift+F10 to stop. Only enable on your authorized desktop.'
+    ):
+        return
+    try:
+        perception_panel = tk.Toplevel(root)
+        perception_panel.title('Athena - LOCAL PERCEPTION ON')
+        perception_panel.attributes('-topmost', True)
+        perception_panel.resizable(False, False)
+        perception_panel.protocol('WM_DELETE_WINDOW', stop_perception)
+        perception_label = tk.Label(
+            perception_panel, text='Starting local observation...',
+            justify='left', wraplength=360, padx=12, pady=10
+        )
+        perception_label.pack()
+        tk.Button(perception_panel, text='STOP PERCEPTION',
+                  command=stop_perception).pack(pady=6)
+        perception.start()
+        perception_timer = root.after(500, perception_tick)
+    except Exception:
+        stop_perception()
+        show('Local perception could not start.')
+
+
 # APPLICATION CONTROLS
 
 
@@ -2200,7 +2278,9 @@ for label, fn in [
 
     ("Summon Athena", summon_visualizer),
 
-    ("Analyze Wallpaper", analyze_wallpaper)
+    ("Analyze Wallpaper", analyze_wallpaper),
+
+    ("Desktop Perception", start_perception)
 
 ]:
 
