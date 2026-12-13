@@ -15,6 +15,8 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
+from desktopEditing import material_spec, fingerprint, edit_copy
+from tkinter import simpledialog
 
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -689,7 +691,7 @@ def owner_action(text,action):
 
 # NONBLOCKING NETWORK REQUESTS
 
-def work(fn, done, activity="thinking"):
+def work(fn, done, activity="thinking", daemon=True):
 
     global busy
 
@@ -741,7 +743,7 @@ def work(fn, done, activity="thinking"):
 
     threading.Thread(
         target=runner,
-        daemon=True
+        daemon=daemon
     ).start()
 
     root.after(100, poll)
@@ -1639,6 +1641,15 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
             return
 
         show(format_plan(plan))
+        if plan['steps'] and messagebox.askyesno(
+            'Optional material correction',
+            'Visual planning produced provisional suggestions. '
+            'Start a separate manual material-edit selection for this saved project? '
+            'No model-generated instructions will be executed. '
+            'You must identify the object, slot, color and roughness yourself.',parent=root):
+            if current_task() and full.get():
+                edit_animation(project,stamp)
+                return
 
         voice_say(
             'Visual planning completed. '
@@ -1806,6 +1817,91 @@ def inspect_animation(goal='inspect animation'):
     root.after(250,check)
 
 
+
+def edit_animation(project=None, stamp=None):
+    global approving
+    if busy or approving or not full.get() or not oauth_token:
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation=epoch
+    session=oauth_token
+
+    def active():
+        return generation==epoch and oauth_token==session
+
+    approving=True
+    voice_cancel()
+    try:
+        if project is None:
+            project=filedialog.askopenfilename(
+                parent=root,title='Select saved trusted Blender project',
+                filetypes=[('Blender','*.blend')])
+        if not project or not active():
+            return
+        if stamp is not None and project_stamp(project)!=stamp:
+            show('Project changed. Inspect and plan again.')
+            return
+        name=simpledialog.askstring('Material edit','Exact mesh object name:',parent=root)
+        if name is None or not active(): return
+        slot=simpledialog.askinteger('Material edit','Material slot index (first = 0):',
+                                      minvalue=0,maxvalue=63,parent=root)
+        if slot is None or not active(): return
+        color=simpledialog.askstring('Material edit','Base Color (#RRGGBB):',parent=root)
+        if color is None or not active(): return
+        rough=simpledialog.askfloat('Material edit','Roughness (0 to 1):',
+                                     minvalue=0,maxvalue=1,parent=root)
+        if rough is None or not active(): return
+        spec=material_spec(name,slot,color,rough)
+        exe=find_blender()
+        if not exe:
+            show('Blender unavailable. No installation requested.')
+            return
+    except (OSError,ValueError) as e:
+        show('Edit input rejected: '+type(e).__name__)
+        return
+    finally:
+        approving=False
+
+    def prepared(approved):
+        global approving
+        if not active() or not full.get(): return
+        if stamp is not None and tuple(approved[:4])!=stamp:
+            show('Project changed. Inspect and plan again.')
+            return
+        approving=True
+        voice_cancel()
+        try:
+            allowed=messagebox.askyesno(
+                'Authorize exact Blender edit',
+                'Create a separate working copy in a new folder next to the saved project?\n\n'
+                'Source: '+approved[0]+'\nSHA-256: '+approved[-1]+
+                '\nBlender: '+exe+'\nObject: '+spec['name']+
+                '\nSlot: '+str(spec['slot'])+'\nColor: '+spec['color']+
+                '\nRoughness: '+str(spec['roughness'])+
+                '\n\nOnly these material properties will be edited. '
+                'No original overwrite, downloads or administrative changes. '
+                'External assets may still be needed. Use trusted files only.',parent=root)
+        finally:
+            approving=False
+        if not allowed or not active() or not full.get(): return
+
+        def execute():
+            verify_owner(API,request,device_token,session)
+            return edit_copy(exe,project,approved,spec,active)
+
+        def completed(result):
+            show('Working copy saved and reopened; requested shader values verified.\n'+
+                 result['path']+'\nMaterial: '+result['material']+
+                 '\nSHA-256: '+result['sha256']+
+                 '\nRender and review visually before further editing.')
+            voice_say('Material edit verified. Reopen Athena for the working copy location.')
+        work(execute,completed,'execute',daemon=False)
+
+    work(lambda: fingerprint(project,active),prepared)
+
+
 def search_assets(text):
     query=asset_query(text)
 
@@ -1842,7 +1938,9 @@ def device_command(text):
 
     action = None
 
-    if animation_request(text):
+    if s in ('edit animation material','edit blender material'):
+        action = edit_animation
+    elif animation_request(text):
         action = lambda: inspect_animation(text)
     elif asset_query(text):
         action = lambda: search_assets(text)
