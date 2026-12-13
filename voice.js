@@ -1159,6 +1159,10 @@ console.log(
        Athena should speak back. Fire-and-forget; failures must not block the
        voice loop. The callback receives everything it needs to reply in the
        same channel and to know who spoke. */
+    if (transcript && (!isCurrent() || !onTranscriptCallback)) {
+      console.log("[VoiceListen] Transcript not dispatched: stale session or missing handler");
+    }
+
     if (
   isCurrent() &&
   onTranscriptCallback &&

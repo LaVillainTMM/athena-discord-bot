@@ -57,6 +57,7 @@ import {
   startRealtimeStatus
 } from "./core/realtimeStatus.js";
 import { startAthenaAPI } from "./api/server.js";
+import { learningQuestion, recentLearning } from "./knowledge/recentLearning.js";
 import { loadActiveMemory, memoryBlock } from "./memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS, groundedSourceLinks } from "./knowledge/eventEvidencePolicy.js";
 import { buildLiveInvestigationBlock } from "./knowledge/investigationContext.js";
@@ -1013,6 +1014,11 @@ async function getAthenaResponse(
 ) {
   console.log(`[Athena] Processing message from ${athenaUserId}: "${content.substring(0, 50)}..."`);
 
+  if (learningQuestion(options.recallQuery || content)) {
+    if (options.isCurrent && !options.isCurrent()) return "";
+    return recentLearning(firestore,{voice:Boolean(options.voice)});
+  }
+
   const memoryScope = !guild && !channel && !options.voice && options.privateRecall === true
     ? { kind: "private_dm" }
     : guild?.id && channel?.id ? { kind: "shared", guildId: guild.id, channelId: channel.id } : null;
@@ -1548,6 +1554,12 @@ async function handleVoiceTranscript({
 }) {
   
   
+  console.log("[VoiceConversation] Transcript received", {
+    addressed:VOICE_NAME_RX.test(transcript),
+    learningQuestion:learningQuestion(transcript),
+    retained:process.env.ATHENA_RETAINED_VOICE_QUEUE === "true"
+  });
+
   if (
     process.env.ATHENA_RETAINED_VOICE_QUEUE === "true"
   ) {
@@ -1558,6 +1570,7 @@ async function handleVoiceTranscript({
       testMode &&
       !ADMIN_IDS.includes(userId)
     ) {
+      console.log("[RetainedConversation] Test-mode authorization rejected");
       return;
     }
 
@@ -1579,10 +1592,12 @@ async function handleVoiceTranscript({
     !isCurrent?.() ||
     !acceptTurn
   ) {
+    console.log("[VoiceConversation] Session or turn unavailable");
     return;
   }
 
   if (!channel.members.has(userId)) {
+    console.log("[VoiceConversation] Speaker no longer present");
     return;
   }
 
@@ -1703,7 +1718,10 @@ if (state.busy && !(sameRequester && directlyAddressed)) {
   // Only validated speech advances the turn.
   const currentTurn = acceptTurn();
 
-  if (!currentTurn) return;
+  if (!currentTurn) {
+    console.log("[VoiceConversation] Turn rejected");
+    return;
+  }
 
   state.recentInputs.set(inputKey, now);
 
@@ -1867,6 +1885,11 @@ async function generateRetainedVoiceResponse(
 
   if (!recipient || !isActive()) {
     return null;
+  }
+
+  if (learningQuestion(request.request)) {
+    const answer=await recentLearning(firestore,{voice:true});
+    return isActive()?answer:null;
   }
 
   const identity = await getAthenaUserIdForDiscordId(request.discordUserId);

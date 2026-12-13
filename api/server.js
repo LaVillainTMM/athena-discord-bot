@@ -19,6 +19,7 @@ import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
 import { personalFields, profileView, deviceView, enrollmentRecord, sameEnrollment } from "./desktopProfilePolicy.js";
 import { accountHistory } from "./accountHistoryPolicy.js";
+import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
@@ -754,6 +755,12 @@ function registerClientRoutes(app) {
       try {
 
         const { owner, identity } = req.athenaClient;
+
+        if (!image && learningQuestion(text)) {
+          return res.json({
+            reply:await recentLearning(firestore)
+          });
+        }
 
         if (!image && /^research\s+verify\s+recall:/i.test(text.trim())) {
 
