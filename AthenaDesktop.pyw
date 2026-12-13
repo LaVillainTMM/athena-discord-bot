@@ -12,6 +12,8 @@ import time
 import webbrowser
 import tkinter as tk
 from desktopPerception import PerceptionSession
+from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
+from desktopTaskPolicy import project_inventory, animation_request, asset_query
 
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -115,13 +117,17 @@ def load_device_token():
 
 # ATHENA DESKTOP INTERFACE
 
+instance_handles = single_instance()
 root = tk.Tk()
 
 root.title("Athena AI")
 root.geometry("820x560")
 root.configure(bg="#101827")
 
-token = load_device_token()
+device_token = load_device_token()
+token = device_token
+oauth_token = None
+approving = False
 epoch = 0
 busy = False
 image = None
@@ -507,7 +513,7 @@ def visual_local_command(text):
             summon_visualizer,
 
         'look at my wallpaper':
-            analyze_wallpaper
+            lambda: owner_action(text,analyze_wallpaper)
     }
 
     if s not in commands:
@@ -558,35 +564,126 @@ def emergency_control_tick():
     root.after(80, emergency_control_tick)
 
 
+def login():
+    global oauth_token
+    if busy:
+        return
+
+    if not device_token or not device_token.startswith('athena_registered_'):
+        show('Activate your Stage 2AH.1 registered device before Discord login.')
+        return
+
+    oauth_token = None
+
+    def done(value):
+        global oauth_token
+        oauth_token = value
+        show('Discord owner login verified for this session.')
+
+    work(
+        lambda: discord_login(API,request,device_token),
+        done
+    )
+
+
 def mode():
-
-    global epoch
-
-    if not full.get():
-        stop_control()
+    if full.get() or busy:
         return
 
-    if not messagebox.askyesno(
-        "Full System",
-        "Allow this session to launch installed apps, capture pictures locally, "
-        "request window closure, and create Blender projects? "
-        "Closing windows and webcam selection require confirmation. Wallpaper upload requires approval. "
-        "The chat will hide. Press Ctrl+Alt+Shift+F10 to stop control and restore it."
-    ):
-        full.set(False)
+    if sys.platform != 'win32':
+        show('Full System is available on Windows only.')
         return
 
-    epoch += 1
-    status.set("Full System active")
-    global last_wallpaper
-    last_wallpaper = None
-    visual_state("wave", "Full System active")
-    root.title("Athena AI - FULL SYSTEM ACTIVE")
+    if sys.platform == 'win32':
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            show('Restart Athena normally, without Run as administrator.')
+            return
 
-    if sys.platform == "win32":
-        root.withdraw()
-    else:
-        root.iconify()
+    if entry.get().strip():
+        show('Send or clear the current chat input before entering Full System.')
+        return
+
+    if not oauth_token:
+        show('Sign in with Discord before entering Full System.')
+        return
+
+    generation = epoch
+
+    def ready(_):
+        if not messagebox.askyesno(
+            'Full System',
+            'Enable local microphone commands and owner-approved device tasks? '
+            'Voice is not identity verification. Each local operation needs approval. '
+            'No installation or administrative authority is granted. '
+            'Say Athena, Exit the System or reopen Athena. '
+            'Emergency: Ctrl+Alt+Shift+F10.'
+        ):
+            return
+
+        global epoch,last_wallpaper
+
+        if generation != epoch or not oauth_token:
+            return
+
+        epoch += 1
+        full.set(True)
+        voice_enabled.set(True)
+        last_wallpaper = None
+
+        status.set('Full System active')
+        visual_state('wave','Full System active')
+        root.title('Athena AI - FULL SYSTEM ACTIVE')
+
+        root.withdraw() if sys.platform == 'win32' else root.iconify()
+
+    work(
+        lambda: verify_owner(API,request,device_token,oauth_token),
+        ready
+    )
+
+
+def owner_action(text,action):
+    if not full.get() or not oauth_token:
+        show('Sign in and enter Full System before device operations.')
+        return
+
+    generation = epoch
+
+    global approving
+
+    if approving:
+        return
+
+    approving=True
+    voice_cancel()
+
+    try:
+        allowed=messagebox.askyesno(
+            'Authorize local task',
+            'Execute this requested local operation?\n\n'+text[:500]+
+            '\n\nNo downloads, installs or administrative changes are authorized.'
+        )
+    finally:
+        approving=False
+
+    if not allowed:
+        return
+
+    if not full.get() or generation != epoch:
+        return
+
+    def ready(_):
+        if full.get() and generation == epoch:
+            try:
+                action()
+            except Exception as e:
+                show('Local operation failed: '+type(e).__name__)
+
+    work(
+        lambda: verify_owner(API,request,device_token,oauth_token),
+        ready
+    )
 
 
 # NONBLOCKING NETWORK REQUESTS
@@ -705,7 +802,7 @@ def choose_image():
         show("Evidence selection failed: " + (str(e) if isinstance(e, ValueError) else type(e).__name__))
         return
     image = {"files": files}
-    show(f"{len(files)} evidence file(s) selected. Enter a question and press Send. "
+    show(f"{len(files)} evidence file(s) selected. Enter a question and press Enter. "
          "For MP4 use short clips; the model may miss brief events.")
 
 
@@ -1006,6 +1103,18 @@ def start_application(result):
         return
 
     kind, value, name = result
+    generation = epoch
+
+    if kind != 'error':
+        if not messagebox.askyesno(
+            'Confirm application',
+            'Launch '+str(name)+'?\nTarget: '+str(value)+
+            '\nNo elevation or installer execution is authorized.'
+        ):
+            return
+
+        if generation != epoch or not full.get():
+            return
 
     try:
 
@@ -1433,6 +1542,150 @@ def create_blender_project(kind):
     root.after(250, check)
 
 
+def inspect_animation():
+    global process
+
+    if process is not None and process.poll() is None:
+        show('A Blender operation is already running.')
+        return
+
+    generation=epoch
+
+    project=filedialog.askopenfilename(
+        title='Select trusted Blender project',
+        filetypes=[('Blender','*.blend')]
+    )
+
+    if not project or generation!=epoch or not full.get():
+        return
+
+    reference=filedialog.askopenfilename(
+        title='Select original design reference',
+        filetypes=[('Images','*.png *.jpg *.jpeg *.webp')]
+    )
+
+    if not reference or generation!=epoch or not full.get():
+        return
+
+    inventory=project_inventory(project,reference)
+    exe=find_blender()
+
+    if not exe:
+        show('Blender not found. No software will be downloaded or installed.')
+        return
+
+    if not messagebox.askyesno(
+        'Inspect project',
+        'Inspect the selected trusted Blender file and nearby asset filenames? '
+        'Blender scripts in the project are disabled. '
+        'The original is not edited. '
+        'The reference is identified locally; visual matching is not yet implemented.'
+    ):
+        return
+
+    if generation!=epoch or not full.get():
+        return
+
+    folder=tempfile.TemporaryDirectory(prefix='Athena-inspect-')
+    output=Path(folder.name)/'report.json'
+
+    env=dict(
+        os.environ,
+        ATHENA_INSPECT_REPORT=str(output)
+    )
+
+    try:
+        process=subprocess.Popen([
+            exe,
+            '--background',
+            '--factory-startup',
+            '--disable-autoexec',
+            str(Path(project).resolve()),
+            '--python-exit-code','1',
+            '--python',
+            str(Path(__file__).resolve().parent/'scripts'/'inspectBlend.py')
+        ],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+
+    except BaseException:
+        folder.cleanup()
+        raise
+
+    p=process
+    deadline=time.monotonic()+120
+
+    def check():
+        if (
+            generation!=epoch
+            or not full.get()
+            or time.monotonic()>=deadline
+        ):
+            if p.poll() is None:
+                p.terminate()
+                root.after(250,check)
+                return
+
+            folder.cleanup()
+            return
+
+        if p.poll() is None:
+            root.after(250,check)
+            return
+
+        try:
+            if (
+                p.returncode!=0
+                or not output.is_file()
+                or output.stat().st_size>64000
+            ):
+                show('Blender inspection unsuccessful. No project changes requested.')
+                return
+
+            report=json.loads(output.read_text(encoding='utf-8'))
+
+            show(
+                'Local Blender inventory (not a visual comparison):\n'
+                +json.dumps(inventory,ensure_ascii=False,indent=2)
+                +'\nScene metadata:\n'
+                +json.dumps(report,ensure_ascii=False,indent=2)
+                +'\nNext: compare reference visually, identify missing assets, then approve a separate editing plan.'
+            )
+
+            voice_say(
+                'Project inspection completed. '
+                'Reopen Athena to read the local report.'
+            )
+
+        finally:
+            folder.cleanup()
+
+    root.after(250,check)
+
+
+def search_assets(text):
+    query=asset_query(text)
+
+    if not query or len(query)>200:
+        show('Enter research asset: followed by a public search query.')
+        return
+
+    if not messagebox.askyesno(
+        'Public web search',
+        'Send this exact query to Google using the default browser?\n'
+        +query+
+        '\nNo files will be uploaded or downloaded by Athena.'
+    ):
+        return
+
+    if full.get():
+        if not webbrowser.open(
+            'https://www.google.com/search?'+urlencode({'q':query})
+        ):
+            show('No default browser available.')
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -1440,14 +1693,18 @@ def device_command(text):
     import re
 
     s = re.sub(
-        r'^athena\s+',
+        r'^(?:hey\s+)?athena\s+',
         '',
         command_key(text)
     )
 
     action = None
 
-    if s in (
+    if animation_request(text):
+        action = inspect_animation
+    elif asset_query(text):
+        action = lambda: search_assets(text)
+    elif s in (
 
         'close all windows',
         'close all applications',
@@ -1528,17 +1785,7 @@ def device_command(text):
 
         return True
 
-    try:
-
-        action()
-
-    except Exception as e:
-
-        show(
-            'Athena: Local action failed: '
-            + type(e).__name__
-        )
-
+    owner_action(text, action)
     return True
 
 
@@ -1552,6 +1799,53 @@ def send(event=None):
         voice_cancel()
 
     text = entry.get().strip()
+
+    if exit_requested(text):
+        entry.delete(0,'end')
+        stop_control()
+        return
+
+    key=command_key(text)
+
+    if key.startswith('hey athena '): key=key[4:]
+    if key.startswith('athena '): key=key[7:]
+
+    if key == 'logout':
+        global oauth_token
+        oauth_token=None
+        stop_control()
+        entry.delete(0,'end')
+        return
+
+    if not busy:
+
+        if voice_dispatching and key in (
+            'logout','attach evidence','dictate',
+            'full system','desktop perception'
+        ):
+            show('Use the local chat for this operation.')
+            entry.delete(0,'end')
+            return
+
+        shortcuts={
+            'attach evidence':choose_image,
+            'clear evidence':clear_image,
+            'dictate':dictate,
+            'activate visualizer':activate_visualizer,
+            'hide visualizer':hide_visualizer,
+            'summon athena':summon_visualizer,
+            'analyze wallpaper':lambda: owner_action(text,analyze_wallpaper),
+            'desktop perception':start_perception,
+            'stop perception':stop_perception,
+            'enable hands free voice':lambda: (voice_enabled.set(True),voice_toggle()),
+            'disable hands free voice':voice_stop,
+            'full system':mode
+        }
+
+        if key in shortcuts:
+            entry.delete(0,'end')
+            shortcuts[key]()
+            return
 
     if not image and visual_local_command(text):
 
@@ -1726,7 +2020,7 @@ try {
 
     $g.Culture = $r.RecognizerInfo.Culture
 
-    $g.Append('Athena')
+    $g.Append((New-Object System.Speech.Recognition.Choices -ArgumentList (,[string[]]@('Athena','Hey Athena'))))
     $g.AppendDictation()
 
     $r.LoadGrammar(
@@ -1926,6 +2220,11 @@ def voice_dispatch(text):
 
     key = command_key(text)
 
+    if voice_enabled.get() and exit_requested(text):
+        stop_control()
+        entry.delete(0,'end')
+        return
+
     if (
         not voice_enabled.get()
         or busy
@@ -1936,6 +2235,7 @@ def voice_dispatch(text):
 
         return
 
+    if key.startswith('hey athena '): key=key[4:]
     if not key.startswith('athena ') or len(key) <= 7:
 
         return
@@ -2015,7 +2315,8 @@ def voice_tick():
 
                 elif voice_kind == 'listen' and (
 
-                    busy
+                    (busy and not full.get())
+                    or approving
                     or voice_dispatching
                     or voice_pending
                     or not voice_enabled.get()
@@ -2071,7 +2372,8 @@ def voice_tick():
         if (
 
             not voice_enabled.get()
-            or busy
+            or (busy and not full.get())
+            or approving
             or voice_dispatching
             or root.grab_current()
             or now < voice_next
@@ -2086,7 +2388,7 @@ def voice_tick():
 
             voice_start('speak', text)
 
-        elif image is None and not entry.get().strip():
+        elif full.get() or (image is None and not entry.get().strip()):
 
             voice_start('listen')
 
@@ -2147,7 +2449,7 @@ def dictate():
         if command_key(text).startswith('athena '):
             send()
         else:
-            show("Review the transcription, then press Send.")
+            show("Review the transcription, then press Enter.")
 
     work(listen, insert, "listening")
 
@@ -2230,78 +2532,31 @@ def start_perception():
 
 # APPLICATION CONTROLS
 
-
-tk.Checkbutton(
+tk.Button(
     bar,
-    text="Full System",
-    variable=full,
-    command=mode
-).pack(side="left")
-
+    text='Login with Discord',
+    command=login
+).pack(side='left')
 
 tk.Button(
     bar,
-    text="STOP CONTROL",
-    command=stop_control
-).pack(side="right")
+    text='Full System',
+    command=mode
+).pack(side='right')
 
 
-for label, fn in [
+def instance_tick():
+    if restore_requested(instance_handles):
+        stop_control()
+        root.lift()
 
-    ("Send", send),
-    ("Dictate", dictate),
-    ("Attach evidence", choose_image),
-    ("Clear evidence", clear_image)
-
-]:
-
-    tk.Button(
-        controls,
-        text=label,
-        command=fn
-    ).pack(side="left")
+    root.after(250,instance_tick)
 
 
-visual_controls = tk.Frame(root)
-
-visual_controls.pack(
-    fill="x",
-    padx=10,
-    pady=5
-)
-
-for label, fn in [
-
-    ("Activate Visualizer", activate_visualizer),
-
-    ("Hide Visualizer", hide_visualizer),
-
-    ("Summon Athena", summon_visualizer),
-
-    ("Analyze Wallpaper", analyze_wallpaper),
-
-    ("Desktop Perception", start_perception)
-
-]:
-
-    tk.Button(
-        visual_controls,
-        text=label,
-        command=fn
-    ).pack(side="left")
-
-
-tk.Checkbutton(
-    bar,
-    text="Hands-free voice",
-    variable=voice_enabled,
-    command=voice_toggle
-).pack(side="left")
-
+root.after(250,instance_tick)
 root.after(200, voice_tick)
 root.after(80, emergency_control_tick)
 root.after(6000, wallpaper_watch)
-root.after(300, lambda: activate_visualizer(False))
 
 entry.bind("<Return>", send)
 

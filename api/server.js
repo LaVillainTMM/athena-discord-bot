@@ -202,6 +202,115 @@ function registerClientRoutes(app) {
 
   });
 
+  // Registered desktop only; Discord OAuth with PKCE.
+  const loginRedirect = "http://127.0.0.1:8765/callback";
+  let loginActive = false;
+  let loginNextAt = 0;
+
+  const desktopLogin = (req) =>
+    req.athenaClient.device?.platform === "windows" &&
+    req.athenaClient.device?.profile === "desktop" &&
+    /^\d{17,20}$/.test(process.env.ATHENA_DESKTOP_CLIENT_ID || "") &&
+    Boolean(process.env.ATHENA_DESKTOP_CLIENT_SECRET);
+
+  app.get("/api/client/login-config", auth, (req,res) => {
+
+    if (!desktopLogin(req)) return res.sendStatus(403);
+
+    return res.json({
+      clientId:process.env.ATHENA_DESKTOP_CLIENT_ID,
+      redirect:loginRedirect
+    });
+  });
+
+  app.post("/api/client/login-exchange", auth,
+    express.json({limit:"4kb",inflate:false}),
+    async (req,res) => {
+
+      if (!desktopLogin(req)) return res.sendStatus(403);
+
+      const {code,verifier} = req.body || {};
+
+      if (
+        typeof code !== "string" ||
+        !/^[A-Za-z0-9._-]{10,512}$/.test(code) ||
+        typeof verifier !== "string" ||
+        !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)
+      ) return res.sendStatus(400);
+
+      if (loginActive || Date.now() < loginNextAt) {
+        return res.sendStatus(429);
+      }
+
+      loginActive=true;
+      loginNextAt=Date.now()+3000;
+
+      try {
+
+        const response=await fetch(
+          "https://discord.com/api/v10/oauth2/token",{
+            method:"POST",
+            redirect:"error",
+            signal:AbortSignal.timeout(10000),
+            headers:{
+              "Content-Type":"application/x-www-form-urlencoded"
+            },
+            body:new URLSearchParams({
+              client_id:process.env.ATHENA_DESKTOP_CLIENT_ID,
+              client_secret:process.env.ATHENA_DESKTOP_CLIENT_SECRET,
+              grant_type:"authorization_code",
+              code,
+              code_verifier:verifier,
+              redirect_uri:loginRedirect
+            })
+          }
+        );
+
+        if (!response.ok) return res.sendStatus(401);
+
+        const data=await response.json();
+
+        if (
+          typeof data.access_token!=="string" ||
+          !/^[A-Za-z0-9._-]{10,512}$/.test(data.access_token)
+        ) return res.sendStatus(401);
+
+        const check=await fetch(
+          "https://discord.com/api/v10/oauth2/@me",{
+            headers:{
+              Authorization:`Bearer ${data.access_token}`
+            },
+            redirect:"error",
+            signal:AbortSignal.timeout(8000)
+          }
+        );
+
+        if (!check.ok) return res.sendStatus(401);
+
+        const info=await check.json();
+
+        if (
+          info.application?.id!==process.env.ATHENA_DESKTOP_CLIENT_ID ||
+          info.user?.id!==req.athenaClient.owner ||
+          !info.scopes?.includes("identify") ||
+          !(Date.parse(info.expires)>Date.now())
+        ) return res.sendStatus(403);
+
+        return res.json({
+          accessToken:data.access_token
+        });
+
+      } catch {
+
+        return res.sendStatus(503);
+
+      } finally {
+
+        loginActive=false;
+
+      }
+  });
+
   // Owner-authenticated, explicitly consented evidence inspection.
   // No raw evidence, model observations or reports enter shared knowledge.
   let evidenceNextAt = 0;
