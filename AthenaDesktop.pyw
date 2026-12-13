@@ -16,6 +16,7 @@ from desktopSession import single_instance, restore_requested, discord_login, ve
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
+from desktopExperience import receipt, reviewed, store_for, advice
 from desktopResources import resource_query, public_topic, suggested_topic, resource_call, format_resources, allowed_url
 from tkinter import simpledialog
 from desktopSoftware import (software_command,software_candidate,recommendation,
@@ -133,6 +134,7 @@ root.configure(bg="#101827")
 device_token = load_device_token()
 token = device_token
 oauth_token = None
+last_task = None
 approving = False
 epoch = 0
 busy = False
@@ -536,9 +538,10 @@ def visual_local_command(text):
 
 def stop_control():
 
-    global epoch
+    global epoch,last_task
 
     epoch += 1
+    last_task=None
     stop_perception()
     full.set(False)
     voice_stop()
@@ -1846,7 +1849,7 @@ def inspect_animation(goal='inspect animation'):
 
 
 def edit_animation(project=None, stamp=None):
-    global approving
+    global approving,last_task
     if busy or approving or not full.get() or not oauth_token:
         return
     if process is not None and process.poll() is None:
@@ -1891,8 +1894,9 @@ def edit_animation(project=None, stamp=None):
     finally:
         approving=False
 
-    def prepared(approved):
-        global approving
+    def prepared(preflight):
+        global approving,last_task
+        approved,lesson_note=preflight
         if not active() or not full.get(): return
         if stamp is not None and tuple(approved[:4])!=stamp:
             show('Project changed. Inspect and plan again.')
@@ -1903,7 +1907,7 @@ def edit_animation(project=None, stamp=None):
             allowed=messagebox.askyesno(
                 'Authorize exact Blender edit',
                 'Create a separate working copy in a new folder next to the saved project?\n\n'
-                'Source: '+approved[0]+'\nSHA-256: '+approved[-1]+
+                +lesson_note+'\n\nSource: '+approved[0]+'\nSHA-256: '+approved[-1]+
                 '\nBlender: '+exe+'\nObject: '+spec['name']+
                 '\nSlot: '+str(spec['slot'])+'\nColor: '+spec['color']+
                 '\nRoughness: '+str(spec['roughness'])+
@@ -1914,19 +1918,46 @@ def edit_animation(project=None, stamp=None):
             approving=False
         if not allowed or not active() or not full.get(): return
 
-        def execute():
-            verify_owner(API,request,device_token,session)
-            return edit_copy(exe,project,approved,spec,active)
+        last_task=None
 
-        def completed(result):
+        def execute():
+            owner=verify_owner(API,request,device_token,session)
+            try:
+                result=edit_copy(exe,project,approved,spec,active)
+                return owner,receipt(result),result
+            except PermissionError:
+                raise
+            except (ValueError,OSError,RuntimeError) as e:
+                if not active(): raise PermissionError('Task canceled')
+                return owner,receipt(error=e),None
+
+        def completed(value):
+            global last_task
+            owner,r,result=value
+            last_task=(generation,session,owner,r)
+            if result is None:
+                detail='Material operation failed: '+r['reason']+'. No automatic retry. Say Athena, Review last task to retain a failure lesson.'
+                show(detail)
+                resource_dialog(messagebox.showinfo,'Material operation',detail)
+                return
             show('Working copy saved and reopened; requested shader values verified.\n'+
                  result['path']+'\nMaterial: '+result['material']+
                  '\nSHA-256: '+result['sha256']+
-                 '\nRender and review visually before further editing.')
-            voice_say('Material edit verified. Reopen Athena for the working copy location.')
+                 '\nRender and review visually before further editing. Say Review last task to retain a private lesson before exiting Full System.')
+            resource_dialog(messagebox.showinfo,'Material operation verified',
+                'Working copy: '+result['path']+'\nVisually inspect it yourself, then say Athena, Review last task before exiting Full System.')
         work(execute,completed,'execute',daemon=False)
 
-    work(lambda: fingerprint(project,active),prepared)
+    def preflight():
+        owner=verify_owner(API,request,device_token,session)
+        approved=fingerprint(project,active)
+        try:
+            note=advice(store_for(API,owner,device_token).load())
+        except Exception:
+            note='Private lessons unavailable; no advice retrieved.'
+        return approved,note
+
+    work(preflight,prepared)
 
 
 def resource_dialog(fn,*args,**kwargs):
@@ -1941,6 +1972,143 @@ def resource_dialog(fn,*args,**kwargs):
 
     finally:
         approving=False
+
+
+def experience_task(action):
+    if busy or approving or not full.get() or not oauth_token: return
+    generation,session=epoch,oauth_token
+    pending_task=last_task
+
+    def active():
+        return generation==epoch and oauth_token==session
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+        return verify_owner(API,request,device_token,session)
+
+    def show_info(text):
+        show(text)
+        resource_dialog(messagebox.showinfo,'Private task lessons',text)
+
+    if action=='review last task':
+
+        if not pending_task or pending_task[:2]!=(generation,session):
+            show_info('No completed material operation in this Full System session.')
+            return
+
+        _,_,owner,r=pending_task
+
+        if r['outcome']=='properties_verified':
+
+            choice=resource_dialog(
+                simpledialog.askinteger,
+                'Review material result',
+
+                'Working copy: '+r['path']+'\nProperties verified; visual similarity not verified.\n'
+                'Choose 1 only if you have visually reviewed the result.\n'
+                '1 = visually accepted; 2 = needs revision; 3 = not reviewed; 0 = cancel.',
+
+                minvalue=0,maxvalue=3
+            )
+
+            if not choice or not valid(): return
+
+            review=('visually_accepted','needs_revision','not_reviewed')[choice-1]
+
+        else:
+            review='failure_acknowledged'
+
+        if not resource_dialog(
+            messagebox.askyesno,
+
+            'Retain private operational lesson',
+
+            'Save this outcome locally in Windows encrypted storage?\nOutcome: '+r['outcome']+
+            '\nReview: '+review+'\n'+(r.get('sha256') or r.get('reason',''))+
+            '\nNo file paths, object names, credentials or images are retained. No cloud upload. '
+            'The lesson may inform later material-edit advice; it grants no permissions.'
+        ):
+            return
+
+        if not valid(): return
+
+        def save():
+
+            if auth()!=owner:
+                raise PermissionError('Owner changed')
+
+            entry=reviewed(r,review,active)
+
+            if auth()!=owner:
+                raise PermissionError('Owner changed')
+
+            return store_for(API,owner,device_token).remember(entry,active)
+
+        work(save,show_info,daemon=False)
+        return
+
+    def load():
+
+        owner=auth()
+
+        if not active():
+            raise PermissionError('Task canceled')
+
+        return owner,store_for(API,owner,device_token).load()
+
+    def loaded(value):
+
+        owner,data=value
+
+        if not valid(): return
+
+        details=advice(data)+'\n'+'\n'.join(
+            f"{i}. {e['id']} | {e['outcome']} | {e['review']}"+
+            (' | '+e['reason'] if 'reason' in e else '')
+            for i,e in enumerate(data,1)
+        )
+
+        if action=='task lessons' or not data:
+            show_info(details)
+            return
+
+        n=resource_dialog(
+            simpledialog.askinteger,
+
+            'Forget a private lesson',
+
+            details+'\nSelect lesson number (0 cancels).',
+
+            minvalue=0,maxvalue=len(data)
+        )
+
+        if not n or not valid(): return
+
+        id=data[n-1]['id']
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Confirm deletion',
+            'Remove lesson '+id+' from the local active archive?'
+        ):
+            return
+
+        if not valid(): return
+
+        def remove():
+
+            if auth()!=owner:
+                raise PermissionError('Owner changed')
+
+            store_for(API,owner,device_token).forget(id,active)
+
+            return 'Lesson removed from active archive; backups unaffected.'
+
+        work(remove,show_info,daemon=False)
+
+    work(load,loaded)
 
 
 def research_resources(query):
@@ -2248,7 +2416,9 @@ def device_command(text):
 
     action = None
 
-    if s in ('edit animation material','edit blender material'):
+    if s in ('review last task','task lessons','forget task lesson'):
+        action = lambda: experience_task(s)
+    elif s in ('edit animation material','edit blender material'):
         action = edit_animation
     elif animation_request(text):
         action = lambda: inspect_animation(text)
