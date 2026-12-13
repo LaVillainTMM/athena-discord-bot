@@ -11,7 +11,8 @@ import {
 const ALLOWED_HOSTS = new Set([
   "api.crossref.org",
   "eutils.ncbi.nlm.nih.gov",
-  "api.search.brave.com"
+  "api.search.brave.com",
+  "api.nhtsa.gov"
 ]);
 
 function validateQuery(value) {
@@ -61,6 +62,12 @@ export async function fetchResearchJSON(url) {
     throw new Error(
       "Research endpoint not permitted"
     );
+  }
+
+  if (target.hostname === "api.nhtsa.gov" &&
+      (target.pathname !== "/recalls/campaignNumber" ||
+       !/^\?campaignNumber=\d{2}V\d{6}$/.test(target.search) || target.hash)) {
+    throw new Error("NHTSA endpoint not permitted");
   }
 
   const brave = target.hostname === "api.search.brave.com";

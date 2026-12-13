@@ -19,6 +19,7 @@ import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
 import { personalFields, profileView, deviceView, enrollmentRecord, sameEnrollment } from "./desktopProfilePolicy.js";
 import { accountHistory } from "./accountHistoryPolicy.js";
+import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
   retrieveCognitiveKnowledge,
@@ -221,10 +222,34 @@ function registerClientRoutes(app) {
   let loginActive = false;
   let loginNextAt = 0;
 
-  const desktopLogin = () =>
-    /^\d{17,20}$/.test(process.env.ATHENA_DESKTOP_OWNER_ID || "") &&
-    /^\d{17,20}$/.test(process.env.ATHENA_DESKTOP_CLIENT_ID || "") &&
-    Boolean(process.env.ATHENA_DESKTOP_CLIENT_SECRET);
+  const loginConfigIssues = () => {
+
+    const issues=[];
+
+    for(const k of [
+      "ATHENA_DESKTOP_OWNER_ID",
+      "ATHENA_DESKTOP_CLIENT_ID"
+    ]){
+      if(!/^\d{17,20}$/.test(process.env[k]||""))
+        issues.push(k);
+    }
+
+    const secret=process.env.ATHENA_DESKTOP_CLIENT_SECRET;
+
+    if(!secret||/\s/.test(secret))
+      issues.push("ATHENA_DESKTOP_CLIENT_SECRET");
+
+    return issues;
+  };
+
+  const desktopLogin = () => loginConfigIssues().length===0;
+
+  // Names only. Never log credential values or OAuth responses.
+
+  console.log("[DesktopOAuthConfig]", JSON.stringify({
+    status:desktopLogin()?"configured":"invalid_configuration",
+    missingOrMalformed:loginConfigIssues()
+  }));
 
   app.get("/api/client/login-config", (req,res) => {
 
@@ -729,6 +754,44 @@ function registerClientRoutes(app) {
       try {
 
         const { owner, identity } = req.athenaClient;
+
+        if (!image && /^research\s+verify\s+recall:/i.test(text.trim())) {
+
+          const id=recallId(
+            text.trim().replace(
+              /^research\s+verify\s+recall:\s*/i,""
+            )
+          );
+
+          if(!id)
+            return res.json({
+              reply:"Enter an NHTSA vehicle campaign number, e.g. 23V838000."
+            });
+
+          try {
+
+            const result=await lookupRecall(id,{
+              db:firestore,
+              fetchJSON:fetchResearchJSON,
+              runJob:work=>runDueJob(
+                "official_recall_lookup",
+                60000,work,30000,60000
+              )
+            });
+
+            return res.json({
+              reply:formatRecall(result)
+            });
+
+          } catch(error) {
+
+            return res.json({
+              reply:"Official recall lookup unavailable: "+
+                researchFailureCode(error)+
+                ". No claim verified."
+            });
+          }
+        }
 
         if (!image && /^research\s+verify\s+publication:/i.test(text.trim())) {
 
