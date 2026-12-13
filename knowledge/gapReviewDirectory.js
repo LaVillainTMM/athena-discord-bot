@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { admin, firestore } from "../firebase.js";
-import { normalizeGapURL, normalizeDOI, createSourceId } from "./sourceDiscoveryPolicy.js";
+import { normalizeGapURL, normalizeDOI, createSourceId, gapPrivacyExclusion } from "./sourceDiscoveryPolicy.js";
 import { buildInspectionQueue } from "./eventEvidencePolicy.js";
 
 const hash = s => createHash("sha256").update(s).digest("hex");
@@ -8,7 +8,7 @@ const id = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 const targets = firestore.collection("athena_gap_targets");
 const pageSize = 25;
 function provenance(key,g,r) {
-  return id(key) && g && r && typeof g.topic === "string" &&
+  return id(key) && g && r && !gapPrivacyExclusion(r) && typeof g.topic === "string" &&
     g.topic.length <= 250 && hash(g.topic.toLowerCase()) === key &&
     r.platform === "athena_autonomous" && r.user_id === null &&
     ["unclassified","general"].includes(r.knowledgeScope) &&

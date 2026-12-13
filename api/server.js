@@ -16,7 +16,8 @@ import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
-import { getAthenaUserIdForDiscordId } from "../athenaUser.js";
+import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
+import { personalFields, profileView, deviceView, enrollmentRecord, sameEnrollment } from "./desktopProfilePolicy.js";
 import {
   retrieveCognitiveKnowledge,
   buildCognitiveKnowledgeBlock
@@ -179,7 +180,9 @@ function registerClientRoutes(app) {
       req.athenaClient = {
         owner,
         identity,
-        name: info.user.global_name || info.user.username
+        name: info.user.global_name || info.user.username,
+        discordUsername: info.user.username,
+        authKind: "discord"
       };
 
       next();
@@ -206,20 +209,20 @@ function registerClientRoutes(app) {
 
   });
 
-  // Registered desktop only; Discord OAuth with PKCE.
+  // Account-first Discord OAuth with PKCE; device authorization remains separate.
   const loginRedirect = "http://127.0.0.1:8765/callback";
   let loginActive = false;
   let loginNextAt = 0;
 
-  const desktopLogin = (req) =>
-    req.athenaClient.device?.platform === "windows" &&
-    req.athenaClient.device?.profile === "desktop" &&
+  const desktopLogin = () =>
+    /^\d{17,20}$/.test(process.env.ATHENA_DESKTOP_OWNER_ID || "") &&
     /^\d{17,20}$/.test(process.env.ATHENA_DESKTOP_CLIENT_ID || "") &&
     Boolean(process.env.ATHENA_DESKTOP_CLIENT_SECRET);
 
-  app.get("/api/client/login-config", auth, (req,res) => {
+  app.get("/api/client/login-config", (req,res) => {
 
-    if (!desktopLogin(req)) return res.sendStatus(403);
+    res.set("Cache-Control", "no-store");
+    if (!desktopLogin()) return res.sendStatus(403);
 
     return res.json({
       clientId:process.env.ATHENA_DESKTOP_CLIENT_ID,
@@ -227,11 +230,12 @@ function registerClientRoutes(app) {
     });
   });
 
-  app.post("/api/client/login-exchange", auth,
+  app.post("/api/client/login-exchange",
     express.json({limit:"4kb",inflate:false}),
     async (req,res) => {
 
-      if (!desktopLogin(req)) return res.sendStatus(403);
+      res.set("Cache-Control", "no-store");
+      if (!desktopLogin()) return res.sendStatus(403);
 
       const {code,verifier} = req.body || {};
 
@@ -295,14 +299,21 @@ function registerClientRoutes(app) {
 
         if (
           info.application?.id!==process.env.ATHENA_DESKTOP_CLIENT_ID ||
-          info.user?.id!==req.athenaClient.owner ||
+          info.user?.id!==process.env.ATHENA_DESKTOP_OWNER_ID ||
           !info.scopes?.includes("identify") ||
           !(Date.parse(info.expires)>Date.now())
         ) return res.sendStatus(403);
 
-        return res.json({
-          accessToken:data.access_token
-        });
+        const identity=await getAthenaUserIdForDiscordId(info.user.id) ||
+          await getOrCreateAthenaUser({
+            id:info.user.id,
+            username:info.user.username,
+            globalName:info.user.global_name
+          });
+
+        if(!identity) return res.sendStatus(409);
+
+        return res.json({accessToken:data.access_token});
 
       } catch {
 
@@ -313,6 +324,123 @@ function registerClientRoutes(app) {
         loginActive=false;
 
       }
+  });
+
+  // Account profile is OAuth-only. Device tokens cannot edit personal fields.
+
+  app.post("/api/client/profile",auth,
+    express.json({limit:"4kb",inflate:false}),async(req,res)=>{
+
+    const a=req.athenaClient;
+
+    if(a.authKind!=="discord") return res.sendStatus(403);
+
+    const b=req.body||{};
+
+    if(!["read","update"].includes(b.action))
+      return res.sendStatus(400);
+
+    let fields;
+
+    try{
+      if(b.action==="update") fields=personalFields(b.fields);
+    }catch{
+      return res.sendStatus(400);
+    }
+
+    try{
+
+      const ref=firestore.collection("athena_ai")
+        .doc("users").collection("humans").doc(a.identity)
+        .collection("profile").doc("core");
+
+      const snap=await ref.get();
+
+      if(!snap.exists) return res.sendStatus(409);
+
+      if(fields) await ref.update(fields);
+
+      const core=(fields?(await ref.get()).data():snap.data())||{};
+
+      const page=await firestore.collection(COLLECTION)
+        .where("owner","==",a.owner).limit(50).get();
+
+      const devices=page.docs.map(d=>deviceView(d.data()));
+
+      let current=null;
+
+      if(process.env.ATHENA_DEVICE_REGISTRY==="true"&&
+         typeof b.deviceToken==="string"){
+
+        current=await authenticateRegisteredDevice(
+          b.deviceToken,a.owner,
+          async id=>(await firestore.collection(COLLECTION)
+            .doc(id).get()).data()
+        );
+      }
+
+      return res.json(profileView(
+        a,core,devices,current,page.size===50
+      ));
+
+    }catch{
+      return res.sendStatus(503);
+    }
+  });
+
+  // Explicit optional enrollment, not granted merely by signing in.
+
+  app.post("/api/client/enroll",auth,
+    express.json({limit:"4kb",inflate:false}),async(req,res)=>{
+
+    const a=req.athenaClient;
+
+    if(a.authKind!=="discord"||
+       process.env.ATHENA_DEVICE_REGISTRY!=="true"||
+       process.env.ATHENA_DESKTOP_SELF_ENROLL!=="true")
+      return res.sendStatus(403);
+
+    let entry;
+
+    try{
+      entry=enrollmentRecord(req.body,a.owner);
+    }catch{
+      return res.sendStatus(400);
+    }
+
+    try{
+
+      const devices=firestore.collection(COLLECTION);
+      const ref=devices.doc(entry.id);
+
+      const ok=await firestore.runTransaction(async tx=>{
+
+        const existing=await tx.get(ref);
+
+        if(existing.exists)
+          return sameEnrollment(existing.data(),entry);
+
+        const page=await tx.get(
+          devices.where("owner","==",a.owner).limit(25)
+        );
+
+        if(page.size>=25) return false;
+
+        tx.create(ref,entry);
+
+        return true;
+      });
+
+      if(!ok) return res.sendStatus(409);
+
+      return res.json({
+        id:entry.id,
+        status:"registered"
+      });
+
+    }catch{
+      return res.sendStatus(503);
+    }
   });
 
   // Creative research: registered desktop AND matching Discord owner.

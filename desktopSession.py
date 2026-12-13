@@ -51,8 +51,8 @@ def verify_owner(api, request, device, oauth):
     return o['athenaUserId']
 
 
-def discord_login(api, request, device):
-    cfg = request(api + '/api/client/login-config', token=device)
+def discord_login(api, request, device=None):
+    cfg = request(api + '/api/client/login-config')
     client = cfg.get('clientId', '')
 
     if not re.fullmatch(r'\d{17,20}', client) or cfg.get('redirect') != REDIRECT:
@@ -129,12 +129,15 @@ def discord_login(api, request, device):
 
     result = request(
         api+'/api/client/login-exchange',
-        {'code':received[0], 'verifier':verifier},
-        device
+        {'code':received[0], 'verifier':verifier}
     )
 
     oauth = result['accessToken']
-    verify_owner(api,request,device,oauth)
+    identity=request(api+'/api/client/me',token=oauth)
+
+    if not identity.get('athenaUserId') or identity.get('device') is not None:
+        raise PermissionError('Discord identity not verified')
+
     return oauth
 
 

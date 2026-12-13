@@ -218,9 +218,28 @@ export function deduplicateSources(
 }
 
 
+// Separate deliberately excluded records from unresolved public review.
+
+export function gapPrivacyExclusion(record){
+
+  if(["private","restricted"].includes(record?.knowledgeScope))
+    return "restricted";
+
+  if(record&&(
+      record.user_id||
+      record.sourceUserId||
+      record.userId||
+      record.discordUserId||
+      record.athena_user_id||
+      (typeof record.source==="string"&&/^user:/i.test(record.source.trim()))
+    )) return "user_associated";
+
+  return null;
+}
+
 // A queue seed is discovery metadata, not verified knowledge.
 export function publicGapSeed(record, knowledgeId) {
-  if (record?.platform !== "athena_autonomous" ||
+  if (gapPrivacyExclusion(record) || record?.platform !== "athena_autonomous" ||
       record.user_id !== null ||
       record.knowledgeScope !== "unclassified" ||
       record.verified !== false ||
@@ -267,7 +286,7 @@ export function publicGapSeed(record, knowledgeId) {
 
 // Only reuse leads from the same public autonomous record and approved proposal.
 export function gapReviewSources(task, target, record) {
-  if (!target || !record || target.proposalId !== task.proposalId ||
+  if (!target || !record || gapPrivacyExclusion(record) || target.proposalId !== task.proposalId ||
       target.topic !== task.topic || record.platform !== "athena_autonomous" ||
       record.user_id !== null ||
       !["general", "unclassified"].includes(record.knowledgeScope) ||

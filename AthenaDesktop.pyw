@@ -17,6 +17,7 @@ from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopExperience import receipt, reviewed, store_for, advice
+from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
     ordered, due_reminders, reminder_key, task_line)
 from datetime import datetime, timedelta
@@ -579,25 +580,22 @@ def emergency_control_tick():
 
 
 def login():
-    global oauth_token
-    if busy:
-        return
+    global oauth_token,token
+    if busy or full.get(): return
 
-    if not device_token or not device_token.startswith('athena_registered_'):
-        show('Activate your Stage 2AH.1 registered device before Discord login.')
-        return
-
-    oauth_token = None
+    oauth_token=None
+    token=None
 
     def done(value):
-        global oauth_token
-        oauth_token = value
-        show('Discord owner login verified for this session.')
+        global oauth_token,token
 
-    work(
-        lambda: discord_login(API,request,device_token),
-        done
-    )
+        oauth_token=token=value
+
+        show('Discord owner login verified. Say My profile or Authorize this device.')
+
+        account_task('my profile')
+
+    work(lambda: discord_login(API,request),done)
 
 
 def mode():
@@ -620,6 +618,10 @@ def mode():
 
     if not oauth_token:
         show('Sign in with Discord before entering Full System.')
+        return
+
+    if not device_token or not re.fullmatch(PATTERN,device_token):
+        show('Use Authorize this device before Full System.')
         return
 
     generation = epoch
@@ -1979,6 +1981,109 @@ def resource_dialog(fn,*args,**kwargs):
         approving=False
 
 
+def account_task(action):
+
+    if busy or approving: return
+
+    if not oauth_token:
+        show('Sign in with Discord first.')
+        return
+
+    generation,session=epoch,oauth_token
+
+    def active():
+        return epoch==generation and oauth_token==session
+
+    def display(p):
+
+        if active():
+
+            show('Private account profile (not sent to the AI model):\n'+
+                 json.dumps(p,ensure_ascii=False,indent=2))
+
+            if not p.get('currentDevice'):
+                show('Current device is not authorized. Enter Authorize this device for Full System and scheduling.')
+
+    if action=='my profile':
+
+        work(
+            lambda: profile_call(API,request,session,device_token),
+            display
+        )
+
+        return
+
+    if action=='edit my profile':
+
+        n=resource_dialog(
+            simpledialog.askinteger,
+            'Personal profile',
+            'Choose field:\n'+
+            '\n'.join(f'{i}. {k}' for i,k in enumerate(FIELDS,1)),
+            minvalue=1,maxvalue=len(FIELDS)
+        )
+
+        if not n or not active(): return
+
+        value=resource_dialog(
+            simpledialog.askstring,
+            'Update profile',
+            FIELDS[n-1]+' (blank clears this field):'
+        )
+
+        if value is None or not active(): return
+
+        if resource_dialog(
+            messagebox.askyesno,
+            'Save private profile',
+            'Save '+FIELDS[n-1]+' to your existing Athena account?'
+        ) and active():
+
+            work(
+                lambda: profile_call(
+                    API,request,session,device_token,
+                    {FIELDS[n-1]:value.strip() or None}
+                ),
+                display,daemon=False
+            )
+
+        return
+
+    if full.get() or sys.platform!='win32':
+        show('Authorize devices from the normal Windows chat.')
+        return
+
+    if device_token and re.fullmatch(PATTERN,device_token):
+        show('A registered credential already exists. Check My profile; expired or revoked devices require separate recovery.')
+        return
+
+    if not resource_dialog(
+        messagebox.askyesno,
+        'Authorize this Windows device',
+        'Register this PC for owner chat, evidence and Full System actions for 90 days? '
+        'The credential stays encrypted locally. Each sensitive operation still needs approval. '
+        'No administrator authority granted.'
+    ):
+        return
+
+    if not active(): return
+
+    def enrolled(key):
+
+        global device_token
+
+        device_token=key
+
+        show('Device registered and authenticated. Full System and scheduling can now be requested.')
+
+        account_task('my profile')
+
+    work(
+        lambda: enroll_device(API,request,session,active),
+        enrolled,daemon=False
+    )
+
+
 def schedule_task(action):
     global task_reminder_state
     if action=='disable task reminders':
@@ -1988,6 +2093,10 @@ def schedule_task(action):
     if busy or approving: return
     if not oauth_token:
         show('Sign in with Discord before using private task scheduling.')
+        return
+
+    if not device_token or not re.fullmatch(PATTERN,device_token):
+        show('Use Authorize this device before using the device-scoped schedule.')
         return
     generation,session=epoch,oauth_token
 
@@ -2722,8 +2831,9 @@ def send(event=None):
     if key.startswith('athena '): key=key[7:]
 
     if key == 'logout':
-        global oauth_token
+        global oauth_token,token
         oauth_token=None
+        token=None
         stop_control()
         entry.delete(0,'end')
         return
@@ -2757,6 +2867,17 @@ def send(event=None):
             entry.delete(0,'end')
             shortcuts[key]()
             return
+
+    if key in ('my profile','edit my profile','authorize this device'):
+
+        entry.delete(0,'end')
+
+        if not voice_dispatching and image is None and not busy:
+            account_task(key)
+        else:
+            show('Use the local chat when ready, without an attachment.')
+
+        return
 
     if image is None and not busy and schedule_command(text):
         entry.delete(0,'end')
