@@ -1,5 +1,9 @@
 
 import express from "express";
+import { resourceRequest, searchCreative, readCreative } from "../knowledge/creativeResourcePolicy.js";
+import { fetchResearchJSON } from "../knowledge/sourceDiscovery.js";
+import { runDirectWebJob, runDueJob, researchFetch, researchFailureCode } from "../lib/researchControl.js";
+import { selectEvidencePassages } from "../knowledge/eventEvidencePolicy.js";
 import { parseResearchCommand } from "../knowledge/privateInvestigationPolicy.js";
 import { handlePrivateInvestigation } from "../knowledge/privateInvestigationRepository.js";
 import { prepareEvidence, inspectEvidence } from "../knowledge/multimodalEvidence.js";
@@ -309,6 +313,83 @@ function registerClientRoutes(app) {
         loginActive=false;
 
       }
+  });
+
+  // Creative research: registered desktop AND matching Discord owner.
+  // Results are private transient leads, not verified knowledge.
+  app.post("/api/client/resources", auth,
+    express.json({limit:"4kb",inflate:false}), async (req,res) => {
+
+      const device=req.athenaClient.device;
+
+      if(device?.platform!=="windows"||device?.profile!=="desktop"||
+         !device.scopes.includes("desktop_actions"))
+        return res.sendStatus(403);
+
+      let task;
+
+      try {
+        task=resourceRequest(req.body);
+      } catch {
+        return res.sendStatus(400);
+      }
+
+      const ownerToken=req.body.ownerToken;
+
+      if(typeof ownerToken!=="string"||ownerToken.startsWith("athena_")||
+         !/^[A-Za-z0-9._-]{10,512}$/.test(ownerToken))
+        return res.sendStatus(403);
+
+      const ownerReq={get:()=>"Bearer "+ownerToken};
+
+      return auth(ownerReq,res,async()=>{
+
+        if(ownerReq.athenaClient.device||
+           ownerReq.athenaClient.identity!==req.athenaClient.identity||
+           ownerReq.athenaClient.owner!==req.athenaClient.owner)
+          return res.sendStatus(403);
+
+        if(res.destroyed) return;
+
+        if(task.action==="search"&&!process.env.ATHENA_BRAVE_SEARCH_API_KEY)
+          return res.json({
+            status:"not_configured",
+            query:task.query,
+            leads:[]
+          });
+
+        try {
+
+          const result=task.action==="search"
+
+            ? await searchCreative(task.query,{
+                fetchJSON:fetchResearchJSON,
+                runJob:work=>runDirectWebJob("interactive",work)
+              })
+
+            : await readCreative(task.query,task.url,{
+                fetchPage:researchFetch,
+                extract:selectEvidencePassages,
+                runJob:work=>runDueJob(
+                  "creative_manual_read",
+                  60000,work,30000,60000
+                )
+              });
+
+          return res.json(result);
+
+        } catch(error) {
+
+          return res.json({
+            status:researchFailureCode(error),
+            query:task.query,
+
+            ...(task.action==="read"
+              ? {url:task.url,excerpt:""}
+              : {leads:[]})
+          });
+        }
+      });
   });
 
   // Owner-authenticated, explicitly consented evidence inspection.

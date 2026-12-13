@@ -16,6 +16,7 @@ from desktopSession import single_instance, restore_requested, discord_login, ve
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
+from desktopResources import resource_query, public_topic, suggested_topic, resource_call, format_resources, allowed_url
 from tkinter import simpledialog
 
 from tkinter import filedialog, messagebox
@@ -1651,6 +1652,30 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
                 edit_animation(project,stamp)
                 return
 
+        if current_task() and full.get() and resource_dialog(
+            messagebox.askyesno,
+
+            'Research an editing technique',
+
+            'Search public resources for a possible built-in technique or suitable asset before editing?'
+        ):
+
+            if not current_task() or not full.get(): return
+
+            query=resource_dialog(
+                simpledialog.askstring,
+
+                'Public resource topic',
+
+                'Review or change this generic public search topic:',
+
+                initialvalue=suggested_topic(plan)
+            )
+
+            if query and current_task() and full.get():
+                research_resources(query)
+                return
+
         voice_say(
             'Visual planning completed. '
             'Reopen Athena to read the proposed corrections.'
@@ -1902,6 +1927,169 @@ def edit_animation(project=None, stamp=None):
     work(lambda: fingerprint(project,active),prepared)
 
 
+def resource_dialog(fn,*args,**kwargs):
+
+    global approving
+
+    approving=True
+    voice_cancel()
+
+    try:
+        return fn(*args,parent=root,**kwargs)
+
+    finally:
+        approving=False
+
+
+def research_resources(query):
+
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    try:
+        query=public_topic(query)
+
+    except ValueError:
+        show('Use a short public resource topic without file paths or URLs.')
+        return
+
+    generation,session=epoch,oauth_token
+
+    def active():
+        return generation==epoch and oauth_token==session
+
+    if not resource_dialog(
+        messagebox.askyesno,
+        'Authorize public research',
+
+        'Send this public topic to Brave Search via Athena?\n\n'+query+
+
+        '\n\nOnly the topic is sent; provider retention may apply. No project files, downloads or installations.'
+    ):
+        return
+
+    if not active() or not full.get():
+        return
+
+    def received(result):
+
+        show(format_resources(result))
+        leads=result['leads']
+
+        if not leads:
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Resource research',
+
+                'Search status: '+result['status']+
+
+                '\nNo eligible leads. Try the existing research asset command or retry when the search allowance is available.'
+            )
+
+            return
+
+        options='\n'.join(
+            f"{i}. {r['kind']}: {r['title']}"
+            for i,r in enumerate(leads,1)
+        )
+
+        n=resource_dialog(
+            simpledialog.askinteger,
+            'Resource leads',
+
+            'Select one page to review (0 cancels).\n'+options,
+
+            minvalue=0,
+            maxvalue=len(leads)
+        )
+
+        if not n or not active() or not full.get():
+            return
+
+        row=leads[n-1]
+        url=row['url']
+
+        def open_page():
+
+            if not active() or not full.get() or not allowed_url(url,row['kind']):
+                return
+
+            if not resource_dialog(
+                messagebox.askyesno,
+                'Open selected resource',
+
+                'Open this exact page in your default browser?\n'+url+
+
+                '\nReview license and compatibility yourself. Athena will not request a download or install. Browser navigation is outside Athena control.'
+            ):
+                return
+
+            if not active() or not full.get():
+                return
+
+            def ready(_):
+
+                if active() and full.get():
+
+                    if not webbrowser.open(url):
+                        show('Default browser unavailable.')
+
+            work(
+                lambda: verify_owner(
+                    API,request,device_token,session
+                ),
+                ready
+            )
+
+        if row['kind']=='manual' and resource_dialog(
+            messagebox.askyesno,
+            'Read Blender documentation',
+
+            'Fetch a bounded text excerpt from this page via Athena?\n'+url
+        ):
+
+            if not active() or not full.get():
+                return
+
+            def read_done(report):
+
+                detail=(
+                    'Manual read: '+report['status']+
+                    '\n'+url+'\n'+
+                    (report['excerpt'] or 'No matching passage returned.')
+                )
+
+                show(detail)
+
+                resource_dialog(
+                    messagebox.showinfo,
+                    'Provisional documentation excerpt',
+                    detail
+                )
+
+                open_page()
+
+            work(
+                lambda: resource_call(
+                    API,request,device_token,
+                    session,query,active,url
+                ),
+                read_done
+            )
+
+        else:
+            open_page()
+
+    work(
+        lambda: resource_call(
+            API,request,device_token,
+            session,query,active
+        ),
+        received
+    )
+
+
 def search_assets(text):
     query=asset_query(text)
 
@@ -1942,6 +2130,8 @@ def device_command(text):
         action = edit_animation
     elif animation_request(text):
         action = lambda: inspect_animation(text)
+    elif resource_query(text):
+        action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
     elif s in (
