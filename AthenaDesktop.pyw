@@ -17,6 +17,9 @@ from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopExperience import receipt, reviewed, store_for, advice
+from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
+    ordered, due_reminders, reminder_key, task_line)
+from datetime import datetime, timedelta
 from desktopResources import resource_query, public_topic, suggested_topic, resource_call, format_resources, allowed_url
 from tkinter import simpledialog
 from desktopSoftware import (software_command,software_candidate,recommendation,
@@ -135,6 +138,7 @@ device_token = load_device_token()
 token = device_token
 oauth_token = None
 last_task = None
+task_reminder_state = None
 approving = False
 epoch = 0
 busy = False
@@ -538,10 +542,11 @@ def visual_local_command(text):
 
 def stop_control():
 
-    global epoch,last_task
+    global epoch,last_task,task_reminder_state
 
     epoch += 1
     last_task=None
+    task_reminder_state=None
     stop_perception()
     full.set(False)
     voice_stop()
@@ -1974,6 +1979,188 @@ def resource_dialog(fn,*args,**kwargs):
         approving=False
 
 
+def schedule_task(action):
+    global task_reminder_state
+    if action=='disable task reminders':
+        task_reminder_state=None
+        show('Private task reminders disabled.')
+        return
+    if busy or approving: return
+    if not oauth_token:
+        show('Sign in with Discord before using private task scheduling.')
+        return
+    generation,session=epoch,oauth_token
+
+    def active():
+        return generation==epoch and oauth_token==session
+
+    def auth():
+        return verify_owner(API,request,device_token,session)
+
+    def info(text):
+        if active():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Private task schedule',text)
+
+    def load():
+        owner=auth()
+        if not active(): raise PermissionError('Task canceled')
+        return owner,schedule_for(API,owner,device_token).load()
+
+    def loaded(value):
+        global task_reminder_state
+        owner,data=value
+        if not active(): return
+        rows=ordered(data)
+
+        if action in ('task schedule','task reminders'):
+            if action=='task reminders': rows=due_reminders(rows,time.time(),set())
+            if not rows: info('No matching tasks.'); return
+            page=resource_dialog(simpledialog.askinteger,'Private task schedule',
+                f'Choose page (1 to {(len(rows)+7)//8}; 0 cancels)',
+                minvalue=0,maxvalue=(len(rows)+7)//8,initialvalue=1)
+            if page and active(): info('\n'.join(task_line(t) for t in rows[(page-1)*8:page*8]))
+            return
+
+        if action=='enable task reminders':
+            if resource_dialog(messagebox.askyesno,'Enable private reminders',
+                'Show due task titles in local dialogs while Athena is running and signed in? '
+                'No messages, OS scheduled jobs or external calendar writes. '
+                'Reminders stop on logout, Full System exit, restart or failed authentication. '
+                'Overdue tasks may alert again in a new session.') and active():
+                task_reminder_state=dict(generation=generation,session=session,owner=owner,data=data,seen=set())
+                show('Private reminders enabled for this session.')
+            return
+
+        target=None
+        fields=None
+        operation={'add task':'add','complete task':'complete',
+                   'reschedule task':'reschedule','delete task':'delete'}[action]
+
+        if operation!='add':
+            choices=[t for t in rows if operation=='delete' or t['status']=='pending']
+            if not choices:
+                info('No matching tasks.'); return
+
+            page=resource_dialog(simpledialog.askinteger,'Task selection',
+                f'Choose page (1 to {(len(choices)+7)//8}; 0 cancels)',
+                minvalue=0,maxvalue=(len(choices)+7)//8)
+
+            if not page or not active(): return
+
+            choices=choices[(page-1)*8:page*8]
+
+            n=resource_dialog(simpledialog.askinteger,'Select task',
+                '\n'.join(f'{i}. {task_line(t)}' for i,t in enumerate(choices,1)),
+                minvalue=0,maxvalue=len(choices))
+
+            if not n or not active(): return
+            target=choices[n-1]
+
+        if operation in ('add','reschedule'):
+
+            title=target['title'] if target else resource_dialog(simpledialog.askstring,
+                'Task title','Enter a private task title (max 160 characters):')
+
+            if not title or not active(): return
+
+            example=(datetime.now().astimezone()+timedelta(hours=1)).isoformat(timespec='minutes')
+
+            due=resource_dialog(simpledialog.askstring,'Task deadline',
+                'Enter date, time and UTC offset for that date. Check daylight saving time.\n'
+                'Format: YYYY-MM-DD HH:MM -05:00 (or another correct offset).',
+                initialvalue=target['due'] if target else example)
+
+            if not due or not active(): return
+
+            lead=resource_dialog(simpledialog.askinteger,'Reminder lead time',
+                'Minutes before deadline (0 = at deadline; max 10080 = 7 days):',
+                minvalue=0,maxvalue=10080,initialvalue=target['lead'] if target else 30)
+
+            if lead is None or not active(): return
+
+            try: fields=task_fields(title,due,lead)
+            except ValueError:
+                info('Invalid title, deadline or reminder. No changes saved.'); return
+
+        detail=task_line(dict(fields,status='pending')) if fields else task_line(target)
+
+        if not resource_dialog(messagebox.askyesno,'Authorize task change',
+            operation.upper()+'\n'+detail+'\nSave this change to your private local encrypted schedule?'):
+            return
+
+        if not active(): return
+
+        def save():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            return schedule_for(API,owner,device_token).change(operation,active,target,fields)
+
+        def saved(data):
+            if not active(): return
+
+            state=task_reminder_state
+
+            if state and state['owner']==owner and state['generation']==generation and state['session']==session:
+                state['data']=data
+                state['seen'].intersection_update({reminder_key(t) for t in data})
+
+            info('Task change saved. '+str(len(data))+' of 64 task records used.')
+
+        work(save,saved,daemon=False)
+
+    work(load,loaded)
+
+
+# =====================================================
+# SESSION-BOUND REMINDER ENGINE
+# =====================================================
+
+def schedule_tick():
+    global task_reminder_state
+    try:
+        state=task_reminder_state
+
+        if not state: return
+
+        if state['generation']!=epoch or state['session']!=oauth_token:
+            task_reminder_state=None; return
+
+        if busy or approving or root.grab_current() is not None: return
+
+        if not due_reminders(state['data'],time.time(),state['seen']): return
+
+        def auth():
+            try: return verify_owner(API,request,device_token,state['session'])
+            except Exception: return None
+
+        def ready(owner):
+            global task_reminder_state
+
+            if task_reminder_state is not state or epoch!=state['generation'] or oauth_token!=state['session']:
+                return
+
+            if owner!=state['owner']:
+                task_reminder_state=None
+                show('Private reminders disabled: owner authentication unavailable.')
+                return
+
+            if approving: return
+
+            due=due_reminders(state['data'],time.time(),state['seen'])[:8]
+
+            if not due: return
+
+            state['seen'].update(reminder_key(t) for t in due)
+
+            resource_dialog(messagebox.showinfo,'Athena private task reminders',
+                '\n'.join(task_line(t) for t in due)+'\nThis is a reminder, not a completed task.')
+
+        work(auth,ready)
+
+    finally:
+        root.after(60000,schedule_tick)
+
+
 def experience_task(action):
     if busy or approving or not full.get() or not oauth_token: return
     generation,session=epoch,oauth_token
@@ -2570,6 +2757,11 @@ def send(event=None):
             entry.delete(0,'end')
             shortcuts[key]()
             return
+
+    if image is None and not busy and schedule_command(text):
+        entry.delete(0,'end')
+        schedule_task(schedule_command(text))
+        return
 
     if not image and visual_local_command(text):
 
@@ -3278,6 +3470,7 @@ def instance_tick():
 
 
 root.after(250,instance_tick)
+root.after(60000,schedule_tick)
 root.after(200, voice_tick)
 root.after(80, emergency_control_tick)
 root.after(6000, wallpaper_watch)
