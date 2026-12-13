@@ -64,7 +64,7 @@ def animation_request(text):
         text.lower().strip()
     )
 
-    return s == 'inspect animation' or (
+    return s in ('inspect animation', 'plan animation') or (
         'blender' in s
         and 'animation' in s
         and bool(re.match(

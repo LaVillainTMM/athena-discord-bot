@@ -14,6 +14,7 @@ import tkinter as tk
 from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
+from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -1542,7 +1543,123 @@ def create_blender_project(kind):
     root.after(250, check)
 
 
-def inspect_animation():
+def reference_plan(project, reference, scene, goal, generation, stamp):
+    global approving
+
+    if (
+        busy or approving
+        or generation != epoch
+        or not full.get()
+        or not oauth_token
+    ):
+        show('Visual planning unavailable in the current session.')
+        return
+
+    approving = True
+    voice_cancel()
+
+    try:
+        if project_stamp(project) != stamp:
+            show('Project changed since inspection. Inspect again first.')
+            return
+
+        current = filedialog.askopenfilename(
+            parent=root,
+            title='Select current Blender render or screenshot',
+            filetypes=[('PNG or JPEG','*.png *.jpg *.jpeg')]
+        )
+
+        if (
+            not current
+            or generation != epoch
+            or not full.get()
+        ):
+            return
+
+        payload = prepare_plan(
+            reference,
+            current,
+            goal,
+            scene
+        )
+
+        if not messagebox.askyesno(
+            'Authorize visual comparison',
+
+            'Send these exact image bytes and the task objective and scene counts '
+            'to Athena and Google Gemini? Provider retention may apply. '
+            'No .blend file or directory listing is sent. No case or shared memory retention. '
+            'No editing, downloads or installation.\n\n'
+
+            'Target: ' + str(reference) +
+            '\nCurrent: ' + str(current) +
+            '\nObjective: ' + goal,
+
+            parent=root
+        ):
+            return
+
+    except (ValueError, OSError) as e:
+
+        show(
+            'Visual planning input unavailable: '
+            + type(e).__name__ +
+            '. Use two different PNG/JPEG images totaling at most 6 MiB.'
+        )
+
+        return
+
+    finally:
+        approving = False
+
+    if (
+        generation != epoch
+        or not full.get()
+        or not oauth_token
+    ):
+        return
+
+    session = oauth_token
+
+    def current_task():
+        return (
+            generation == epoch
+            and oauth_token == session
+        )
+
+    def received(plan):
+
+        try:
+            if project_stamp(project) != stamp:
+                show('Project changed during analysis. Plan discarded.')
+                return
+
+        except (OSError, ValueError):
+            show('Project unavailable. Plan discarded.')
+            return
+
+        show(format_plan(plan))
+
+        voice_say(
+            'Visual planning completed. '
+            'Reopen Athena to read the proposed corrections.'
+        )
+
+    work(
+        lambda: fetch_plan(
+            API,
+            request,
+            device_token,
+            session,
+            payload,
+            current_task,
+            verify_owner
+        ),
+        received
+    )
+
+
+def inspect_animation(goal='inspect animation'):
     global process
 
     if process is not None and process.poll() is None:
@@ -1568,6 +1685,7 @@ def inspect_animation():
         return
 
     inventory=project_inventory(project,reference)
+    stamp=project_stamp(project)
     exe=find_blender()
 
     if not exe:
@@ -1579,7 +1697,7 @@ def inspect_animation():
         'Inspect the selected trusted Blender file and nearby asset filenames? '
         'Blender scripts in the project are disabled. '
         'The original is not edited. '
-        'The reference is identified locally; visual matching is not yet implemented.'
+        'Visual comparison is a separate optional cloud request after inspection.'
     ):
         return
 
@@ -1645,6 +1763,10 @@ def inspect_animation():
 
             report=json.loads(output.read_text(encoding='utf-8'))
 
+            if project_stamp(project) != stamp:
+                show('Project changed during inspection. Inspect again.')
+                return
+
             show(
                 'Local Blender inventory (not a visual comparison):\n'
                 +json.dumps(inventory,ensure_ascii=False,indent=2)
@@ -1653,9 +1775,29 @@ def inspect_animation():
                 +'\nNext: compare reference visually, identify missing assets, then approve a separate editing plan.'
             )
 
-            voice_say(
-                'Project inspection completed. '
-                'Reopen Athena to read the local report.'
+            if command_key(goal) in (
+                'inspect animation',
+                'athena inspect animation',
+                'hey athena inspect animation'
+            ):
+                voice_say(
+                    'Project inspection completed. '
+                    'Reopen Athena to read the local report.'
+                )
+            else:
+                reference_plan(
+                    project,
+                    reference,
+                    report,
+                    goal,
+                    generation,
+                    stamp
+                )
+
+        except (OSError, ValueError) as e:
+            show(
+                'Blender inspection report unavailable: '
+                + type(e).__name__
             )
 
         finally:
@@ -1701,7 +1843,7 @@ def device_command(text):
     action = None
 
     if animation_request(text):
-        action = inspect_animation
+        action = lambda: inspect_animation(text)
     elif asset_query(text):
         action = lambda: search_assets(text)
     elif s in (
