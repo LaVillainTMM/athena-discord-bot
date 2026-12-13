@@ -18,6 +18,8 @@ from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopResources import resource_query, public_topic, suggested_topic, resource_call, format_resources, allowed_url
 from tkinter import simpledialog
+from desktopSoftware import (software_command,software_candidate,recommendation,
+    package,checksum,inspect_package,open_download,launch_package,installed_candidates,OFFICIAL)
 
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -1986,7 +1988,10 @@ def research_resources(query):
 
                 '\nNo eligible leads. Try the existing research asset command or retry when the search allowance is available.'
             )
-
+            if result['status']=='completed' and software_candidate(query) and active() and full.get() and resource_dialog(
+                messagebox.askyesno,'Alternative creation tools',
+                'No eligible catalog results. Review a candidate texture-creation tool and existing Blender alternatives? No download.'):
+                if active() and full.get(): software_task('research',query)
             return
 
         options='\n'.join(
@@ -2090,6 +2095,123 @@ def research_resources(query):
     )
 
 
+
+def software_task(action,goal):
+    if busy or approving or not full.get() or not oauth_token:
+        return
+    generation,session=epoch,oauth_token
+
+    def active():
+        return generation==epoch and oauth_token==session
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+        return verify_owner(API,request,device_token,session)
+
+    def info(text):
+        show(text)
+        resource_dialog(messagebox.showinfo,'Software acquisition',text)
+
+    if action=='research':
+        info(recommendation(goal)+'\n\nDetected standard paths: '+
+             ('; '.join(installed_candidates()) or 'none; not an exhaustive scan'))
+        if software_candidate(goal) and valid() and resource_dialog(
+            messagebox.askyesno,'Official software information',
+            'Open the official Krita information page? No download requested.\n'+OFFICIAL):
+            if valid():
+                def ready(_):
+                    if valid() and not webbrowser.open(OFFICIAL):
+                        show('Browser unavailable.')
+                work(auth,ready)
+        return
+
+    if goal.lower()!='krita':
+        info('Only the curated Krita Windows installer is supported by this adapter.')
+        return
+
+    if action=='check':
+        info('Krita standard executable paths:\n'+
+             ('\n'.join(installed_candidates()) or 'None detected; custom installs may not be found.')+
+             '\nPresence does not prove installation success or application health.')
+        return
+
+    if action not in ('download','install'):
+        return
+    if action=='download' and installed_candidates():
+        info('Krita appears to be installed already. Use existing software first. No download requested.')
+        return
+
+    url=resource_dialog(simpledialog.askstring,'Official installer URL',
+        'Copy the exact x64 Windows installer link from '+OFFICIAL+' (not a mirror or other URL):')
+    if not url or not valid(): return
+    try:
+        spec=package(url)
+    except ValueError:
+        info('Unsupported installer URL. No action taken.')
+        return
+
+    if action=='download':
+        if not resource_dialog(messagebox.askyesno,'Approve exact download',
+            recommendation(goal)+'\n\nVersion: '+spec['version']+'\n'+spec['url']+
+            '\nRequest this single installer download in your browser? KDE may redirect to a mirror. '
+            'No installation. The browser controls the transfer and destination.'):
+            return
+        if not valid(): return
+        def downloaded(_):
+            if valid():
+                try:
+                    show(open_download(url,spec,active,webbrowser.open))
+                except (OSError,ValueError,PermissionError):
+                    show('Browser download request failed or was canceled.')
+                    return
+                info('Download requested, not verified. When complete, use install software: krita. '
+                     'Obtain the published SHA-256 from the official release download details first.')
+        work(auth,downloaded)
+        return
+
+    expected=resource_dialog(simpledialog.askstring,'Published SHA-256',
+        'Paste the published SHA-256 from the official KDE release details (not a hash calculated from your downloaded file).')
+    if not expected or not valid(): return
+    try:
+        expected=checksum(expected)
+    except ValueError:
+        info('A valid published SHA-256 is required.')
+        return
+    path=resource_dialog(filedialog.askopenfilename,title='Select completed official installer',
+        filetypes=[('Windows installer','*.exe')])
+    if not path or not valid(): return
+    if not resource_dialog(messagebox.askyesno,'Inspect installer',
+        'Check the selected file locally against the published checksum and Windows publisher signature?\n'+path+'\nNo execution.'):
+        return
+    if not valid(): return
+
+    def prepared(approved):
+        if not valid(): return
+        detail=('Application: Krita '+approved['version']+'\nSource: '+approved['url']+
+            '\nFile: '+approved['path']+'\nSHA-256: '+approved['sha256']+
+            '\nPublisher: '+approved['publisher']+'\nBytes: '+str(approved['size']))
+        if not resource_dialog(messagebox.askyesno,'Separate installation approval',
+            detail+'\n\n'+recommendation(goal)+
+            '\n\nLaunch this exact verified installer interactively? '
+            'It may request administrative privileges. You must personally review Windows security prompts and setup options. '
+            'No silent installation, security bypass or automatic UAC approval. Cancel if unsure.'):
+            return
+        if not valid(): return
+        def execute():
+            auth()
+            return launch_package(approved,active,authorize=auth)
+        def completed(result):
+            info(result+'\nAfter setup, say check software: krita. Athena does not control the installer UI.')
+        work(execute,completed,'execute',daemon=False)
+
+    def inspect():
+        auth()
+        return inspect_package(path,url,expected,active)
+    work(inspect,prepared)
+
+
 def search_assets(text):
     query=asset_query(text)
 
@@ -2130,6 +2252,8 @@ def device_command(text):
         action = edit_animation
     elif animation_request(text):
         action = lambda: inspect_animation(text)
+    elif software_command(text):
+        action = lambda: software_task(*software_command(text))
     elif resource_query(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
