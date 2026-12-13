@@ -29,6 +29,7 @@ class Tests(unittest.TestCase):
 
         d={
             'athenaUserId':'same',
+            'discordId':'123456789012345678',
             'device':{
                 'id':'a'*24,
                 'profile':'desktop',
@@ -42,6 +43,7 @@ class Tests(unittest.TestCase):
                 'athena_registered_'
             ) else {
                 'athenaUserId':'same',
+                'discordId':'123456789012345678',
                 'device':None
             }
 

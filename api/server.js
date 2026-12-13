@@ -18,6 +18,8 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
 import { personalFields, profileView, deviceView, enrollmentRecord, sameEnrollment } from "./desktopProfilePolicy.js";
+import { accountHistory } from "./accountHistoryPolicy.js";
+import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
   retrieveCognitiveKnowledge,
   buildCognitiveKnowledgeBlock
@@ -53,6 +55,9 @@ function registerClientRoutes(app) {
 
   let active = false;
   let verifying = 0;
+  const accountAllowed = id => typeof id === "string" && /^\d{17,20}$/.test(id) &&
+    (id === process.env.ATHENA_DESKTOP_OWNER_ID ||
+     (process.env.ATHENA_DESKTOP_ALLOWED_IDS || "").split(",").map(s=>s.trim()).includes(id));
 
   // DISCORD OAUTH AUTHENTICATION
 
@@ -84,21 +89,21 @@ function registerClientRoutes(app) {
           return res.sendStatus(403);
         }
 
-        const device = await authenticateRegisteredDevice(
-          token,
-          owner,
-          async id =>
-            (await firestore.collection(COLLECTION).doc(id).get()).data()
-        );
+        const parsed=/^athena_registered_([a-f0-9]{24})\.[a-f0-9]{64}$/.exec(token);
+        if (!parsed) return res.sendStatus(403);
+        const stored=(await firestore.collection(COLLECTION).doc(parsed[1]).get()).data();
+        if (!accountAllowed(stored?.owner)) return res.sendStatus(403);
+        const registeredOwner=stored.owner;
+        const device = await authenticateRegisteredDevice(token,registeredOwner,async()=>stored);
 
         if (!device) return res.sendStatus(403);
 
-        const identity = await getAthenaUserIdForDiscordId(owner);
+        const identity = await getAthenaUserIdForDiscordId(registeredOwner);
 
         if (!identity) return res.sendStatus(409);
 
         req.athenaClient = {
-          owner,
+          owner:registeredOwner,
           identity,
           name:"Athena owner",
           device
@@ -163,13 +168,14 @@ function registerClientRoutes(app) {
 
       if (
         info.application?.id !== appId ||
-        info.user?.id !== owner ||
+        !accountAllowed(info.user?.id) ||
         !info.scopes?.includes("identify") ||
         !(Date.parse(info.expires) > Date.now())
       ) return res.sendStatus(403);
 
+      const discordOwner=info.user.id;
       const identity =
-        await getAthenaUserIdForDiscordId(owner);
+        await getAthenaUserIdForDiscordId(discordOwner);
 
       if (!identity) {
         return res.status(409).json({
@@ -178,7 +184,7 @@ function registerClientRoutes(app) {
       }
 
       req.athenaClient = {
-        owner,
+        owner:discordOwner,
         identity,
         name: info.user.global_name || info.user.username,
         discordUsername: info.user.username,
@@ -204,6 +210,7 @@ function registerClientRoutes(app) {
     res.json({
       name: req.athenaClient.name,
       athenaUserId: req.athenaClient.identity,
+      discordId: req.athenaClient.owner,
       device: req.athenaClient.device || null
     });
 
@@ -299,7 +306,7 @@ function registerClientRoutes(app) {
 
         if (
           info.application?.id!==process.env.ATHENA_DESKTOP_CLIENT_ID ||
-          info.user?.id!==process.env.ATHENA_DESKTOP_OWNER_ID ||
+          !accountAllowed(info.user?.id) ||
           !info.scopes?.includes("identify") ||
           !(Date.parse(info.expires)>Date.now())
         ) return res.sendStatus(403);
@@ -384,6 +391,35 @@ function registerClientRoutes(app) {
       ));
 
     }catch{
+      return res.sendStatus(503);
+    }
+  });
+
+  // Account-only conversation history: device keys cannot read this endpoint.
+  app.post("/api/client/history",auth,express.json({limit:"2kb",inflate:false}),async(req,res)=>{
+
+    const a=req.athenaClient;
+
+    if(a.authKind!=="discord") return res.sendStatus(403);
+
+    const cursor=req.body?.cursor ?? null;
+
+    if(cursor!==null&&(typeof cursor!=="string"||
+      !(/^[A-Za-z0-9_-]{1,128}$/).test(cursor)))
+        return res.sendStatus(400);
+
+    try {
+
+      return res.json(await accountHistory(firestore,a,cursor));
+
+    } catch(error){
+
+      if(error.message==="Invalid cursor")
+        return res.sendStatus(400);
+
+      if(error.code===9||error.code==="failed-precondition")
+        return res.sendStatus(424);
+
       return res.sendStatus(503);
     }
   });
@@ -693,6 +729,33 @@ function registerClientRoutes(app) {
       try {
 
         const { owner, identity } = req.athenaClient;
+
+        if (!image && /^research\s+verify\s+publication:/i.test(text.trim())) {
+
+          const doi=publicationDOI(
+            text.trim().replace(/^research\s+verify\s+publication:\s*/i,"")
+          );
+
+          if(!doi)
+            return res.json({
+              reply:"Enter a valid DOI after research verify publication:"
+            });
+
+          const prior=await cachedPublication(firestore,doi);
+
+          if(prior)
+            return res.json({reply:formatPublication(prior)});
+
+          const data=await fetchResearchJSON(
+            "https://api.crossref.org/works/"+encodeURIComponent(doi)
+          );
+
+          return res.json({
+            reply:formatPublication(
+              await recordPublication(firestore,doi,data)
+            )
+          });
+        }
 
         if (!image) {
 

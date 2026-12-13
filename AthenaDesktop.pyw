@@ -17,7 +17,7 @@ from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopExperience import receipt, reviewed, store_for, advice
-from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN
+from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history_call, http_diagnostic
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
     ordered, due_reminders, reminder_key, task_line)
 from datetime import datetime, timedelta
@@ -136,8 +136,9 @@ root.geometry("820x560")
 root.configure(bg="#101827")
 
 device_token = load_device_token()
-token = device_token
+token = None
 oauth_token = None
+history_cursor = None
 last_task = None
 task_reminder_state = None
 approving = False
@@ -579,21 +580,98 @@ def emergency_control_tick():
     root.after(80, emergency_control_tick)
 
 
+def clear_account_display():
+
+    global history_cursor,image,task_reminder_state,last_task
+
+    history_cursor=None
+    image=None
+    task_reminder_state=None
+    last_task=None
+
+    voice_stop()
+
+    entry.delete(0,'end')
+    log.configure(state='normal')
+    log.delete('1.0','end')
+    log.configure(state='disabled')
+
+
+def history_task(reset=False):
+
+    global history_cursor
+
+    if busy or approving or not oauth_token:
+        return
+
+    if not reset and history_cursor is None:
+        show('No older history page. Enter Chat history to reload.')
+        return
+
+    generation,session=epoch,oauth_token
+
+    cursor=None if reset else history_cursor
+
+    def received(page):
+
+        global history_cursor
+
+        if generation!=epoch or oauth_token!=session:
+            return
+
+        history_cursor=page['nextCursor']
+
+        lines=[
+            'Saved account conversation history (newest page first; older pages on request):'
+        ]
+
+        for row in reversed(page['messages']):
+
+            lines.append(
+                str(row.get('at',''))+' | '+
+                str(row.get('platform',''))+' | '+
+                str(row.get('scope',''))+
+                '\nYou: '+row['text']
+            )
+
+            if row.get('reply') is not None:
+                lines.append('Athena reply: '+row['reply'])
+
+            if row.get('truncated'):
+                lines.append('[Long message truncated]')
+
+        if not page['messages']:
+            lines.append('No displayable conversations on this page.')
+
+        lines.append(
+            'Enter Older history for the next page.'
+            if history_cursor else
+            'End of available indexed history.'
+        )
+
+        show('\n\n'.join(lines))
+
+    work(
+        lambda:history_call(API,request,session,cursor),
+        received
+    )
+
+
 def login():
     global oauth_token,token
     if busy or full.get(): return
 
     oauth_token=None
     token=None
+    clear_account_display()
 
     def done(value):
         global oauth_token,token
 
         oauth_token=token=value
 
-        show('Discord owner login verified. Say My profile or Authorize this device.')
-
-        account_task('my profile')
+        show('Discord login verified. Enter My profile or Authorize this device.')
+        history_task(True)
 
     work(lambda: discord_login(API,request),done)
 
@@ -726,7 +804,7 @@ def work(fn, done, activity="thinking", daemon=True):
             q.put((True, fn()))
 
         except Exception as e:
-            q.put((False, type(e).__name__))
+            q.put((False, http_diagnostic(e)))
 
     def poll():
 
@@ -750,8 +828,7 @@ def work(fn, done, activity="thinking", daemon=True):
 
         else:
             show(
-                "Request failed: " + value +
-                ". Check local dependencies, device credential or network."
+                "Request failed: " + value
             )
 
     threading.Thread(
@@ -2835,6 +2912,7 @@ def send(event=None):
         oauth_token=None
         token=None
         stop_control()
+        clear_account_display()
         entry.delete(0,'end')
         return
 
@@ -2868,6 +2946,17 @@ def send(event=None):
             shortcuts[key]()
             return
 
+    if key in ('chat history','older history'):
+
+        entry.delete(0,'end')
+
+        if not voice_dispatching and image is None and not busy and oauth_token:
+            history_task(key=='chat history')
+        else:
+            show('Sign in and use the local chat without an attachment.')
+
+        return
+
     if key in ('my profile','edit my profile','authorize this device'):
 
         entry.delete(0,'end')
@@ -2899,7 +2988,7 @@ def send(event=None):
         return
 
     if not token:
-        show("Local actions are ready. Configure the private device credential for cloud chat.")
+        show("Sign in with Discord for cloud chat. Device registration is separate.")
         return
 
     synthesis_request = not image and bool(

@@ -44,6 +44,8 @@ def verify_owner(api, request, device, oauth):
         or info.get('id') != device.split('_',2)[2].split('.')[0]
         or not d.get('athenaUserId')
         or d['athenaUserId'] != o.get('athenaUserId')
+        or not re.fullmatch(r'\d{17,20}',o.get('discordId') or '')
+        or d.get('discordId') != o.get('discordId')
         or o.get('device') is not None
     ):
         raise PermissionError('Owner or device mismatch')

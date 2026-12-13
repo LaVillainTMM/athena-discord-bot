@@ -64,6 +64,14 @@ export function profileView(account,core,devices,current,truncated=false){
     ...Object.fromEntries(PERSONAL.map(k=>[k,clean(core[k])])),
 
     savedLocationLabel:clean(core.location?.label,160),
+    nation:clean(core.nation),
+    voiceProfile:core.voiceProfile?{
+      profileId:clean(core.voiceProfile.profileId,128),
+      totalVoiceSeconds:Number.isFinite(core.voiceProfile.totalVoiceSeconds)
+        ?core.voiceProfile.totalVoiceSeconds:null,
+      totalSessions:Number.isSafeInteger(core.voiceProfile.totalSessions)
+        ?core.voiceProfile.totalSessions:null
+    }:null,
 
     linkedDevices:(Array.isArray(core.linkedDevices)?
       core.linkedDevices:[]).slice(0,50).map(d=>({
