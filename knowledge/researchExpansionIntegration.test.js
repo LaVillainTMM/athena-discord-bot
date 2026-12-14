@@ -349,3 +349,70 @@ test('regional sweep stops mid-run on provider cooldown and resumes checkpoint',
     ['A','B','B','C']
   );
 }));
+
+
+test('regional deep payment failure pauses remaining regions and preserves completed checkpoint',()=>harness(async({control,state,advance})=>{
+
+  const regions=['A','B','C'].map(name=>({name}));
+
+  const visits=[];
+
+  await assert.rejects(
+
+    control.regionalSweep(
+      'regional_deep',
+      3*control.DAY,
+      regions,
+      async r=>{
+
+        visits.push(r.name);
+
+        if(r.name==='B')
+          throw Object.assign(
+            Error('payment'),
+            {status:402}
+          );
+      }
+    ),
+
+    /incomplete/
+  );
+
+  assert.deepEqual(visits,['A','B']);
+
+  assert.deepEqual(
+    state.get('athena_research_jobs/regional_deep').checkpoint.regions,
+    ['A']
+  );
+
+  assert.equal(
+
+    (await control.regionalSweep(
+      'regional_deep',
+      3*control.DAY,
+      regions,
+      async r=>visits.push(r.name)
+    )).status,
+
+    'provider_cooldown'
+  );
+
+  advance(control.HOUR+1);
+
+  assert.equal(
+
+    (await control.regionalSweep(
+      'regional_deep',
+      3*control.DAY,
+      regions,
+      async r=>visits.push(r.name)
+    )).status,
+
+    'completed'
+  );
+
+  assert.deepEqual(
+    visits,
+    ['A','B','B','C']
+  );
+}));
