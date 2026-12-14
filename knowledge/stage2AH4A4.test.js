@@ -57,7 +57,7 @@ function db(rows={}){
       const q={
 
         where:(...a)=>{
-          assert.equal(a[0],'checkedAt');
+          assert.ok(['checkedAt','firstVerifiedAt'].includes(a[0]));
           return q;
         },
 

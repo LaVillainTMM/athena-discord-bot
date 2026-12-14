@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
+import {timelineCore,saveVerification} from './verificationTimeline.js';
 
 export function publicationDOI(s){
 
@@ -69,10 +70,8 @@ export async function recordPublication(db,doi,data){
     .update(fact.facts.doi)
     .digest('hex');
 
-  await db.collection('athena_verified_publication_metadata')
-    .doc(id).set(fact);
-
-  return fact;
+  const ref=db.collection('athena_verified_publication_metadata').doc(id);
+  return saveVerification(db,ref,fact,(saved,now)=>validPublication(fact.facts.doi,saved,now));
 }
 
 export async function cachedPublication(db,doi,now=Date.now()){
@@ -88,7 +87,12 @@ export async function cachedPublication(db,doi,now=Date.now()){
     .collection('athena_verified_publication_metadata')
     .doc(id).get()).data();
 
-  if(!saved||
+  return validPublication(doi,saved,now);
+}
+
+export function validPublication(doi,saved,now=Date.now()){
+  const core=timelineCore(saved);
+  if(!core||
     !Number.isSafeInteger(saved.checkedAt)||
     saved.checkedAt>now||
     now-saved.checkedAt>86400000)
@@ -107,12 +111,8 @@ export async function cachedPublication(db,doi,now=Date.now()){
     }
   },saved.checkedAt);
 
-  if(!rebuilt||
-    Object.keys(rebuilt).some(k=>
-      !isDeepStrictEqual(saved[k],rebuilt[k])))
-        return null;
-
-  return rebuilt;
+  if(!rebuilt||!isDeepStrictEqual(core,rebuilt)) return null;
+  return saved;
 }
 
 export function formatPublication(f){

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import {timelineCore,saveVerification} from './verificationTimeline.js';
 
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const TTL=86400000;
@@ -102,7 +103,8 @@ export function recallFact(id,data,now=Date.now()){
 
 export function validCachedRecall(id,saved,now=Date.now()){
 
-  if(!saved||
+  const core=timelineCore(saved);
+  if(!core||
      !Number.isSafeInteger(saved.checkedAt)||
      saved.checkedAt>now||
      now-saved.checkedAt>=TTL)
@@ -125,7 +127,7 @@ export function validCachedRecall(id,saved,now=Date.now()){
     }]
   },saved.checkedAt);
 
-  return r&&isDeepStrictEqual(r,saved)?r:null;
+  return r&&isDeepStrictEqual(r,core)?saved:null;
 }
 
 export async function lookupRecall(id,{db,fetchJSON,runJob}){
@@ -154,9 +156,8 @@ export async function lookupRecall(id,{db,fetchJSON,runJob}){
     if(!fact)
       return {status:'unverified',fact:null};
 
-    await ref.set(fact);
-
-    return {status:'source_verified',fact};
+    const saved=await saveVerification(db,ref,fact,(prior,now)=>validCachedRecall(id,prior,now));
+    return {status:'source_verified',fact:saved};
   });
 
   return job.status==='completed'

@@ -122,6 +122,7 @@ test('verified source storage and shared rate limit',async()=>{
   let saved,calls=0;
 
   const db={
+    runTransaction:async work=>work({get:async()=>({exists:saved!==undefined,data:()=>saved}),set:(_ref,f)=>{saved=f}}),
     collection:n=>{
 
       assert.equal(

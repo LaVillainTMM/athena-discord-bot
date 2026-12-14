@@ -302,8 +302,8 @@ export async function discoverPubMedSources(
       )?.value;
 
     try {
-      candidates.push(
-        buildSourceCandidate({
+      candidates.push({
+        ...buildSourceCandidate({
           provider: "pubmed",
 
           title: item.title,
@@ -323,8 +323,9 @@ export async function discoverPubMedSources(
 
           publicationType:
             item.pubtype?.[0]
-        })
-      );
+        }),
+        registryRecordId:String(id)
+      });
 
     } catch {
       // Skip malformed source metadata.

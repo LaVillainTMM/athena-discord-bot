@@ -247,6 +247,7 @@ test('only verified metadata gets stored in distinct collection and stale or cha
   let saved;
 
   const db={
+    runTransaction:async work=>work({get:async()=>({exists:saved!==undefined,data:()=>saved}),set:(_ref,f)=>{saved=f}}),
     collection:n=>{
       assert.equal(
         n,'athena_verified_publication_metadata'

@@ -1,5 +1,5 @@
-import {isDeepStrictEqual} from 'node:util';
-import {publicationFact} from './publicPublicationPolicy.js';
+import {validPublication} from './publicPublicationPolicy.js';
+import {newOnDay} from './verificationTimeline.js';
 import {validCachedRecall} from './officialRecallPolicy.js';
 
 export function learningQuestion(text){
@@ -29,25 +29,8 @@ function day(time,zone){
   }).format(time);
 }
 
-function publication(saved){
-
-  const f=saved?.facts;
-
-  const rebuilt=publicationFact(f?.doi,{
-    status:'ok',
-    'message-type':'work',
-    message:{
-      DOI:f?.doi,
-      title:[f?.title],
-      publisher:f?.publisher,
-      issued:{
-        'date-parts':[[f?.issuedYear]]
-      }
-    }
-  },saved?.checkedAt);
-
-  return rebuilt&&isDeepStrictEqual(saved,rebuilt)
-    ?rebuilt:null;
+function publication(saved,now){
+  return validPublication(saved?.facts?.doi,saved,now);
 }
 
 function short(v,n){
@@ -76,11 +59,12 @@ export async function recentLearning(db,{
 
     const today=day(now,zone);
 
-    const query=async(collection,validate)=>{
+    const todayRecord=t=>day(t,zone);
+    const query=async(collection,validate,field='checkedAt')=>{
 
       const snap=await db.collection(collection)
-        .where('checkedAt','>=',now-26*3600000)
-        .orderBy('checkedAt','desc')
+        .where(field,'>=',now-26*3600000)
+        .orderBy(field,'desc')
         .limit(12)
         .get();
 
@@ -89,9 +73,10 @@ export async function recentLearning(db,{
         .filter(r=>
           Number.isSafeInteger(r?.checkedAt)&&
           r.checkedAt<=now&&
-          day(r.checkedAt,zone)===today
+          todayRecord(r.checkedAt)===today &&
+          (field==='checkedAt'||newOnDay(r,today,todayRecord))
         )
-        .map(validate)
+        .map(r=>validate(r,now))
         .filter(Boolean);
     };
 
@@ -111,10 +96,11 @@ export async function recentLearning(db,{
 
         track(query(
           'athena_verified_official_recalls',
-          r=>validCachedRecall(
-            r.facts?.campaign,r,now
-          )
-        ))
+          r=>validCachedRecall(r.facts?.campaign,r,now)
+        )),
+        track(query('athena_verified_publication_metadata',publication,'firstVerifiedAt')),
+        track(query('athena_verified_official_recalls',
+          r=>validCachedRecall(r.facts?.campaign,r,now),'firstVerifiedAt'))
       ]).then(()=>settled.slice()),
 
       new Promise((resolve,reject)=>{
@@ -132,7 +118,7 @@ export async function recentLearning(db,{
       .flatMap(r=>
         r.status==='fulfilled'?r.value:[]
       )
-      .sort((a,b)=>b.checkedAt-a.checkedAt);
+      .sort((a,b)=>Number(newOnDay(b,today,todayRecord))-Number(newOnDay(a,today,todayRecord))||b.checkedAt-a.checkedAt);
 
     const f=records[0];
 
@@ -163,7 +149,11 @@ export async function recentLearning(db,{
 
       : `Today I verified or rechecked NHTSA recall ${f.facts.campaign}, which lists ${f.facts.potentialUnits.toLocaleString('en-US')} potentially affected units. That does not prove accident causation.`;
 
-    reply+=' I cannot tell whether this was my first discovery.';
+    if(newOnDay(f,today,todayRecord))
+      reply+=' My first recorded verification of this identifier was today.';
+    else if(Number.isSafeInteger(f.firstVerifiedAt))
+      reply+=' I first recorded verification on '+todayRecord(f.firstVerifiedAt)+'; today was a recheck.';
+    else reply+=' I cannot tell whether this was my first discovery.';
     if(results.some(r=>r.status==='rejected'))
       reply+=' Some other learning records were unavailable.';
 
