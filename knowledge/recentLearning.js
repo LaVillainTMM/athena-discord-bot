@@ -95,26 +95,34 @@ export async function recentLearning(db,{
         .filter(Boolean);
     };
 
+    const settled=[];
+    const track=p=>p.then(
+      value=>settled.push({status:'fulfilled',value}),
+      ()=>settled.push({status:'rejected'})
+    );
     const results=await Promise.race([
 
-      Promise.allSettled([
+      Promise.all([
 
-        query(
+        track(query(
           'athena_verified_publication_metadata',
           publication
-        ),
+        )),
 
-        query(
+        track(query(
           'athena_verified_official_recalls',
           r=>validCachedRecall(
             r.facts?.campaign,r,now
           )
-        )
-      ]),
+        ))
+      ]).then(()=>settled.slice()),
 
-      new Promise((_,reject)=>{
+      new Promise((resolve,reject)=>{
         timer=setTimeout(
-          ()=>reject(Error('deadline')),
+          ()=>{
+            if(!settled.length) reject(Error('deadline'));
+            else resolve([...settled,{status:'rejected'}]);
+          },
           timeoutMs
         );
       })
@@ -156,6 +164,8 @@ export async function recentLearning(db,{
       : `Today I verified or rechecked NHTSA recall ${f.facts.campaign}, which lists ${f.facts.potentialUnits.toLocaleString('en-US')} potentially affected units. That does not prove accident causation.`;
 
     reply+=' I cannot tell whether this was my first discovery.';
+    if(results.some(r=>r.status==='rejected'))
+      reply+=' Some other learning records were unavailable.';
 
     return voice
 

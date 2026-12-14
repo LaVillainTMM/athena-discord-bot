@@ -235,3 +235,117 @@ test("availability skips exhausted shared ledger keys without consuming an attem
  assert.deepEqual(await control.availableResearchURLs([url,other]),[url,other]);
  assert.equal(calls,4);
 }));
+
+
+test('regional news skips active provider cooldown before visiting regions',()=>harness(async({control,state,advance})=>{
+
+  let visits=0;
+
+  const regions=[
+    {name:'A'},
+    {name:'B'}
+  ];
+
+  state.set(
+    'athena_research_provider_state/google_news_rss',
+    {
+      blockedUntil:Date.now()+control.HOUR
+    }
+  );
+
+  const visit=async()=>{visits++};
+
+  assert.equal(
+    (await control.regionalSweep(
+      'regional_news',
+      control.DAY,
+      regions,
+      visit
+    )).status,
+    'provider_cooldown'
+  );
+
+  assert.equal(visits,0);
+
+  assert.equal(
+    state.has('athena_research_jobs/regional_news'),
+    false
+  );
+
+  advance(control.HOUR+1);
+
+  assert.equal(
+    (await control.regionalSweep(
+      'regional_news',
+      control.DAY,
+      regions,
+      visit
+    )).status,
+    'completed'
+  );
+
+  assert.equal(visits,2);
+}));
+
+test('regional sweep stops mid-run on provider cooldown and resumes checkpoint',()=>harness(async({control,state,advance})=>{
+
+  const visits=[];
+
+  const regions=['A','B','C'].map(
+    name=>({name})
+  );
+
+  await assert.rejects(
+    control.regionalSweep(
+      'regional_news',
+      control.DAY,
+      regions,
+      async r=>{
+
+        visits.push(r.name);
+
+        if(r.name==='B')
+          throw Object.assign(
+            Error('cooldown'),
+            {code:'PROVIDER_COOLDOWN'}
+          );
+      }
+    ),
+    /incomplete/
+  );
+
+  assert.deepEqual(
+    visits,['A','B']
+  );
+
+  const job=state.get(
+    'athena_research_jobs/regional_news'
+  );
+
+  assert.equal(
+    job.lastSuccessAt,
+    undefined
+  );
+
+  assert.deepEqual(
+    job.checkpoint.regions,
+    ['A']
+  );
+
+  advance(control.HOUR+1);
+
+  assert.equal(
+    (await control.regionalSweep(
+      'regional_news',
+      control.DAY,
+      regions,
+      async r=>visits.push(r.name)
+    )).status,
+    'completed'
+  );
+
+  assert.deepEqual(
+    visits,
+    ['A','B','B','C']
+  );
+}));
