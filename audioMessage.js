@@ -1,5 +1,6 @@
 import { writeFile, unlink } from "fs/promises";
 import { AttachmentBuilder } from "discord.js";
+import {synthesizeSpeech,localTtsEnabled} from './core/serviceContinuity.js';
 
 /* ── Azure TTS voice config ──
    en-GB-SoniaNeural  — natural RP British female (primary)
@@ -40,12 +41,12 @@ async function generateWithAzure(text, filepath) {
         "User-Agent":                "AthenaBot",
       },
       body: ssml,
+      signal: AbortSignal.timeout(15000)
     }
   );
 
   if (!response.ok) {
-    const err = await response.text().catch(() => "");
-    throw new Error(`Azure TTS ${response.status}: ${err.substring(0, 200)}`);
+    throw Object.assign(Error('Azure speech request failed'),{status:response.status});
   }
 
   const buffer = await response.arrayBuffer();
@@ -122,15 +123,12 @@ export async function sendAudioMessage(channel, text, label = "athena_voice") {
   const filepath = `/tmp/${safeName}_${Date.now()}.mp3`;
 
   try {
-    if (process.env.AZURE_SPEECH_KEY) {
-      console.log(`[AudioMessage] Using Azure TTS (${AZURE_VOICE})`);
-      try {
-        await generateWithAzure(audioText, filepath);
-      } catch (azureErr) {
-        console.error("[AudioMessage] Azure TTS failed:", azureErr.message);
-        cleanup(filepath);
-        return { ok: false, error: `Azure TTS error — ${azureErr.message}` };
-      }
+    if(process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
+
+      await synthesizeSpeech(audioText,filepath,{
+        cloud:process.env.AZURE_SPEECH_KEY?generateWithAzure:undefined
+      });
+
     } else {
       console.warn("[AudioMessage] AZURE_SPEECH_KEY not set — using Google TTS fallback");
       await generateWithGtts(audioText, filepath);

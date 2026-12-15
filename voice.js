@@ -11,9 +11,12 @@ import {
 } from "@discordjs/voice";
 import OpusScript from "opusscript";
 import { unlink, writeFileSync } from "fs";
-import { writeFile } from "fs/promises";
+import { writeFile, mkdtemp, rm } from "fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import { execFile } from "child_process";
 import { PassThrough } from "stream";
+import { transcribeAudio, synthesizeSpeech, localTtsEnabled, boundedQueue, audioClipper } from "./core/serviceContinuity.js";
 import ffmpegPath from "ffmpeg-static";
 import { admin, firestore } from "./firebase.js";
 import {
@@ -104,8 +107,7 @@ async function azureTtsToFile(text, filepath) {
   );
 
   if (!response.ok) {
-    const err = await response.text().catch(() => "");
-    throw new Error(`Azure TTS ${response.status}: ${err.substring(0, 200)}`);
+    throw Object.assign(Error("Azure speech request failed"),{status:response.status});
   }
 
   const buffer = await response.arrayBuffer();
@@ -718,15 +720,14 @@ export async function speak(
     state.speakingNow = true;
 
     try {
-      if (process.env.AZURE_SPEECH_KEY) {
+      if (process.env.AZURE_SPEECH_KEY || localTtsEnabled()) {
         const filepath =
           `/tmp/voice_${Date.now()}.mp3`;
 
         try {
-          await azureTtsToFile(
-            text.substring(0, 5000),
-            filepath
-          );
+          await synthesizeSpeech(text.substring(0,5000),filepath,{
+            cloud:process.env.AZURE_SPEECH_KEY?azureTtsToFile:undefined
+          });
 
           
 if (!isCurrent()) return false;
@@ -777,7 +778,8 @@ const completed = await playAndWait(
       guild.id,
       voiceChannel.id
     )
-  )
+  ),
+  reportOutcome
 );
 
 if (!completed) {
@@ -852,7 +854,8 @@ const completed = await playAndWait(
       guild.id,
       voiceChannel.id
     )
-  )
+  ),
+  reportOutcome
 );
 
 if (!completed) {
@@ -891,118 +894,91 @@ if (!completed) {
 
 /* Tracks users currently being recorded per guild — prevents duplicate subscriptions */
 const activeRecordings = new Map(); /* guildId_userId → true */
+const clipQueue=boundedQueue({limit:8,maxAge:25000});
 
 /* Transcribe an MP3 file using OpenAI Whisper */
-let whisperBlockedUntil = 0;
+async function transcribeWithWhisper(mp3FilePath){
 
-async function transcribeWithWhisper(mp3FilePath) {
-  if (Date.now() < whisperBlockedUntil) {
-    return null;
-  }
-  const openAiKey = process.env.OPENAI_API_KEY;
+  const key=process.env.OPENAI_API_KEY;
 
-  if (!openAiKey) {
-    console.error(
-      "[VoiceListen] OPENAI_API_KEY missing"
+  if(!key)
+    throw Object.assign(
+      Error('Cloud STT key missing'),
+      {status:401}
     );
-    return null;
-  }
 
-  console.log("[VoiceListen] Sending audio to Whisper...");
-  try {
-    const { readFileSync } = await import("fs");
-    const audioBytes = readFileSync(mp3FilePath);
-    const audioBlob = new Blob([audioBytes], { type: "audio/mpeg" });
-
-    const transcriptionModel =
-  process.env.ATHENA_TRANSCRIPTION_MODEL?.trim() ||
-  "gpt-4o-mini-transcribe";
-
-const form = new FormData();
-
-form.set("file", audioBlob, "audio.mp3");
-form.set("model", transcriptionModel);
-form.set("language", "en");
-form.set("response_format", "json");
-
-console.log(
-  `[VoiceTranscription] Model: ${transcriptionModel}`
-);
-
-    const res = await fetch(
-  "https://api.openai.com/v1/audio/transcriptions",
-  {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openAiKey}`
-    },
-    body: form,
-    signal: AbortSignal.timeout(20000),
-  }
-);
-
-    if (!res.ok) {
-  const errText = await res.text();
-
-  if (res.status === 429) {
-    whisperBlockedUntil = Date.now() + 60000;
-
-    console.warn(
-      "[VoiceListen] Whisper unavailable. Pausing requests for 60 seconds."
-    );
-  }
-
-  console.error(
-    `[VoiceListen] Whisper error ${res.status}:`,
-    errText.substring(0, 150)
+  const {readFile}=await import(
+    'node:fs/promises'
   );
 
-  return null;
-}
+  const form=new FormData();
 
-    const data = await res.json();
-let transcript = data.text?.trim() || null;
+  form.set(
+    'file',
+    new Blob(
+      [await readFile(mp3FilePath)],
+      {type:'audio/mpeg'}
+    ),
+    'audio.mp3'
+  );
 
-if (transcript) {
-  const normalized = transcript
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "")
-    .replace(/\s+/g, "")
-    .trim();
+  form.set(
+    'model',
+    process.env.ATHENA_TRANSCRIPTION_MODEL?.trim()||
+    'gpt-4o-mini-transcribe'
+  );
 
-  const repeatedFragment =
-    /^(you|bye|uh|um|hmm){2,}$/
-      .test(normalized);
+  form.set('language','en');
 
-  if (repeatedFragment) {
-    console.log(
-      "[VoiceTranscription] Repeated fragment rejected"
+  form.set('response_format','json');
+
+  const res=await fetch(
+
+    'https://api.openai.com/v1/audio/transcriptions',
+
+    {
+      method:'POST',
+
+      headers:{
+        Authorization:`Bearer ${key}`
+      },
+
+      body:form,
+
+      signal:AbortSignal.timeout(20000)
+    }
+  );
+
+  if(!res.ok){
+
+    const data=await res.json().catch(()=>({}));
+
+    const exhausted=
+      data?.error?.code==='insufficient_quota'||
+      /no credits remaining|insufficient quota/i.test(
+        data?.error?.message||''
+      );
+
+    throw Object.assign(
+      Error('Cloud STT failed'),
+      {
+        status:res.status,
+        code:exhausted?'insufficient_quota':undefined
+      }
     );
-
-    transcript = null;
   }
-}
-if (transcript) {
-  console.log("[VoiceListen] Transcription successful");
-} else {
-  console.warn("[VoiceListen] Empty transcription");
-}
 
-return transcript;
-  } catch (err) {
-    console.error("[VoiceListen] Whisper transcription failed:", err.message);
-    return null;
-  }
+  return (await res.json()).text;
 }
 
 /* Convert raw PCM buffer → MP3 file via ffmpeg */
 function pcmToMp3(pcmBuffer, outputPath) {
   return new Promise((resolve, reject) => {
     const inputPath = outputPath.replace(".mp3", ".pcm");
-    writeFileSync(inputPath, pcmBuffer);
+    writeFileSync(inputPath, pcmBuffer,{mode:0o600});
 
     execFile(
-      ffmpegPath,
+      process.env.ATHENA_FFMPEG || ffmpegPath,
       [
         "-y",
         "-f", "s16le",
@@ -1080,10 +1056,11 @@ async function processVoiceSample(
   isCurrent,
   acceptTurn
 ) {
-  if (opusChunks.length === 0) return;
+  if(!opusChunks.length||!isCurrent())return;
 
-  const ts = Date.now();
-  const mp3Path = `/tmp/voice_${userId}_${ts}.mp3`;
+  const dir=await mkdtemp(join(tmpdir(),'athena-stt-'));
+
+  const mp3Path=join(dir,'clip.mp3');
 
   try {
     
@@ -1142,12 +1119,24 @@ console.log(
   `[VoiceTranscription] Starting: ${user.username} (${userId})`
 );
 
-const transcript = await transcribeWithWhisper(mp3Path);
+const result = await transcribeAudio(mp3Path,{
+  cloud:process.env.OPENAI_API_KEY?transcribeWithWhisper:undefined,
+  current:isCurrent
+});
+
+const transcript=result.text;
+
+console.log(
+  '[VoiceTranscription] outcome',
+  result.status,
+  result.engine||'',
+  result.failures||[]
+);
 
 console.log(
   `[VoiceTranscription] Completed: ${user.username} | ` +
   `${Date.now() - transcriptionStartedAt}ms | ` +
-  `Result: ${transcript ? "success" : "empty"}`
+  `Result: ${result.status}`
 );
 
         // Background audio is processed temporarily.
@@ -1172,19 +1161,26 @@ console.log(
       const channelId = voiceConnections.get(guild.id)?.channelId;
       const channel   = channelId ? guild.channels.cache.get(channelId) : null;
       Promise.resolve()
-        .then(() => onTranscriptCallback({
-          user, userId, guild, channel, transcript: transcript.trim(),
-          sessionId: sessionId || null,
-durationMs,
-isCurrent,
-acceptTurn,
-        }))
+        .then(() => {
+
+          if(!isCurrent()||!channel?.members.has(userId)||!onTranscriptCallback)
+            return;
+
+          console.log('[VoiceTranscription] dispatched',result.engine);
+
+          return onTranscriptCallback({
+            user,userId,guild,channel,
+            transcript:transcript.trim(),
+            sessionId:sessionId||null,
+            durationMs,isCurrent,acceptTurn
+          });
+        })
         .catch(err => console.error("[VoiceListen] Active-listen handler error:", err.message));
     }
   } catch (err) {
     console.error(`[VoiceListen] processVoiceSample error for ${user.username}:`, err.message);
   } finally {
-    unlink(mp3Path, () => {});
+    await rm(dir,{recursive:true,force:true});
   }
 }
 
@@ -1335,57 +1331,80 @@ const acceptTurn = () => {
     },
   });
 
-      const opusChunks = [];
-      const startTime = Date.now();
+      const clipper=audioClipper((opusChunks,durationMs)=>{
 
-      opusStream.on("data", (chunk) => {
-  opusChunks.push(chunk);
-});
-      opusStream.on("end", async () => {
-  activeRecordings.delete(key);
+        console.log(
+          '[VoiceListen] Audio clip ready',
+          opusChunks.length,
+          durationMs
+        );
 
-  const durationMs = Date.now() - startTime;
+        if(
+          !isCurrent()||
+          !guild.channels.cache.get(channelId)?.members.has(userId)
+        )return;
 
-  console.log(
-    `[VoiceListen] Recording completed: ${user.username} ` +
-    `(${userId}) | Packets: ${opusChunks.length} | ` +
-    `Duration: ${durationMs}ms`
-  );
+        if(opusChunks.length<20){
 
-  if (!isCurrent()) {
-    console.log(
-      `[VoiceListen] Discarded stale recording: ${user.username}`
-    );
-    return;
-  }
+          console.log('[VoiceListen] Insufficient audio');
 
-  if (opusChunks.length < 20) {
-    console.log(
-      `[VoiceListen] Insufficient audio: ${user.username}`
-    );
-    return;
-  }
+          return;
+        }
 
-  processVoiceSample(
-    userId,
-    user,
-    guild,
-    opusChunks,
-    durationMs,
-    sessionId,
-    isCurrent,
-    acceptTurn
-  ).catch((err) =>
-    console.error(
-      `[VoiceListen] Processing failed for ${user.username}:`,
-      err.message
-    )
-  );
-});
-      opusStream.on("error", (err) => {
-        activeRecordings.delete(key);
-        console.error(`[VoiceListen] Audio stream error for ${user.username}:`, err.message);
+        const current=()=>isCurrent()&&Boolean(
+          guild.channels.cache.get(channelId)?.members.has(userId)
+        );
+
+        void clipQueue(
+
+          ()=>processVoiceSample(
+            userId,user,guild,
+            opusChunks,durationMs,
+            sessionId,current,acceptTurn
+          ),
+
+          current
+
+        ).then(r=>{
+
+          if(r.status!=='completed')
+
+            console.warn(
+              '[VoiceTranscription] clip not processed',
+              r.status
+            );
+        });
       });
+
+      opusStream.on("data",chunk=>{
+
+        if(!isCurrent())return;
+
+        if(!clipper.push(chunk))
+
+          console.warn(
+            '[VoiceListen] Invalid packet skipped'
+          );
+      });
+
+      opusStream.on("end",()=>{
+
+        activeRecordings.delete(key);
+
+        if(isCurrent())clipper.flush();
+
+        else clipper.discard();
+      });
+
+      opusStream.on("error",()=>{
+
+        activeRecordings.delete(key);
+
+        clipper.discard();
+
+        console.warn('[VoiceListen] Audio stream error');
+      });
+
     } catch (err) {
       activeRecordings.delete(`${guild.id}_${userId}`);
       console.error("[VoiceListen] speaking.start error:", err.message);

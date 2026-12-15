@@ -23,6 +23,7 @@ import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js
 import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasurementPolicy.js";
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
 import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "../knowledge/publicEvidenceIntegration.js";
+import {cloudChatReady,geminiCall,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
@@ -759,6 +760,9 @@ function registerClientRoutes(app) {
 
         const { owner, identity } = req.athenaClient;
 
+        if(!image&&continuityQuestion(text))
+          return res.json({reply:continuityStatus()});
+
         if (!image && publicFactQuestion(text)) {
 
           return res.json({
@@ -916,7 +920,7 @@ function registerClientRoutes(app) {
           text:
             publicEvidenceBlock(publicEvidence)+
             buildCognitiveKnowledgeBlock(knowledge) +
-            (await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY))) +
+            (cloudChatReady()?await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY)): "") +
             "\n" +
             JSON.stringify({
               history,
@@ -938,25 +942,47 @@ function registerClientRoutes(app) {
           });
         }
 
-        let result;
+        let reply='';
 
         try{
 
-          result=await model.generateContent(parts);
+          const result=await geminiCall(
+            ()=>model.generateContent(parts)
+          );
+
+          reply=result.response.text().trim();
 
         }catch(error){
 
-          if(publicEvidence.rows.length)return res.json({
-            reply:formatPublicEvidence(publicEvidence)
-          });
-
-          throw error;
+          if(image)throw error;
         }
 
-        const reply =
-          result.response.text().trim();
+        if(!reply){
 
-        if (!reply) return res.sendStatus(503);
+          if(image)return res.sendStatus(503);
+
+          if(publicEvidence.rows.length)
+            return res.json({
+              reply:formatPublicEvidence(publicEvidence)
+            });
+
+          reply=await localAnswer(
+
+            text,
+
+            buildCognitiveKnowledgeBlock(knowledge)+
+
+            JSON.stringify({
+              history:history.slice(-8),
+              recalled:memory.recalled
+            })
+          );
+
+          if(!reply)
+            return res.json({
+              reply:continuityUnavailable
+            });
+        }
 
         // Preserve private text conversations.
         // Do not persist uploaded images or image-derived replies.

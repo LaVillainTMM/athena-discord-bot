@@ -1,0 +1,6 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.speech"
+
+[deploy]
+startCommand = "npm run start"

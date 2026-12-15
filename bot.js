@@ -68,6 +68,7 @@ import { handlePersonalTaskCommand } from "./strategy/athenaGoalManager.js";
 import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from './core/serviceContinuity.js';
 import { admin, firestore } from "./firebase.js";
 import {
   getOrCreateAthenaUser,
@@ -542,6 +543,14 @@ const SEARCH_GROUNDING_MODELS = new Set([
 ]);
 
 async function getWorkingModel() {
+
+  if(!process.env.GOOGLE_GENAI_API_KEY)
+
+    throw Object.assign(
+      Error('Gemini key missing'),
+      {status:401}
+    );
+
   if (activeModel) return activeModel;
   for (const name of MODEL_CANDIDATES) {
     try {
@@ -562,6 +571,10 @@ async function getWorkingModel() {
       console.log(`[Gemini] Using model: ${name}`);
       return activeModel;
     } catch (err) {
+
+      if(['billing','rate_limit','authorization'].includes(failureCode(err)))
+        throw err;
+
       const safeError = String(
   err.message || "Unknown error"
 ).split(
@@ -967,9 +980,9 @@ async function getFastVoiceResponse(
       knowledgeResult
     );
 
-  const result = await chat.sendMessage(
+  const result = await geminiCall(()=>chat.sendMessage(
     memoryBlock(memory) + knowledgeBlock + content
-  );
+  ));
   const reply = result.response.text()?.trim();
 
   console.log(
@@ -1016,6 +1029,9 @@ async function getAthenaResponse(
   options = {}
 ) {
   console.log(`[Athena] Processing message from ${athenaUserId}: "${content.substring(0, 50)}..."`);
+
+  if(continuityQuestion(options.recallQuery||content))
+    return continuityStatus();
 
   if (learningQuestion(options.recallQuery || content)) {
     if (options.isCurrent && !options.isCurrent()) return "";
@@ -1068,6 +1084,7 @@ async function getAthenaResponse(
 
   if (
     options.voice &&
+    cloudChatReady() &&
     process.env.ATHENA_FAST_VOICE === "true" &&
     intelligenceRoute.mode === "fast" &&
     !ordinaryEvidenceTopic(options.recallQuery || content) &&
@@ -1199,7 +1216,7 @@ if (options.voice) {
   const knowledgeBlock =
     publicEvidenceBlock(publicEvidence) +
     buildCognitiveKnowledgeBlock(knowledgeResult) +
-    (options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI));
+    (!cloudChatReady()||options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI));
 
   /* ── Live weather lookup ──────────────────────────────────────────────────
      If the user asked about weather, fetch real-time data and inject it as a
@@ -1355,7 +1372,7 @@ const fullMessage =
   let reply = "";
 
   try {
-    reply = await requestReply(await getWorkingModel());
+    reply = await geminiCall(async()=>requestReply(await getWorkingModel()));
 
     if (!reply) {
       console.warn(
@@ -1367,7 +1384,7 @@ const fullMessage =
         systemInstruction: ATHENA_SYSTEM_PROMPT
       });
 
-      reply = await requestReply(ungroundedModel);
+      reply = await geminiCall(()=>requestReply(ungroundedModel));
     }
 
   } catch (error) {
@@ -1382,7 +1399,7 @@ const fullMessage =
     if (options.isCurrent && !options.isCurrent()) return "";
 
     try {
-      reply = await requestReply(await getWorkingModel());
+      reply = await geminiCall(async()=>requestReply(await getWorkingModel()));
 
     } catch (retryError) {
 
@@ -1397,7 +1414,25 @@ const fullMessage =
 
   if (!reply) {
     if(publicEvidence.rows.length)return formatPublicEvidence(publicEvidence,{voice:Boolean(options.voice)});
-    return "I seem to be having trouble right now. Please try again shortly.";
+    reply=await localAnswer(
+
+      options.recallQuery||content,
+
+      publicEvidenceBlock(publicEvidence)+
+      buildCognitiveKnowledgeBlock(knowledgeResult)+
+      olderMemoryBlock+
+      JSON.stringify(historyEntries.slice(-8)),
+
+      {
+        voice:Boolean(options.voice),
+        current:options.isCurrent||(()=>true)
+      }
+    );
+
+    if(options.isCurrent&&!options.isCurrent())
+      return "";
+
+    if(!reply)return continuityUnavailable;
   }
 
   /* Only persist a real response — empty/whitespace replies would poison
@@ -1932,6 +1967,9 @@ async function generateRetainedVoiceResponse(
     return null;
   }
 
+  if(continuityQuestion(request.request))
+    return isActive()?continuityStatus():null;
+
   if (learningQuestion(request.request)) {
     const answer=await recentLearning(firestore,{voice:true});
     return isActive()?answer:null;
@@ -2024,13 +2062,19 @@ Provide additional detail when requested.
 
   try{
 
-    result=await model.generateContent(publicEvidenceBlock(publicEvidence)+memoryBlock(memory)+JSON.stringify(memory.history)+"\nCurrent request: "+request.request);
+    result=await geminiCall(()=>model.generateContent(publicEvidenceBlock(publicEvidence)+memoryBlock(memory)+JSON.stringify(memory.history)+"\nCurrent request: "+request.request));
 
   }catch(error){
 
     if(publicEvidence.rows.length)return isActive()?formatPublicEvidence(publicEvidence,{voice:true}):null;
 
-    throw error;
+    const fallback=await localAnswer(
+      request.request,
+      memoryBlock(memory)+JSON.stringify(memory.history.slice(-8)),
+      {voice:true,current:isActive}
+    );
+
+    return isActive()?(fallback||continuityUnavailable):null;
   }
 
   if (!isActive()) return null;
@@ -2041,9 +2085,16 @@ Provide additional detail when requested.
     "[RetainedConversation] Answer generated"
   );
 
-  return typeof response === "string"
-    ? response.trim()
-    : null;
+  if(typeof response==='string'&&response.trim())
+    return response.trim();
+
+  const fallback=await localAnswer(
+    request.request,
+    memoryBlock(memory)+JSON.stringify(memory.history.slice(-8)),
+    {voice:true,current:isActive}
+  );
+
+  return isActive()?(fallback||continuityUnavailable):null;
 }
 
 /* ---------------- DELIVERY AUTHORIZATION ---------------- */

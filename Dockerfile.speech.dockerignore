@@ -1,0 +1,14 @@
+.git
+node_modules
+.env
+.env.*
+serviceAccountKey.json
+firebase-service-account.json
+*-firebase-adminsdk-*.json
+**/__pycache__
+*.log
+*.wav
+*.mp3
+*.pcm
+*.ogg
+*.zip
