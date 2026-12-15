@@ -4,6 +4,7 @@ import {mkdtemp,writeFile,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createSttWorker} from './localSpeechWorker.js';
 
 const run=promisify(execFile);
 const hour=3600000;
@@ -241,7 +242,7 @@ export function continuityStatus(){
     '. Local speech recognition is '+
     (process.env.ATHENA_STT_MODEL_DIR&&
      process.env.ATHENA_STT_PYTHON
-       ?'configured':'not configured')+
+       ?(speechWorker?.status()||'not_started'):'not configured')+
 
     '. Local voice synthesis is '+
     (localTtsEnabled()?'enabled':'disabled')+
@@ -287,53 +288,132 @@ export function validTranscript(text){
 // LOCAL SPEECH RECOGNITION
 // =====================================================
 
-async function localTranscribe(path,current){
 
-  if(
-    !process.env.ATHENA_STT_MODEL_DIR||
-    !process.env.ATHENA_STT_PYTHON
-  )throw Error('Local STT not configured');
+let speechWorker=null;
 
-  const result=await queue(async()=>{
+const speechConfigured=()=>Boolean(
 
-    const script=fileURLToPath(
-      new URL(
-        '../scripts/localTranscribe.py',
-        import.meta.url
-      )
-    );
+  process.env.ATHENA_STT_PYTHON&&
 
-    const {stdout}=await run(
+  process.env.ATHENA_STT_MODEL_DIR
+);
+
+function worker(){
+
+  if(!speechConfigured())
+    throw Error('Local STT not configured');
+
+  if(!speechWorker)
+
+    speechWorker=createSttWorker(
 
       process.env.ATHENA_STT_PYTHON,
 
       [
-        script,
-        path,
+
+        fileURLToPath(
+          new URL(
+            '../scripts/localTranscribe.py',
+            import.meta.url
+          )
+        ),
+
+        '--worker',
+
         process.env.ATHENA_STT_MODEL_DIR
       ],
 
       {
-        timeout:20000,
-        maxBuffer:32768,
-        windowsHide:true,
 
         env:{
+
           PATH:process.env.PATH||'',
+
           HOME:process.env.HOME||tmpdir(),
+
           HF_HUB_OFFLINE:'1',
+
           TRANSFORMERS_OFFLINE:'1'
         }
       }
     );
 
-    return JSON.parse(stdout).text;
+  return speechWorker;
+}
 
-  },current);
+export async function startLocalSpeech(){
+
+  console.log(
+
+    '[SpeechRuntime]',
+
+    JSON.stringify({
+
+      mode:process.env.ATHENA_STT_MODE||'cloud-first',
+
+      localConfigured:speechConfigured(),
+
+      localTts:localTtsEnabled(),
+
+      localChatConfigured:Boolean(
+
+        localChatURL(process.env.ATHENA_LOCAL_CHAT_HOST)&&
+
+        process.env.ATHENA_LOCAL_CHAT_MODEL
+      )
+    })
+  );
+
+  if(!speechConfigured()){
+
+    console.warn(
+      '[SpeechRuntime] local_stt_not_configured'
+    );
+
+    return false;
+  }
+
+  try{
+
+    await worker().start();
+
+    console.log(
+      '[SpeechRuntime] local_stt_model_loaded'
+    );
+
+    return true;
+
+  }catch(e){
+
+    console.warn(
+      '[SpeechRuntime] local_stt_load_failed',
+      e.code||'unavailable'
+    );
+
+    return false;
+  }
+}
+
+export function stopLocalSpeech(){
+
+  speechWorker?.close();
+}
+
+async function localTranscribe(path,current){
+
+  const result=await queue(
+
+    ()=>worker().transcribe(path,current),
+
+    current
+  );
 
   if(result.status!=='completed')
+
     throw Object.assign(
+
       Error('Local STT '+result.status),
+
       {code:result.status}
     );
 
@@ -368,6 +448,7 @@ export async function transcribeAudio(
   let empty=false;
 
   const failures=[];
+  const missingLocal=engines.includes('local')&&!localConfigured;
 
   for(const engine of engines){
 
@@ -420,7 +501,7 @@ export async function transcribeAudio(
 
     text:null,
 
-    failures
+    failures:missingLocal?[...failures,'local_not_configured']:failures
   };
 }
 

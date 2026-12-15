@@ -68,7 +68,7 @@ import { handlePersonalTaskCommand } from "./strategy/athenaGoalManager.js";
 import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from './core/serviceContinuity.js';
+import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
 import { admin, firestore } from "./firebase.js";
 import {
   getOrCreateAthenaUser,
@@ -3865,6 +3865,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 
 /* ---------------- READY ---------------- */
 client.once(Events.ClientReady, async () => {
+  void startLocalSpeech();
     startKnowledgeSyncWorker();
   void startUniversalIndexWorker().catch(
   error => {
@@ -4382,6 +4383,7 @@ async function shutdown(signal) {
   const drained =
     workerLifecycle.drain(8000);
 
+  stopLocalSpeech();
   stopKnowledgeSyncWorker();
 
   apiServer.close();

@@ -5,6 +5,12 @@ node_modules
 serviceAccountKey.json
 firebase-service-account.json
 *-firebase-adminsdk-*.json
+**/node_modules
+**/.env
+**/.env.*
+**/serviceAccountKey.json
+**/firebase-service-account.json
+**/*-firebase-adminsdk-*.json
 **/__pycache__
 *.log
 *.wav
