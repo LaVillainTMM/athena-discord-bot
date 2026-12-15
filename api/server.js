@@ -22,6 +22,7 @@ import { accountHistory } from "./accountHistoryPolicy.js";
 import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js";
 import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasurementPolicy.js";
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
+import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "../knowledge/publicEvidenceIntegration.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
@@ -765,10 +766,19 @@ function registerClientRoutes(app) {
           });
         }
 
+        const claim=!image&&claimRequest(text);
+
+        if(claim)return res.json({
+          reply:await assessClaim(firestore,claim,{
+            enabled:process.env.ATHENA_PUBLIC_SEMANTIC_ASSESSMENT==='true',
+            classify:semanticClassifier(new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY))
+          })
+        });
+
         if (!image && sourceAssessmentQuestion(text)) {
 
           return res.json({
-            reply:await sourceAssessmentAnswer(firestore,text)
+            reply:formatPublicEvidence(await lookupPublicEvidence(firestore,sourceAssessmentQuestion(text)))
           });
         }
 
@@ -900,9 +910,11 @@ function registerClientRoutes(app) {
 
         }, { timeout: 25000 });
 
+        const publicEvidence=await lookupPublicEvidence(firestore,!image?ordinaryEvidenceTopic(text):null);
         const parts = [{
 
           text:
+            publicEvidenceBlock(publicEvidence)+
             buildCognitiveKnowledgeBlock(knowledge) +
             (await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY))) +
             "\n" +
@@ -926,8 +938,20 @@ function registerClientRoutes(app) {
           });
         }
 
-        const result =
-          await model.generateContent(parts);
+        let result;
+
+        try{
+
+          result=await model.generateContent(parts);
+
+        }catch(error){
+
+          if(publicEvidence.rows.length)return res.json({
+            reply:formatPublicEvidence(publicEvidence)
+          });
+
+          throw error;
+        }
 
         const reply =
           result.response.text().trim();

@@ -60,6 +60,7 @@ import { startAthenaAPI } from "./api/server.js";
 import { learningQuestion, recentLearning } from "./knowledge/recentLearning.js";
 import { publicFactAnswer, publicFactQuestion } from "./knowledge/publicMeasurementPolicy.js";
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "./knowledge/publicSourceAssessment.js";
+import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "./knowledge/publicEvidenceIntegration.js";
 import { loadActiveMemory, memoryBlock } from "./memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS, groundedSourceLinks } from "./knowledge/eventEvidencePolicy.js";
 import { buildLiveInvestigationBlock } from "./knowledge/investigationContext.js";
@@ -1034,15 +1035,27 @@ async function getAthenaResponse(
     return options.isCurrent && !options.isCurrent()?"":reply;
   }
 
+  const claim=claimRequest(options.recallQuery || content);
+
+  if(claim){
+
+    if(options.isCurrent && !options.isCurrent())return "";
+
+    const answer=await assessClaim(firestore,claim,{
+      voice:Boolean(options.voice),
+      enabled:process.env.ATHENA_PUBLIC_SEMANTIC_ASSESSMENT==='true',
+      classify:semanticClassifier(genAI)
+    });
+
+    return options.isCurrent && !options.isCurrent()?"":answer;
+  }
+
   if(sourceAssessmentQuestion(options.recallQuery || content)){
 
     if(options.isCurrent && !options.isCurrent())return "";
 
-    const answer=await sourceAssessmentAnswer(
-      firestore,
-      options.recallQuery || content,
-      {voice:Boolean(options.voice)}
-    );
+    const result=await lookupPublicEvidence(firestore,sourceAssessmentQuestion(options.recallQuery || content));
+    const answer=formatPublicEvidence(result,{voice:Boolean(options.voice)});
 
     return options.isCurrent && !options.isCurrent()?"":answer;
   }
@@ -1057,6 +1070,7 @@ async function getAthenaResponse(
     options.voice &&
     process.env.ATHENA_FAST_VOICE === "true" &&
     intelligenceRoute.mode === "fast" &&
+    !ordinaryEvidenceTopic(options.recallQuery || content) &&
     (
       !intelligenceRoute.requiresEvidence ||
       (
@@ -1181,7 +1195,9 @@ if (options.voice) {
   }
 
   const liveContext = buildLiveContext();
-    const knowledgeBlock =
+    const publicEvidence=await lookupPublicEvidence(firestore,ordinaryEvidenceTopic(options.recallQuery || content));
+  const knowledgeBlock =
+    publicEvidenceBlock(publicEvidence) +
     buildCognitiveKnowledgeBlock(knowledgeResult) +
     (options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI));
 
@@ -1380,6 +1396,7 @@ const fullMessage =
   if (options.isCurrent && !options.isCurrent()) return "";
 
   if (!reply) {
+    if(publicEvidence.rows.length)return formatPublicEvidence(publicEvidence,{voice:Boolean(options.voice)});
     return "I seem to be having trouble right now. Please try again shortly.";
   }
 
@@ -1931,13 +1948,22 @@ async function generateRetainedVoiceResponse(
     return isActive()?reply:null;
   }
 
+  const claim=claimRequest(request.request);
+
+  if(claim){
+
+    const answer=await assessClaim(firestore,claim,{
+      voice:true,
+      enabled:process.env.ATHENA_PUBLIC_SEMANTIC_ASSESSMENT==='true',
+      classify:semanticClassifier(genAI)
+    });
+
+    return isActive()?answer:null;
+  }
+
   if(sourceAssessmentQuestion(request.request)){
 
-    const answer=await sourceAssessmentAnswer(
-      firestore,
-      request.request,
-      {voice:true}
-    );
+    const answer=formatPublicEvidence(await lookupPublicEvidence(firestore,sourceAssessmentQuestion(request.request)),{voice:true});
 
     return isActive()?answer:null;
   }
@@ -1990,9 +2016,22 @@ Provide additional detail when requested.
     "[RetainedConversation] Generating restricted answer"
   );
 
-  const result = await model.generateContent(
-    memoryBlock(memory) + JSON.stringify(memory.history) + "\nCurrent request: " + request.request
-  );
+  const publicEvidence=await lookupPublicEvidence(firestore,ordinaryEvidenceTopic(request.request));
+
+  if(!isActive())return null;
+
+  let result;
+
+  try{
+
+    result=await model.generateContent(publicEvidenceBlock(publicEvidence)+memoryBlock(memory)+JSON.stringify(memory.history)+"\nCurrent request: "+request.request);
+
+  }catch(error){
+
+    if(publicEvidence.rows.length)return isActive()?formatPublicEvidence(publicEvidence,{voice:true}):null;
+
+    throw error;
+  }
 
   if (!isActive()) return null;
 
