@@ -21,6 +21,7 @@ import { personalFields, profileView, deviceView, enrollmentRecord, sameEnrollme
 import { accountHistory } from "./accountHistoryPolicy.js";
 import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js";
 import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasurementPolicy.js";
+import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
@@ -761,6 +762,13 @@ function registerClientRoutes(app) {
 
           return res.json({
             reply:await publicFactAnswer(firestore,text)
+          });
+        }
+
+        if (!image && sourceAssessmentQuestion(text)) {
+
+          return res.json({
+            reply:await sourceAssessmentAnswer(firestore,text)
           });
         }
 

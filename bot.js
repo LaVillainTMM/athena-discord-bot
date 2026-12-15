@@ -59,6 +59,7 @@ import {
 import { startAthenaAPI } from "./api/server.js";
 import { learningQuestion, recentLearning } from "./knowledge/recentLearning.js";
 import { publicFactAnswer, publicFactQuestion } from "./knowledge/publicMeasurementPolicy.js";
+import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "./knowledge/publicSourceAssessment.js";
 import { loadActiveMemory, memoryBlock } from "./memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS, groundedSourceLinks } from "./knowledge/eventEvidencePolicy.js";
 import { buildLiveInvestigationBlock } from "./knowledge/investigationContext.js";
@@ -1033,6 +1034,19 @@ async function getAthenaResponse(
     return options.isCurrent && !options.isCurrent()?"":reply;
   }
 
+  if(sourceAssessmentQuestion(options.recallQuery || content)){
+
+    if(options.isCurrent && !options.isCurrent())return "";
+
+    const answer=await sourceAssessmentAnswer(
+      firestore,
+      options.recallQuery || content,
+      {voice:Boolean(options.voice)}
+    );
+
+    return options.isCurrent && !options.isCurrent()?"":answer;
+  }
+
   const memoryScope = !guild && !channel && !options.voice && options.privateRecall === true
     ? { kind: "private_dm" }
     : guild?.id && channel?.id ? { kind: "shared", guildId: guild.id, channelId: channel.id } : null;
@@ -1915,6 +1929,17 @@ async function generateRetainedVoiceResponse(
     );
 
     return isActive()?reply:null;
+  }
+
+  if(sourceAssessmentQuestion(request.request)){
+
+    const answer=await sourceAssessmentAnswer(
+      firestore,
+      request.request,
+      {voice:true}
+    );
+
+    return isActive()?answer:null;
   }
 
   const identity = await getAthenaUserIdForDiscordId(request.discordUserId);
