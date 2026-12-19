@@ -4365,7 +4365,7 @@ client.login(process.env.DISCORD_TOKEN);
 
 // Initialize Athena's cross-platform gateway
 
-const apiServer = startAthenaAPI();
+const apiServer = startAthenaAPI(client);
 
 let shuttingDown = false;
 

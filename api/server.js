@@ -15,6 +15,7 @@ import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.j
 import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { registerTaskHandoff } from "./taskHandoff.js";
+import { registerDirectDmHistory } from "./directDmHistory.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
@@ -1026,6 +1027,7 @@ export function startAthenaAPI() {
   app.disable("x-powered-by");
   const clientAuth=registerClientRoutes(app);
   registerTaskHandoff(app,clientAuth,express.json,firestore);
+  registerDirectDmHistory(app,clientAuth,express.json,arguments[0]);
 
   app.use(express.json({
     limit: "32kb"

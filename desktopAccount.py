@@ -67,7 +67,7 @@ def http_diagnostic(error):
 
     if endpoint not in (
         'login-config','login-exchange','me','profile',
-        'history','enroll','chat','evidence','resources'
+        'history','discord-dm-history','enroll','chat','evidence','resources'
     ):
         endpoint='gateway'
 

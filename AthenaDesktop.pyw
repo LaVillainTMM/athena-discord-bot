@@ -38,6 +38,7 @@ from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
 from desktopExperience import receipt, reviewed, store_for, advice
 from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history_call, http_diagnostic
+from desktopDmHistory import call as dm_history_call, format_page as format_dm_page
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
     ordered, due_reminders, reminder_key, task_line)
 from datetime import datetime, timedelta
@@ -159,6 +160,7 @@ device_token = load_device_token()
 token = None
 oauth_token = None
 history_cursor = None
+dm_history_cursor = None
 last_task = None
 task_reminder_state = None
 approving = False
@@ -311,7 +313,7 @@ def activate_visualizer(minimize=True):
         except OSError:
 
             show('Visualizer could not start.')
-            return
+            return False
 
         show(
             'Visualizer started. '
@@ -335,6 +337,8 @@ def activate_visualizer(minimize=True):
                 show(
                     'Visualizer exited. See local log: ' + str(log_path)
                 )
+                if full.get():
+                    stop_control()
 
             elif visual_process is p:
 
@@ -345,6 +349,8 @@ def activate_visualizer(minimize=True):
     if minimize and not full.get():
 
         root.iconify()
+
+    return True
 
 
 def summon_visualizer():
@@ -602,9 +608,10 @@ def emergency_control_tick():
 
 def clear_account_display():
 
-    global history_cursor,image,task_reminder_state,last_task
+    global history_cursor,dm_history_cursor,image,task_reminder_state,last_task
 
     history_cursor=None
+    dm_history_cursor=None
     image=None
     task_reminder_state=None
     last_task=None
@@ -661,7 +668,7 @@ def history_task(reset=False):
                 lines.append('[Long message truncated]')
 
         if not page['messages']:
-            lines.append('No displayable conversations on this page.')
+            lines.append('No displayable indexed conversation pairs on this page. Type Discord DM history to read direct messages from Discord.')
 
         lines.append(
             'Enter Older history for the next page.'
@@ -673,6 +680,44 @@ def history_task(reset=False):
 
     work(
         lambda:history_call(API,request,session,cursor),
+        received
+    )
+
+
+
+def dm_history_task(reset=False):
+    global dm_history_cursor
+
+    if busy or approving or full.get() or not oauth_token:
+        show('Sign in and use normal desktop chat for direct DM history.')
+        return
+
+    if not reset and dm_history_cursor is None:
+        show('No older DM page. Enter Discord DM history to reload.')
+        return
+
+    if not resource_dialog(
+        messagebox.askyesno,
+        'Read private Discord DMs',
+        'Read one page of text messages between your authenticated Discord account and Athena bot? '
+        'The messages will be displayed locally, not sent to the AI model or copied into Firebase.'
+    ):
+        return
+
+    generation,session=epoch,oauth_token
+    cursor=None if reset else dm_history_cursor
+
+    def received(page):
+        global dm_history_cursor
+
+        if generation!=epoch or session!=oauth_token or full.get():
+            return
+
+        dm_history_cursor=page['nextCursor']
+        show(format_dm_page(page))
+
+    work(
+        lambda:dm_history_call(API,request,session,cursor),
         received
     )
 
@@ -740,6 +785,9 @@ def mode():
         if generation != epoch or not oauth_token:
             return
 
+        if not activate_visualizer(False):
+            show('Full System not activated: visualizer unavailable.')
+            return
         epoch += 1
         full.set(True)
         voice_enabled.set(True)
@@ -4494,6 +4542,17 @@ def send(event=None):
             entry.delete(0,'end')
             shortcuts[key]()
             return
+
+
+    if key in ('discord dm history','older discord dm history'):
+        entry.delete(0,'end')
+
+        if not voice_dispatching and image is None and not busy:
+            dm_history_task(key=='discord dm history')
+        else:
+            show('Use normal local chat without an attachment.')
+
+        return
 
     if key in ('chat history','older history'):
 
