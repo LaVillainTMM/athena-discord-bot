@@ -15,6 +15,9 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+from desktopMods import (mod_command, stage_plan as prepare_mod_stage, stage_pack as extract_mod_stage,
+    install_plan as prepare_mod_install, install_or_rollback as apply_mod_install,
+    describe_mod as describe_mod_operation)
 from desktopRepair import (repair_command, scan_project as scan_repair_project,
     prepare_json_repair, describe as describe_json_repair, apply_repair as apply_json_repair)
 from desktopOrchestrator import (orchestration_command, checkpoint_for, checkpoint_report,
@@ -3577,6 +3580,228 @@ def repair_source_task(action):
     work(prepare, prepared)
 
 
+def mod_management_task(action):
+
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    generation, session, device = (
+        epoch,
+        oauth_token,
+        device_token
+    )
+
+    def active():
+
+        return (
+            generation == epoch
+            and session == oauth_token
+            and device == device_token
+        )
+
+    def valid():
+
+        return active() and full.get()
+
+    def auth():
+
+        verify_owner(
+            API,
+            request,
+            device,
+            session
+        )
+
+        if not active():
+            raise PermissionError('Canceled')
+
+    def info(text):
+
+        if valid():
+
+            show(text)
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Athena mod management',
+                text[:1500]
+            )
+
+    if action == 'stage':
+
+        archive = resource_dialog(
+            filedialog.askopenfilename,
+            title='Select downloaded ZIP mod pack',
+            filetypes=[('ZIP archive', '*.zip')]
+        )
+
+        if not archive or not valid():
+            return
+
+        folder = resource_dialog(
+            filedialog.askdirectory,
+            title='Select separate staging parent folder',
+            mustexist=True
+        )
+
+        if not folder or not valid():
+            return
+
+        game = resource_dialog(
+            simpledialog.askstring,
+            'Game label',
+            'Enter the intended game name. '
+            'This does not verify compatibility.'
+        )
+
+        if not game or not valid():
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve mod archive inspection',
+            'Inspect and fingerprint '
+            + archive
+            + ' without extraction or execution?'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def prepare():
+
+            auth()
+
+            return prepare_mod_stage(
+                archive,
+                folder,
+                game.strip(),
+                active
+            )
+
+        execute_plan = extract_mod_stage
+
+        confirmation = (
+            'Extract this exact package to a new staging folder? '
+            'No game deployment.'
+        )
+
+    else:
+
+        staged = resource_dialog(
+            filedialog.askdirectory,
+            title='Select verified Athena staged mod folder',
+            mustexist=True
+        )
+
+        if not staged or not valid():
+            return
+
+        folder = resource_dialog(
+            filedialog.askdirectory,
+            title='Select documented folder-based mod loader directory',
+            mustexist=True
+        )
+
+        if not folder or not valid():
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve staged package inspection',
+            'Read and verify the selected local package and loader destination? '
+            'Close the game and mod loader before proceeding. '
+            'No file changes yet.'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def prepare():
+
+            auth()
+
+            return prepare_mod_install(
+                staged,
+                folder,
+                active,
+                action == 'rollback'
+            )
+
+        execute_plan = apply_mod_install
+
+        confirmation = (
+            'Remove only this exact verified installed package? '
+            'No recursive deletion. Staged backup retained. '
+            'A failure or cancellation may leave a partial folder.'
+
+            if action == 'rollback'
+
+            else
+
+            'Copy into this exact NEW per-mod folder? Proceed only '
+            'if the loader documents support for separately named mod folders. '
+            'No overwrites, loader launch, or automatic dependency installation. '
+            'A failure or cancellation may leave a partial folder.'
+        )
+
+    def prepared(plan):
+
+        if not valid():
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve exact mod operation',
+
+            describe_mod_operation(plan)
+            + '\n\n'
+            + confirmation
+            + '\nKeep game and loader closed. '
+              'No security or anti-cheat bypass.'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def execute():
+
+            auth()
+
+            try:
+
+                return execute_plan(
+                    plan,
+                    active
+                )
+
+            except PermissionError:
+                raise
+
+            except Exception as e:
+
+                return (
+                    'Operation not verified ('
+                    + type(e).__name__
+                    + '). An incomplete folder may remain at '
+                    + plan['destination']
+                    + '. Keep game and loader closed; review or clean up '
+                      'the incomplete folder manually.'
+                )
+
+        work(
+            execute,
+            info,
+            'execute',
+            daemon=False
+        )
+
+    work(prepare, prepared)
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -3603,6 +3828,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif mod_command(s):
+        action = lambda: mod_management_task(mod_command(s))
     elif repair_command(s):
         action = lambda: repair_source_task(repair_command(s))
     elif orchestration_command(s):
