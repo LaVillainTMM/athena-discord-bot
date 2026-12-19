@@ -28,6 +28,8 @@ from desktopWindowControl import (window_command, exe_name as window_exe_name,
 import zipfile
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
+from desktopRigging import (rig_command, inspect_rigs, pose_spec,
+    frames as rig_frames, animate_copy)
 from desktopExperience import receipt, reviewed, store_for, advice
 from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history_call, http_diagnostic
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
@@ -3802,6 +3804,148 @@ def mod_management_task(action):
     work(prepare, prepared)
 
 
+def rig_animation_task(action):
+    if busy or approving or not full.get() or not oauth_token:
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return (generation==epoch and session==oauth_token
+                and device==device_token)
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+        current_owner=verify_owner(API,request,device,session)
+        if not active():
+            raise PermissionError('Task canceled')
+        return current_owner
+
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena rig animation',text)
+
+    exe=find_blender()
+    if not exe:
+        info('Installed Blender not found. No installation authorized.')
+        return
+    source=resource_dialog(filedialog.askopenfilename,
+        title='Select saved trusted Blender project',
+        filetypes=[('Blender project','*.blend')])
+    if not source or not valid():
+        return
+    if not resource_dialog(messagebox.askyesno,'Authorize rig inspection',
+        'Inspect this saved file in background Blender?\n'+source+
+        '\nExecutable: '+exe+'\nNo project edits. Trusted files only.'):
+        return
+    if not valid():
+        return
+
+    def prepare():
+        auth()
+        return inspect_rigs(exe,source,active)
+
+    def prepared(value):
+        if not valid():
+            return
+        approved,data=value
+        rigs=data['rigs']
+        lines=['Rig count: '+str(data['rigCount']),
+               'Scene frames: '+str(data['range']),
+               'Listed rigs (up to 12):']
+        for rig in rigs:
+            lines.append(rig['name']+' | '+str(rig['boneCount'])+
+                         ' bones | '+('eligible' if rig['ready'] else 'protected'))
+        if action=='inspect':
+            for rig in rigs:
+                lines.append(rig['name']+': '+', '.join(
+                    b['name']+('' if b['ready'] else ' [protected]')
+                    for b in rig['bones']))
+            info('\n'.join(lines)+'\nUp to 24 bones per listed rig.')
+            return
+        if not any(r['ready'] for r in rigs):
+            info('No supported unanimated local armature found.')
+            return
+        rig_name=resource_dialog(simpledialog.askstring,'Choose armature',
+                                  '\n'.join(lines)+'\nExact eligible rig name:')
+        if not rig_name or not valid():
+            return
+        rig=next((r for r in rigs if r['name']==rig_name and r['ready']),None)
+        if rig is None:
+            info('Selected rig is not eligible.')
+            return
+        bones=[b for b in rig['bones'] if b['ready'] and b['axes']]
+        if not bones:
+            info('No supported bones in the listed subset.')
+            return
+        bone=resource_dialog(simpledialog.askstring,'Choose bone',
+            '\n'.join(b['name']+' ('+'/'.join(b['axes'])+')' for b in bones)+
+            '\nExact bone name (up to 24 listed):')
+        if not bone or not valid():
+            return
+        selected=next((b for b in bones if b['name']==bone),None)
+        if selected is None:
+            info('Bone not in eligible list.')
+            return
+        axis=resource_dialog(simpledialog.askstring,'Rotation axis',
+            'Choose '+', '.join(selected['axes'])+':')
+        if not axis or not valid(): return
+        axis=axis.strip().upper()
+        if axis not in selected['axes']:
+            info('Axis is locked or invalid.')
+            return
+        angle=resource_dialog(simpledialog.askfloat,'Rotation angle',
+            'Signed degrees from saved pose (absolute 1 to 90):',
+            minvalue=-90,maxvalue=90)
+        if angle is None or not valid(): return
+        start=resource_dialog(simpledialog.askinteger,'Start frame',
+            'First keyframe (inside scene range):',initialvalue=data['range'][0],
+            minvalue=max(-1000,data['range'][0]),
+            maxvalue=min(100000,data['range'][1]))
+        if start is None or not valid(): return
+        length=resource_dialog(simpledialog.askinteger,'Duration',
+            'Even number of frames (2 to 240):',initialvalue=24,
+            minvalue=2,maxvalue=240)
+        if length is None or not valid(): return
+        try:
+            spec=pose_spec(rig_name,bone,axis,angle,start,length)
+            times=rig_frames(spec)
+            if times[-1]>data['range'][1]:
+                raise ValueError('Outside scene range')
+        except ValueError:
+            info('Invalid angle, duration or frame range.')
+            return
+        if not resource_dialog(messagebox.askyesno,'Approve exact skeletal animation',
+            'Create a NEW working copy beside the original?\n'
+            'Source: '+approved[0]+'\nSHA-256: '+approved[-1]+
+            '\nBlender: '+exe+'\nRig: '+rig_name+'\nBone: '+bone+
+            '\nAxis: '+axis+'\nMiddle rotation: '+str(angle)+' degrees'+
+            '\nFrames: '+str(times)+'\nStart/end return to saved pose.'
+            '\nNo overwrite, install, download or administrator access.'):
+            return
+        if not valid(): return
+
+        def execute():
+            auth()
+            return animate_copy(exe,source,approved,spec,active)
+
+        def completed(result):
+            info('Animation saved and reopened. Three pose samples verified.\n'
+                 +result['path']+'\nAction: '+result['action']+
+                 '\nFrames: '+str(result['frames'])+'\nSHA-256: '+result['sha256']+
+                 '\nReview the movement visually in Blender.')
+
+        work(execute,completed,'execute',daemon=False)
+
+    work(prepare,prepared,'thinking')
+
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -3820,6 +3964,8 @@ def device_command(text):
         action = lambda: experience_task(s)
     elif s in ('edit animation material','edit blender material'):
         action = edit_animation
+    elif rig_command(s):
+        action = lambda: rig_animation_task(rig_command(s))
     elif animation_request(text):
         action = lambda: inspect_animation(text)
     elif software_command(text):
