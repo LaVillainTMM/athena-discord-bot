@@ -1,0 +1,154 @@
+"""Owner-authenticated task handoff client; no remote arbitrary execution."""
+import re
+import secrets
+from desktopAccount import PATTERN
+from desktopWorkflows import controller_slots
+
+KINDS={
+    'application_readiness':'Check installed application',
+    'controller_readiness':'Inspect connected controllers',
+    'blender_plan':'Prepare Blender workflow',
+    'repair_plan':'Prepare application repair',
+    'mods_plan':'Prepare mod installation',
+    'player2_plan':'Prepare Player 2 workflow',
+    'adaptive_gameplay':'Open adaptive Player 2 workflow'
+}
+PLANS={'blender_plan':'blender','repair_plan':'repair',
+       'mods_plan':'mods','player2_plan':'player2'}
+STATES={'queued','claimed','completed','handed_off','failed','declined','canceled','expired'}
+
+
+def handoff_command(key):
+    return {'task devices':'devices','send device task':'create',
+            'device task status':'list','receive device task':'receive',
+            'cancel device task':'cancel'}.get(key)
+
+
+def ident(v):
+    return isinstance(v,str) and re.fullmatch(r'[a-f0-9]{24}',v) is not None
+
+
+def current_device(token):
+    if not isinstance(token,str) or not re.fullmatch(PATTERN,token):
+        raise PermissionError('Registered desktop required')
+    return token.split('_',2)[2].split('.')[0]
+
+
+def check(active):
+    if not active():
+        raise PermissionError('Canceled')
+
+
+def task_row(row):
+    if (not isinstance(row,dict) or not ident(row.get('id')) or
+        not ident(row.get('target')) or row.get('kind') not in KINDS or
+        row.get('status') not in STATES):
+        raise ValueError('Invalid task row')
+    name=row.get('app')
+    if row['kind']=='application_readiness':
+        if not isinstance(name,str) or not name.isprintable() or not 1<=len(name)<=100:
+            raise ValueError('Invalid application label')
+    elif name is not None:
+        raise ValueError('Unexpected application label')
+    return row
+
+
+def call(api,request,oauth,body):
+    if not oauth or oauth.startswith('athena_'):
+        raise PermissionError('Discord login required')
+    value=request(api+'/api/client/tasks',body,oauth)
+    if not isinstance(value,dict):
+        raise ValueError('Invalid task response')
+    if body['action']=='devices':
+        rows=value.get('devices')
+        if not isinstance(rows,list) or len(rows)>50 or any(
+            not isinstance(r,dict) or not ident(r.get('id')) or
+            not isinstance(r.get('label'),str) or not r['label'].isprintable() or
+            len(r['label'])>48 for r in rows):
+            raise ValueError('Invalid device list')
+    elif body['action']=='list':
+        rows=value.get('tasks')
+        if not isinstance(rows,list) or len(rows)>32:
+            raise ValueError('Invalid task list')
+        for row in rows: task_row(row)
+    else:
+        row=task_row(value.get('task'))
+        if row['id']!=body.get('id',body.get('requestId')):
+            raise ValueError('Task ID mismatch')
+        if body['action']=='claim':
+            if row['status']!='claimed' or not isinstance(value.get('claim'),str) or not re.fullmatch(r'[a-f0-9]{64}',value['claim']):
+                raise ValueError('Invalid claim receipt')
+    return value
+
+
+def new_request(target,kind,app):
+    if not ident(target) or kind not in KINDS:
+        raise ValueError('Invalid task target or kind')
+    if kind=='application_readiness':
+        if not isinstance(app,str) or not app.strip() or len(app)>100 or not app.isprintable():
+            raise ValueError('Invalid application label')
+        app=app.strip()
+    elif app is not None:
+        raise ValueError('Unexpected application label')
+    return {'action':'create','requestId':secrets.token_hex(12),'target':target,
+            'kind':kind,'app':app,'consent':True}
+
+
+def label(row):
+    task_row(row)
+    return KINDS[row['kind']]+(' - '+row['app'] if row.get('app') else '')
+
+
+def summary(row):
+    text=label(row)+' | '+row['status']+' | '+row['id'][:8]
+    outcome=row.get('outcome')
+    if isinstance(outcome,dict):
+        status=outcome.get('status')
+        if status in ('found','not_verified','handoff_ready','failed'):
+            text+=' | '+status
+        elif status=='observed':
+            count=outcome.get('count')
+            text+=' | controllers: '+(str(count) if type(count) is int and 0<=count<=4 else 'unavailable')
+    return text
+
+
+def readiness(row,discovery,active,slots=controller_slots):
+    check(active)
+    task_row(row)
+    if row['kind']=='application_readiness':
+        kind,_,_=discovery(row['app'])
+        outcome={'status':'found' if kind in ('exe','steam','app') else 'not_verified'}
+    elif row['kind']=='controller_readiness':
+        found=slots()
+        outcome={'status':'observed','count':None if found is None else len(found)}
+    else:
+        outcome={'status':'handoff_ready'}
+    check(active)
+    return outcome
+
+
+def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller_slots):
+    check(active)
+    if current_device(device)!=row['target'] or row['status']!='queued':
+        raise PermissionError('Task not addressed to this device')
+    value=call(api,request,oauth,{'action':'claim','id':row['id'],
+        'deviceToken':device,'consent':True})
+    claimed=value['task']
+    if any(claimed[k]!=row[k] for k in ('id','target','kind','app')):
+        raise ValueError('Claimed task changed')
+    try:
+        outcome=readiness(claimed,discovery,active,slots)
+    except PermissionError:
+        raise
+    except Exception:
+        check(active)
+        outcome={'status':'failed'}
+    check(active)
+    receipt=call(api,request,oauth,{'action':'finish','id':row['id'],
+        'deviceToken':device,'claim':value['claim'],'outcome':outcome})['task']
+    expected={'failed':'failed','handoff_ready':'handed_off'}.get(outcome['status'],'completed')
+    if receipt['status']!=expected or receipt.get('outcome')!=outcome or any(
+        receipt[k]!=row[k] for k in ('id','target','kind','app')):
+        raise ValueError('Unexpected task receipt')
+    check(active)
+    return receipt

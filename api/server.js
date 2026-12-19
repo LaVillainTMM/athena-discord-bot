@@ -14,6 +14,7 @@ import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.j
 import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.js";
 import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
+import { registerTaskHandoff } from "./taskHandoff.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
@@ -1016,13 +1017,15 @@ function registerClientRoutes(app) {
       }
     }
   );
+  return auth;
 }
 
 export function startAthenaAPI() {
   const app = express();
 
   app.disable("x-powered-by");
-  registerClientRoutes(app);
+  const clientAuth=registerClientRoutes(app);
+  registerTaskHandoff(app,clientAuth,express.json,firestore);
 
   app.use(express.json({
     limit: "32kb"

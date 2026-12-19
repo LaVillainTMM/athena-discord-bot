@@ -1,0 +1,185 @@
+import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
+import {COLLECTION,authenticateRegisteredDevice,parseDeviceToken} from './deviceRegistryPolicy.js';
+import {deviceView} from './desktopProfilePolicy.js';
+
+export const TASKS='athena_device_task_handoffs';
+export const KINDS=['application_readiness','controller_readiness','blender_plan',
+  'repair_plan','mods_plan','player2_plan','adaptive_gameplay'];
+const ID=/^[a-f0-9]{24}$/;
+const KEY=/^[a-f0-9]{64}$/;
+const DAY=86400000;
+const MAX=32;
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const hex=n=>randomBytes(n).toString('hex');
+
+class Fault extends Error {
+  constructor(code){super('Task handoff rejected');this.code=code;}
+}
+const reject=code=>{throw new Fault(code);};
+const exact=(b,fields)=>b&&typeof b==='object'&&!Array.isArray(b)&&
+  Object.keys(b).length===fields.length&&fields.every(k=>Object.hasOwn(b,k));
+const id=v=>typeof v==='string'&&ID.test(v);
+const key=v=>typeof v==='string'&&KEY.test(v);
+const appName=v=>typeof v==='string'&&v.length<=100&&v.trim()===v&&
+  /^[\p{L}\p{N}][\p{L}\p{N} ._:+()!&'-]*$/u.test(v);
+
+export function parse(body){
+  const b=body;
+  if(exact(b,['action'])&&['devices','list'].includes(b.action)) return b;
+  if(exact(b,['action','requestId','target','kind','app','consent'])&&b.action==='create'&&
+      id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.consent===true&&
+      (b.kind==='application_readiness'?appName(b.app):b.app===null)) return b;
+  if(exact(b,['action','id','consent'])&&b.action==='cancel'&&id(b.id)&&b.consent===true) return b;
+  if(exact(b,['action','id','deviceToken','consent'])&&['claim','decline'].includes(b.action)&&
+      id(b.id)&&parseDeviceToken(b.deviceToken)&&b.consent===true) return b;
+  if(exact(b,['action','id','deviceToken','claim','outcome'])&&b.action==='finish'&&
+      id(b.id)&&parseDeviceToken(b.deviceToken)&&key(b.claim)&&b.outcome&&typeof b.outcome==='object')
+    return b;
+  reject(400);
+}
+
+export function eligible(d,owner,target,now){
+  return d?.id===target&&d.owner===owner&&d.platform==='windows'&&
+    d.profile==='desktop'&&deviceView(d,now)?.authorized===true;
+}
+
+export const ledgerId=a=>hash(JSON.stringify([a.owner,a.identity]));
+
+export function seal(rows,secret,scope){
+  if(!key(secret)||!key(scope)) reject(503);
+  const iv=randomBytes(12);
+  const c=createCipheriv('aes-256-gcm',Buffer.from(secret,'hex'),iv);
+  c.setAAD(Buffer.from('athena-task-v1:'+scope));
+  const data=Buffer.concat([c.update(JSON.stringify(rows),'utf8'),c.final()]);
+  return {v:1,iv:iv.toString('hex'),tag:c.getAuthTag().toString('hex'),
+          data:data.toString('base64')};
+}
+
+export function unseal(value,secret,scope){
+  if(!value) return [];
+  if(!key(secret)||!key(scope)||value.v!==1||
+      !/^[a-f0-9]{24}$/.test(value.iv||'')||!(/^[a-f0-9]{32}$/).test(value.tag||'')||
+      typeof value.data!=='string'||value.data.length>65536) reject(503);
+  const c=createDecipheriv('aes-256-gcm',Buffer.from(secret,'hex'),Buffer.from(value.iv,'hex'));
+  c.setAAD(Buffer.from('athena-task-v1:'+scope));
+  c.setAuthTag(Buffer.from(value.tag,'hex'));
+  const rows=JSON.parse(Buffer.concat([c.update(Buffer.from(value.data,'base64')),c.final()]).toString());
+  if(!Array.isArray(rows)||rows.length>MAX) reject(503);
+  return rows;
+}
+
+function outcome(kind,o){
+  if(exact(o,['status'])&&o.status==='failed') return o;
+  if(kind==='application_readiness'&&exact(o,['status'])&&
+      ['found','not_verified'].includes(o.status)) return o;
+  if(kind==='controller_readiness'&&exact(o,['status','count'])&&o.status==='observed'&&
+      (o.count===null||Number.isInteger(o.count)&&o.count>=0&&o.count<=4)) return o;
+  if(kind.endsWith('_plan')||kind==='adaptive_gameplay'){
+    if(exact(o,['status'])&&o.status==='handoff_ready') return o;
+  }
+  reject(400);
+}
+
+const terminal=r=>!['queued','claimed'].includes(r.status);
+const view=r=>({
+  id:r.id,target:r.target,kind:r.kind,app:r.app,status:r.status,
+  createdAt:r.createdAt,updatedAt:r.updatedAt,expiresAt:r.expiresAt,
+  outcome:r.outcome??null
+});
+
+function timeRows(rows,now){
+  return rows.map(r=>{
+    if((r.status==='queued'&&r.expiresAt<=now)||
+       (r.status==='claimed'&&(r.leaseUntil<=now||r.expiresAt<=now))){
+      const {claimHash,leaseUntil,...rest}=r;
+      return {...rest,status:'expired',updatedAt:r.status==='queued'?r.expiresAt:Math.min(r.leaseUntil,r.expiresAt)};
+    }
+    return r;
+  }).filter(r=>!terminal(r)||r.updatedAt>now-7*DAY);
+}
+
+export function transition(previous,b,device,now,nonce){
+  const rows=timeRows(previous,now);
+  if(b.action==='list') return {rows,result:{tasks:rows.map(view)},write:false};
+  if(b.action==='create'){
+    const old=rows.find(r=>r.id===b.requestId);
+    if(old){
+      if(old.target!==b.target||old.kind!==b.kind||old.app!==b.app) reject(409);
+      return {rows,result:{task:view(old)},write:false};
+    }
+    if(rows.length>=MAX) reject(409);
+    const r={id:b.requestId,target:b.target,kind:b.kind,app:b.app,status:'queued',
+      createdAt:now,updatedAt:now,expiresAt:now+DAY};
+    rows.push(r);
+    return {rows,result:{task:view(r)},write:true};
+  }
+  const i=rows.findIndex(r=>r.id===b.id);
+  if(i<0) reject(404);
+  let r=rows[i];
+  if(['claim','decline','finish'].includes(b.action)&&device!==r.target) reject(403);
+  if(b.action==='cancel'||b.action==='decline'){
+    if(b.action==='decline'&&r.status!=='queued'||terminal(r)) reject(409);
+    const {claimHash,leaseUntil,...rest}=r;
+    r={...rest,status:b.action==='cancel'?'canceled':'declined',updatedAt:now};
+  }else if(b.action==='claim'){
+    if(r.status!=='queued'||!key(nonce)) reject(409);
+    r={...r,status:'claimed',updatedAt:now,leaseUntil:Math.min(now+120000,r.expiresAt),
+      claimHash:hash(nonce)};
+  }else if(b.action==='finish'){
+    if(r.status!=='claimed'||r.claimHash!==hash(b.claim)) reject(409);
+    const result=outcome(r.kind,b.outcome);
+    const {claimHash,leaseUntil,...rest}=r;
+    r={...rest,status:result.status==='failed'?'failed':
+      result.status==='handoff_ready'?'handed_off':'completed',
+      outcome:result,updatedAt:now};
+  }else reject(400);
+  rows[i]=r;
+  return {rows,result:{task:view(r),...(b.action==='claim'?{claim:nonce}:{})},write:true};
+}
+
+export async function handleTask(db,account,body,secret,now){
+  if(account?.authKind!=='discord'||!/^[0-9]{17,20}$/.test(account.owner||'')||
+      typeof account.identity!=='string'||!account.identity||!key(secret)) reject(403);
+  const b=parse(body);
+  const devices=db.collection(COLLECTION);
+  if(b.action==='devices'){
+    const page=await devices.where('owner','==',account.owner).limit(50).get();
+    return {devices:page.docs.map(x=>x.data()).filter(d=>eligible(d,account.owner,d.id,now??Date.now()))
+      .map(d=>({id:d.id,label:deviceView(d,now).label||'Desktop'}))};
+  }
+  const scope=ledgerId(account);
+  const ref=db.collection(TASKS).doc(scope);
+  const nonce=hex(32);
+  return db.runTransaction(async tx=>{
+    const at=now??Date.now();
+    const doc=await tx.get(ref);
+    const rows=unseal(doc.exists?doc.data():null,secret,scope);
+    let device=null;
+    if(b.action==='create'){
+      const d=(await tx.get(devices.doc(b.target))).data();
+      if(!eligible(d,account.owner,b.target,at)) reject(403);
+    }else if(['claim','decline','finish'].includes(b.action)){
+      const parsed=parseDeviceToken(b.deviceToken);
+      const d=(await tx.get(devices.doc(parsed.id))).data();
+      if(!eligible(d,account.owner,parsed.id,at)) reject(403);
+      const auth=await authenticateRegisteredDevice(b.deviceToken,account.owner,async()=>d,at);
+      if(!auth) reject(403);
+      device=auth.id;
+    }
+    const next=transition(rows,b,device,at,nonce);
+    if(next.write) tx.set(ref,seal(next.rows,secret,scope));
+    return next.result;
+  });
+}
+
+export function registerTaskHandoff(app,auth,json,db,env=process.env){
+  app.post('/api/client/tasks',auth,json({limit:'4kb',inflate:false}),async(req,res)=>{
+    if(env.ATHENA_TASK_HANDOFF_ENABLED!=='true'||env.ATHENA_DEVICE_REGISTRY!=='true'||
+       !key(env.ATHENA_TASK_HANDOFF_KEY)) return res.sendStatus(403);
+    try{
+      return res.json(await handleTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY));
+    }catch(e){
+      return res.sendStatus(e instanceof Fault?e.code:503);
+    }
+  });
+}

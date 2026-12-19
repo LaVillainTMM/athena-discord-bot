@@ -16,6 +16,9 @@ from desktopSession import single_instance, restore_requested, discord_login, ve
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
 from desktopPlayer2 import player2_command, run_player2
+from desktopHandoff import (handoff_command, call as handoff_call, KINDS as HANDOFF_KINDS,
+    PLANS as HANDOFF_PLANS, current_device as handoff_current_device, new_request as new_handoff_request,
+    summary as handoff_summary, execute_claim as execute_handoff_claim)
 from desktopGameAI import (game_ai_command, game_store, parse_buttons as parse_game_buttons,
     build_profile as build_game_profile, reviewed as review_game_feedback)
 from desktopMods import (mod_command, stage_plan as prepare_mod_stage, stage_pack as extract_mod_stage,
@@ -4155,6 +4158,156 @@ def game_ai_task(action):
 
 
 
+def handoff_task(action):
+    if busy or approving or not oauth_token:
+        show('Sign in with Discord to use device tasks.')
+        return
+    if action=='receive' and not full.get():
+        show('Enter authenticated Full System on the target device first.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+
+    def valid():
+        return active() and (action!='receive' or full.get())
+
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena device tasks',text[:1800])
+
+    def api(body):
+        if not active():
+            raise PermissionError('Canceled')
+        result=handoff_call(API,request,session,body)
+        if not active():
+            raise PermissionError('Canceled')
+        return result
+
+    def auth():
+        verify_owner(API,request,device,session)
+        if not active():
+            raise PermissionError('Canceled')
+
+    def select(rows,formatter,title):
+        if not rows:
+            info('No matching tasks or authorized devices.')
+            return None
+        rows=rows[:12]
+        listing='\n'.join(str(i+1)+'. '+formatter(r) for i,r in enumerate(rows))
+        i=resource_dialog(simpledialog.askinteger,title,
+            listing+'\nSelect by number (up to 12 shown):',
+            minvalue=1,maxvalue=len(rows))
+        return rows[i-1] if i is not None and valid() else None
+
+    def device_label(row):
+        return row['label']+' | '+row['id']
+
+    def devices_ready(value):
+        if not valid(): return
+        rows=value['devices']
+        if action=='devices':
+            info('\n'.join(map(device_label,rows)) or 'No eligible Windows desktops.')
+            return
+        target=select(rows,device_label,'Choose target desktop')
+        if target is None: return
+        kinds=[{'kind':k,'name':v} for k,v in HANDOFF_KINDS.items()]
+        selected=select(kinds,lambda r:r['name'],'Choose task type')
+        if selected is None: return
+        kind=selected['kind']
+        app=None
+        if kind=='application_readiness':
+            app=resource_dialog(simpledialog.askstring,'Application readiness',
+                'Exact installed application or Steam game name:')
+            if not app or not valid(): return
+        try:
+            body=new_handoff_request(target['id'],kind,app)
+        except ValueError:
+            info('Invalid task selection.')
+            return
+        if not resource_dialog(messagebox.askyesno,'Queue inert device task',
+            'Send '+selected['name']+(' - '+app if app else '')+
+            ' to '+device_label(target)+'?\nThis does not authorize execution. '
+            'The target owner must approve locally. Task expires in 24 hours.'):
+            return
+        if not valid(): return
+        work(lambda:api(body),lambda v:info('Task: '+handoff_summary(v['task'])))
+
+    if action in ('devices','create'):
+        work(lambda:api({'action':'devices'}),devices_ready)
+        return
+
+    if action=='receive':
+        try:
+            target_id=handoff_current_device(device)
+        except PermissionError:
+            info('Registered desktop required.')
+            return
+
+    def load():
+        if action=='receive': auth()
+        return api({'action':'list'})
+
+    def loaded(value):
+        if not valid(): return
+        rows=list(reversed(value['tasks']))
+        if action=='list':
+            info('\n'.join(map(handoff_summary,rows)) or 'No device tasks.')
+            return
+        if action=='cancel':
+            selected=select([r for r in rows if r['status'] in ('queued','claimed')],
+                            handoff_summary,'Select task to cancel')
+            if selected is None: return
+            if not resource_dialog(messagebox.askyesno,'Cancel task',
+                'Cancel '+handoff_summary(selected)+'? '
+                'Cancellation rejects subsequent receipts but may not interrupt an in-progress local read-only check immediately.'):
+                return
+            if not valid(): return
+            body={'action':'cancel','id':selected['id'],'consent':True}
+            work(lambda:api(body),lambda v:info(handoff_summary(v['task'])))
+            return
+        selected=select([r for r in rows if r['target']==target_id and r['status']=='queued'],
+                        handoff_summary,'Incoming tasks for this desktop')
+        if selected is None: return
+        approval=resource_dialog(messagebox.askyesnocancel,'Approve local handoff',
+            handoff_summary(selected)+'\nYes = approve this exact readiness check or handoff. '
+            'No = decline. Cancel = leave queued. No remote command, download, install or elevation.')
+        if approval is None or not valid(): return
+        if not approval:
+            def decline():
+                auth()
+                return api({'action':'decline','id':selected['id'],
+                            'deviceToken':device,'consent':True})
+            work(decline,lambda v:info(handoff_summary(v['task'])))
+            return
+
+        def execute():
+            auth()
+            return execute_handoff_claim(API,request,session,device,selected,
+                                         discover_application,active)
+
+        def done(row):
+            if not valid(): return
+            info(handoff_summary(row))
+            if not valid() or row['status']!='handed_off':
+                return
+            if not resource_dialog(messagebox.askyesno,'Continue on this desktop',
+                'Open the existing local workflow now? The remote status indicates handoff only; '
+                'actual work still requires local selections and approvals.'):
+                return
+            if not valid(): return
+            if row['kind'] in HANDOFF_PLANS:
+                task_plan_ui(HANDOFF_PLANS[row['kind']])
+            elif row['kind']=='adaptive_gameplay':
+                game_ai_task('play')
+
+        work(execute,done,'execute',daemon=False)
+    work(load,loaded)
+
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -4362,6 +4515,11 @@ def send(event=None):
         else:
             show('Use the local chat when ready, without an attachment.')
 
+        return
+
+    if image is None and not busy and handoff_command(key):
+        entry.delete(0,'end')
+        handoff_task(handoff_command(key))
         return
 
     if image is None and not busy and schedule_command(text):
