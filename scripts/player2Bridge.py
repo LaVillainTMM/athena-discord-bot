@@ -20,10 +20,22 @@ def watch():
 
 
 if __name__=='__main__':
-    threading.Thread(target=watch,daemon=True).start()
     try:
+        adaptive=None
+        if len(sys.argv)==3 and sys.argv[2]=='adaptive':
+            from desktopGameAI import validate, LIMIT, prepare_capture, adaptive_drill
+            raw=sys.stdin.buffer.readline(LIMIT+1)
+            if len(raw)>LIMIT or not raw.endswith(b'\n'):
+                raise Player2Error('Invalid adaptive profile')
+            profile=validate(json.loads(raw))
+            prepare_capture()
+            adaptive=lambda *args:adaptive_drill(profile,*args)
+        elif len(sys.argv)!=2:
+            raise Player2Error('Invalid controller mode')
+        threading.Thread(target=watch,daemon=True).start()
         report=practice(target_path(sys.argv[1]),lambda:not stop.is_set(),
-                        foreground_target,xinput_reader(),VirtualPad,confirm_key)
+                        foreground_target,xinput_reader(),VirtualPad,confirm_key,
+                        adaptive=adaptive)
     except Player2Error as e:
         report={'status':'failed','reason':str(e)[:300]}
     except Exception as e:

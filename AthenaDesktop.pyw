@@ -16,6 +16,8 @@ from desktopSession import single_instance, restore_requested, discord_login, ve
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
 from desktopPlayer2 import player2_command, run_player2
+from desktopGameAI import (game_ai_command, game_store, parse_buttons as parse_game_buttons,
+    build_profile as build_game_profile, reviewed as review_game_feedback)
 from desktopMods import (mod_command, stage_plan as prepare_mod_stage, stage_pack as extract_mod_stage,
     install_plan as prepare_mod_install, install_or_rollback as apply_mod_install,
     describe_mod as describe_mod_operation)
@@ -4008,6 +4010,151 @@ def player2_task():
 
 
 
+def game_ai_task(action):
+    if busy or approving or not full.get() or not oauth_token:
+        return
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+        owner=verify_owner(API,request,device,session)
+        if not active():
+            raise PermissionError('Canceled')
+        return owner
+
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena adaptive Player 2',text)
+
+    game=resource_dialog(filedialog.askopenfilename,
+        title='Select the local game executable',
+        filetypes=[('Game executable','*.exe')])
+    if not game or not valid():
+        return
+
+    if action=='configure':
+        paths,mapping={},{}
+        for state,label in [('attack','attack opportunity'),('defense','defensive situation')]:
+            path=resource_dialog(filedialog.askopenfilename,
+                title='Select game-client screenshot showing '+label,
+                filetypes=[('Screenshot','*.png *.jpg *.jpeg')])
+            if not path or not valid(): return
+            buttons=resource_dialog(simpledialog.askstring,'Approved '+label+' inputs',
+                'Enter one or two distinct game-mapped buttons from A B X Y LEFT RIGHT DOWN. '
+                'Use actual local Player 2 bindings, separated by spaces.')
+            if not buttons or not valid(): return
+            try:
+                mapping[state]=' '.join(parse_game_buttons(buttons))
+            except ValueError:
+                info('Invalid button mapping.')
+                return
+            paths[state]=path
+        if not resource_dialog(messagebox.askyesno,'Approve private game profile',
+            'Build and replace this game profile for '+game+
+            '\nAttack: '+mapping['attack']+'\nDefense: '+mapping['defense']+
+            '\nOnly downsampled visual features and feedback counts are retained '
+            'in owner/device-scoped Windows encrypted storage. No image upload. '
+            'Existing profile and ratings for this game will be replaced.'):
+            return
+        if not valid(): return
+        def configure():
+            owner=auth()
+            store=game_store(API,owner,device,game)
+            previous=store.load()
+            profile=build_game_profile(paths,mapping,active)
+            store.save(profile,previous,active)
+            return 'Game profile configured. Use Adaptive Player 2 in local mode.'
+        work(configure,info)
+        return
+
+    if action=='forget':
+        if not resource_dialog(messagebox.askyesno,'Forget private game profile',
+            'Delete only the visual profile and ratings for '+game+'?'):
+            return
+        if not valid(): return
+        def forget():
+            owner=auth()
+            game_store(API,owner,device,game).forget(active)
+            return 'Game profile deleted.'
+        work(forget,info)
+        return
+
+    def load():
+        owner=auth()
+        return game_store(API,owner,device,game).load()
+
+    def prepared(profile):
+        if not valid(): return
+        if profile is None:
+            info('No game profile. Say Athena, configure adaptive Player 2 first.')
+            return
+        settings='\n'.join(s+': '+', '.join(profile['states'][s]['buttons'])
+                           for s in ('attack','defense'))
+        if not resource_dialog(messagebox.askyesno,'Approve adaptive local practice',
+            'Target: '+game+'\n'+settings+
+            '\n\nUse ONLY supported offline local training/versus. '
+            'Connect exactly one existing XInput controller for yourself. '
+            'Keep the game fully visible on the primary display, windowed or borderless, '
+            'without overlays, notifications or private content. '
+            'Athena samples the game client locally; no capture saved or uploaded.'
+            '\nSwitch to game after approval. One A calibration pulse will be sent. '
+            'Confirm it affects ONLY Player 2, then press Ctrl+Alt+Shift+F9.'
+            '\nUp to four matched-state actions within eight seconds. '
+            'Uncertain scenes receive no input. Ctrl+Alt+Shift+F10 exits.'
+            '\nConfirm offline mode, permitted virtual input and these exact mappings?'):
+            return
+        if not valid(): return
+
+        def execute():
+            owner=auth()
+            if game_store(API,owner,device,game).load()!=profile:
+                raise ValueError('Game profile changed')
+            return run_player2(game,active,profile)
+
+        def complete(result):
+            if not valid(): return
+            if result['status']!='completed':
+                info('Adaptive session stopped: '+result.get('reason','Adapter failed'))
+                return
+            rows=result['decisions']
+            if not rows:
+                info('Calibration and release observed. No sufficiently matched game state; no adaptive input.')
+                return
+            show('Adaptive decisions: '+', '.join(r['state']+' -> '+r['button'] for r in rows))
+            ratings=[]
+            for i,r in enumerate(rows,1):
+                if not valid(): return
+                value=resource_dialog(messagebox.askyesnocancel,'Review decision '+str(i),
+                    'Matched '+r['state']+' example; sent '+r['button']+
+                    '. Was that useful and correctly classified? '
+                    'Yes = helpful, No = unhelpful, Cancel = skip.')
+                ratings.append('skip' if value is None else ('good' if value else 'bad'))
+            if not valid(): return
+            if all(r=='skip' for r in ratings):
+                info('Session complete. No gameplay feedback retained.')
+                return
+            if not resource_dialog(messagebox.askyesno,'Retain reviewed gameplay feedback',
+                'Save these reviewed ratings privately for future approved button selection?'):
+                return
+            if not valid(): return
+            def retain():
+                owner=auth()
+                store=game_store(API,owner,device,game)
+                updated=review_game_feedback(profile,rows,ratings)
+                store.save(updated,profile,active)
+                return 'Reviewed feedback saved. No screenshots or unreviewed gameplay stored.'
+            work(retain,info)
+        work(execute,complete,'execute',daemon=False)
+    work(load,prepared)
+
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -4044,6 +4191,8 @@ def device_command(text):
         action = lambda: task_plan_ui(orchestration_command(s))
     elif window_command(s):
         action = lambda: window_task(window_command(s))
+    elif game_ai_command(s):
+        action = lambda: game_ai_task(game_ai_command(s))
     elif player2_command(s):
         action = player2_task
     elif workflow_command(s):

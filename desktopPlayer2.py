@@ -150,7 +150,7 @@ class VirtualPad:
             self.pad=None
 
 def practice(game,active,foreground,read,make,confirm,
-             clock=time.monotonic,sleep=time.sleep):
+             clock=time.monotonic,sleep=time.sleep,adaptive=None):
     def pause():
         sleep(.04)
 
@@ -249,13 +249,18 @@ def practice(game,active,foreground,read,make,confirm,
         if not confirmed:
             raise Player2Error('Player 2 mapping was not confirmed')
 
-        for button in DRILL:
-            pulse(button)
-            until=clock()+.22
-            while clock()<until:
-                guard()
-                pause()
-        result={'status':'completed','slot':new,'verified_pulses':1+len(DRILL)}
+        if adaptive is None:
+            for button in DRILL:
+                pulse(button)
+                until=clock()+.22
+                while clock()<until:
+                    guard()
+                    pause()
+            result={'status':'completed','slot':new,'verified_pulses':1+len(DRILL)}
+        else:
+            decisions=adaptive(target,guard,pulse,clock,sleep)
+            result={'status':'completed','slot':new,
+                    'verified_pulses':1+len(decisions),'decisions':decisions}
     finally:
         pad.close()
         # The virtual slot should disappear; no other controller is touched.
@@ -267,7 +272,7 @@ def practice(game,active,foreground,read,make,confirm,
     return result
 
 
-def run_player2(game,active):
+def run_player2(game,active,profile=None):
     game=target_path(game)
     check(active)
     script=Path(__file__).resolve().parent/'scripts'/'player2Bridge.py'
@@ -276,11 +281,23 @@ def run_player2(game,active):
         interpreter=interpreter.with_name('python.exe')
     if not interpreter.is_file():
         raise Player2Error('Console Python interpreter unavailable')
+    args=[str(interpreter),str(script),game]
+    payload=None
+    if profile is not None:
+        from desktopGameAI import validate, LIMIT
+        payload=json.dumps(validate(profile),separators=(',',':')).encode()+b'\n'
+        if len(payload)>LIMIT:
+            raise Player2Error('Game profile too large')
+        args.append('adaptive')
     with tempfile.TemporaryFile() as output:
-        p=subprocess.Popen([str(interpreter),str(script),game],
+        p=subprocess.Popen(args,
             stdin=subprocess.PIPE,stdout=output,stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         try:
+            if payload is not None:
+                check(active)
+                p.stdin.write(payload)
+                p.stdin.flush()
             until=time.monotonic()+60
             while p.poll() is None:
                 check(active)
@@ -295,6 +312,12 @@ def run_player2(game,active):
             result=json.loads(raw.decode('utf-8'))
             if not isinstance(result,dict) or result.get('status') not in ('completed','failed'):
                 raise Player2Error('Invalid controller result')
+            if profile is not None and result['status']=='completed':
+                from desktopGameAI import reviewed
+                rows=result.get('decisions')
+                if not isinstance(rows,list) or len(rows)>4 or result.get('verified_pulses')!=1+len(rows):
+                    raise Player2Error('Invalid adaptive receipt')
+                reviewed(profile,rows,['skip']*len(rows))
             return result
         finally:
             p.stdin.close()
