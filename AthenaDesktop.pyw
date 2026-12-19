@@ -39,6 +39,7 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
     parse_analysis as character_analysis, report as character_report, character_store)
 from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
     parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
+from desktopCharacterRig import (prepare_rig as character_rig_prepare, rig_copy as character_rig_build)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -4782,6 +4783,87 @@ def character_mesh_task():
     work(load,loaded)
 
 
+def character_rig_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and enter Full System before building a character rig.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena character rigging',text)
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            info('Save a character specification and generate its Stage 2AH6D blockout first.')
+            return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select installed trusted Blender executable',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select your generated Athena_Blockout.blend',
+            filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize character rig inspection',
+            'Inspect this trusted Stage 2AH6D blockout in background Blender?\n'+source+
+            '\nConfirm a matching character specification, existing mesh parts and packed references. '
+            'No project edits, cloud upload, installation or administrative changes.'):
+            return
+        def prepare():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            try: return character_rig_prepare(exe,source,spec,active),None
+            except Exception as e: return None,http_diagnostic(e)
+        def prepared(result):
+            if not valid(): return
+            value,error=result
+            if error:
+                info('Rig inspection failed: '+error+'. Select the unrigged blockout matching your saved specification.')
+                return
+            approved,m=value
+            detail=('Create a new rigged project beside the source, without overwriting it?\n'
+                'Bones: '+str(len(m['bones']))+' | Meshes: '+str(len(m['parts']))+
+                ' | References: '+str(len(m['references']))+
+                '\nNormalize all vertex weights, blend torso weights and test seven movements. '
+                'The rig is FK articulation for segmented meshes; no final skin deformation or expressions.')
+            if not resource_dialog(messagebox.askyesno,'Authorize character rig construction',detail):
+                return
+            if not valid(): return
+            def execute():
+                if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                    raise PermissionError('Owner or specification changed')
+                try: return character_rig_build(exe,source,approved,m,active),None
+                except Exception as e: return None,http_diagnostic(e)
+            def completed(result):
+                r,error=result
+                if error:
+                    info('Character rigging failed: '+error+'. No verified rigged project produced.')
+                    return
+                info('Rig saved and reopened in neutral pose.\n'+r['path']+
+                    '\nBones: '+str(r['bones'])+' | Weighted meshes: '+str(r['meshes'])+
+                    ' | Vertices: '+str(r['vertices'])+' | Verified motion checks: '+str(r['probes'])+
+                    '\nSHA-256: '+r['sha256']+
+                    '\nOpen this new project in Blender and select Athena_Rig in Pose Mode.')
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared)
+    work(load,loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -4841,6 +4923,7 @@ def desktop_intent_task(intent):
             'blender_animation':lambda:rig_animation_task('animate'),
             'blender_character':lambda:character_task('setup'),
             'blender_mesh':character_mesh_task,
+            'blender_character_rig':character_rig_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5113,6 +5196,15 @@ def send(event=None):
             character_mesh_task()
         else:
             show('Use the mesh workflow when ready, without an evidence attachment.')
+        return
+
+    if key in ('rig character','rig character mesh','build character rig',
+               'desktop task rig character','rig your character'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_rig_task()
+        else:
+            show('Use the rig workflow when ready, without an evidence attachment.')
         return
 
     character_actions={
