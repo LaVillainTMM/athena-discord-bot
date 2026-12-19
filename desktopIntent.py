@@ -1,0 +1,295 @@
+"""Offline natural-language task routing. Plans are not authority."""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+APPS={
+    'blender':'Blender',
+    'naruto storm connections':'Naruto Storm Connections',
+    'naruto x boruto ultimate ninja storm connections':'Naruto Storm Connections',
+    'tekken 8':'Tekken 8',
+    'sparking zero':'DRAGON BALL: Sparking! ZERO',
+    'dragon ball sparking zero':'DRAGON BALL: Sparking! ZERO',
+    'xenoverse 2':'DRAGON BALL XENOVERSE 2',
+    'dragon ball xenoverse 2':'DRAGON BALL XENOVERSE 2',
+    'star wars battlefront 2':'STAR WARS Battlefront II',
+    'star wars battlefront ii':'STAR WARS Battlefront II',
+    'frosty mod manager':'Frosty Mod Manager',
+    'calculator':'Calculator'
+}
+
+STEPS={
+    'blender':(
+        ('blender_inventory','Inspect existing project and reference metadata'),
+        ('blender_review','Inspect scene and offer optional reference comparison'),
+        ('blender_rig','Inspect existing armature and bones'),
+        ('blender_animation','Create bounded bone animation in a new copy')
+    ),
+    'repair':(
+        ('repair_inventory','Inspect selected application project'),
+        ('repair_diagnose','Diagnose Python and JSON source')
+    ),
+    'mods':(
+        ('mods_inventory','Inspect selected ZIP packages'),
+        ('mods_stage','Stage approved compatible ZIP into a new folder')
+    ),
+    'player2':(
+        ('game_inventory','Check installed game and controllers'),
+        ('game_calibrate','Run approved local Player 2 calibration and drill'),
+        ('game_configure','Configure two visual states and button mappings'),
+        ('game_adaptive','Run bounded adaptive Player 2 practice')
+    ),
+    'window':(
+        ('window_inspect','Inspect selected foreground application controls'),
+    ),
+    'launch':(
+        ('launch','Request launch of the discovered exact application'),
+    )
+}
+
+LIMITS={
+    'blender':'Whole-character generation, complex rig creation and render verification are not implemented yet. Existing project required.',
+    'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
+    'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
+    'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',
+    'window':'Read-only control inspection; not general arbitrary clicking.',
+    'launch':'Launching is not proof of readiness; separate exact-target confirmation required.'
+}
+
+
+@dataclass(frozen=True)
+class Intent:
+    kind:str
+    target:str|None=None
+
+
+def normalize(text):
+    return ' '.join(
+        re.findall(
+            r'[^\W_]+',
+            unicodedata.normalize('NFKC',text).lower()
+        )
+    )
+
+
+def has(s,pattern):
+    return re.search(
+        r'\b(?:'+pattern+r')\b',s
+    ) is not None
+
+
+def matching_apps(s):
+    return {
+        name for alias,name in APPS.items()
+        if has(s,re.escape(alias))
+    }
+
+
+def interpret(text):
+    if not isinstance(text,str) or not text.strip():
+        return None
+
+    lead=re.match(
+        r'^\s*(?:(?:hey\s+)?athena\b[\s,:-]+)?'
+        r'(?:plan\s+)?desktop\s+task(?:[\s:,-]+|$)',
+        text,re.I
+    )
+
+    explicit=lead is not None
+
+    if not lead:
+        lead=re.match(
+            r"^\s*(?:hey\s+)?athena\b[\s,:-]+"
+            r"(?:i want you to|i would like you to|"
+            r"i['’]d like you to)\s+",
+            text,re.I
+        )
+
+    if not lead:
+        return None
+
+    goal=text[lead.end():].strip()
+
+    if not goal or len(goal)>500 or not goal.isprintable():
+        return Intent('unsupported') if explicit else None
+
+    s=normalize(goal)
+
+    if not explicit and not re.match(
+        r'^(?:finish|complete|create|build|make|inspect|'
+        r'rig|animate|edit|render|plan|fix|repair|'
+        r'diagnose|debug|configure|install|import|activate|'
+        r'deactivate|stage|set up|join|play|open|start|'
+        r'launch|examine)\b',s
+    ):
+        return None
+
+    if not explicit and not (
+        matching_apps(s) or has(
+            s,
+            r'blender|desktop animation|character reference|'
+            r'program|application|app|software|mod manager|'
+            r'source|mods|mod packs?|frosty|player 2|player two|'
+            r'join the game|play me|play against me|window controls|'
+            r'application controls|app controls|foreground window'
+        )
+    ):
+        return None
+
+    if any(c in goal for c in (
+        ';','|','&','`','<','>','\\','/','{','}'
+    )):
+        return Intent('unsupported')
+
+    if has(
+        s,
+        r'do not|don t|never|stop|cancel|delete|uninstall|'
+        r'download|elevate|administrator|bypass|password|'
+        r'registry|powershell|cmd|shell|terminal|disable security'
+    ):
+        return Intent('unsupported')
+
+    apps=matching_apps(s)
+    kinds=[]
+
+    if has(
+        s,r'blender|desktop animation|character reference'
+    ) and has(
+        s,r'finish|complete|create|build|make|inspect|rig|animate|edit|render|plan'
+    ):
+        kinds.append('blender')
+
+    if has(s,r'fix|repair|diagnose|debug') and has(
+        s,r'program|application|app|software|mod manager|source'
+    ):
+        kinds.append('repair')
+
+    if has(s,r'mods|mod packs?|frosty') and has(
+        s,r'configure|install|import|activate|deactivate|stage|set up|inspect'
+    ):
+        kinds.append('mods')
+
+    if has(
+        s,r'player 2|player two|join the game|play me|play against me'
+    ):
+        kinds.append('player2')
+
+    if has(s,r'inspect|examine') and has(
+        s,r'window controls|application controls|app controls|foreground window'
+    ):
+        kinds.append('window')
+
+    if len(kinds)>1:
+        return Intent('ambiguous')
+
+    if kinds==['mods'] and len(apps)>1:
+        apps.discard('Frosty Mod Manager')
+
+    if len(apps)>1:
+        return Intent('ambiguous')
+
+    target=next(iter(apps),None)
+
+    if kinds:
+        kind=kinds[0]
+
+        if kind=='blender':
+            if target not in (None,'Blender'):
+                return Intent('ambiguous')
+
+            target='Blender'
+
+        if kind=='repair' and target!='Frosty Mod Manager':
+            target=None
+
+        if kind=='player2' and target in (
+            'Blender','Frosty Mod Manager','Calculator'
+        ):
+            return Intent('unsupported')
+
+        return Intent(kind,target)
+
+    m=re.fullmatch(
+        r'(?:open|start|launch) (.+)',s
+    )
+
+    if m and m[1] in APPS:
+        return Intent('launch',APPS[m[1]])
+
+    return Intent('unsupported') if explicit else None
+
+
+def options(intent):
+    if not isinstance(intent,Intent) or intent.kind not in STEPS:
+        raise ValueError('No supported workflow')
+
+    if intent.target is not None and intent.target not in APPS.values():
+        raise ValueError('Unsupported application')
+
+    if intent.kind=='launch' and not intent.target:
+        raise ValueError('Application required')
+
+    if intent.kind=='blender' and intent.target!='Blender':
+        raise ValueError('Invalid Blender target')
+
+    return STEPS[intent.kind]
+
+
+def preflight(intent,discovery,active):
+    options(intent)
+
+    if not active():
+        raise PermissionError('Canceled')
+
+    status='not_selected'
+
+    if intent.target:
+        kind,_,_=discovery(intent.target)
+
+        status=(
+            'found'
+            if kind in ('exe','steam','app')
+            else 'not_verified'
+        )
+
+    if not active():
+        raise PermissionError('Canceled')
+
+    return status
+
+
+def report(intent,status):
+    choices=options(intent)
+
+    if status not in (
+        'not_selected','found','not_verified'
+    ):
+        raise ValueError('Invalid readiness status')
+
+    lines=[
+        'Desktop goal: '+intent.kind,
+        'Application: '+(
+            intent.target or 'Select during workflow'
+        ),
+        'Installed application: '+status.replace('_',' '),
+        'No application launched or file changed by this check.',
+        LIMITS[intent.kind],
+        'Select ONE existing workflow:'
+    ]
+
+    lines.extend(
+        str(i+1)+'. '+label
+        for i,(_,label) in enumerate(choices)
+    )
+
+    return '\n'.join(lines)
+
+
+def select(intent,number):
+    choices=options(intent)
+
+    if type(number) is not int or not 1<=number<=len(choices):
+        raise ValueError('Invalid workflow selection')
+
+    return choices[number-1]

@@ -39,6 +39,8 @@ from desktopRigging import (rig_command, inspect_rigs, pose_spec,
 from desktopExperience import receipt, reviewed, store_for, advice
 from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history_call, http_diagnostic
 from desktopDmHistory import call as dm_history_call, format_page as format_dm_page
+from desktopIntent import (interpret as interpret_intent, preflight as intent_preflight,
+    report as intent_report, options as intent_options, select as intent_select)
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
     ordered, due_reminders, reminder_key, task_line)
 from datetime import datetime, timedelta
@@ -4356,6 +4358,126 @@ def handoff_task(action):
 
 
 
+def desktop_intent_task(intent):
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return (
+            generation==epoch
+            and session==oauth_token
+            and device==device_token
+        )
+
+    def valid():
+        return active() and full.get()
+
+    def inspect():
+        verify_owner(API,request,device,session)
+
+        return intent_preflight(
+            intent,discover_application,active
+        )
+
+    def ready(status):
+        if not valid():
+            return
+
+        detail=intent_report(intent,status)
+
+        show(detail)
+
+        if intent.kind=='launch' and status!='found':
+            resource_dialog(
+                messagebox.showinfo,
+                'Desktop task',
+                detail
+            )
+            return
+
+        choice=resource_dialog(
+            simpledialog.askinteger,
+            'Select desktop workflow',
+            detail,
+            minvalue=1,
+            maxvalue=len(intent_options(intent))
+        )
+
+        if choice is None or not valid():
+            return
+
+        code,label=intent_select(intent,choice)
+
+        actions={
+            'blender_inventory':lambda:task_plan_ui('blender'),
+            'blender_review':lambda:inspect_animation('plan animation'),
+            'blender_rig':lambda:rig_animation_task('inspect'),
+            'blender_animation':lambda:rig_animation_task('animate'),
+
+            'repair_inventory':lambda:task_plan_ui('repair'),
+            'repair_diagnose':lambda:repair_source_task('diagnose'),
+
+            'mods_inventory':lambda:task_plan_ui('mods'),
+            'mods_stage':lambda:mod_management_task('stage'),
+
+            'game_inventory':lambda:task_plan_ui('player2'),
+            'game_calibrate':player2_task,
+            'game_configure':lambda:game_ai_task('configure'),
+            'game_adaptive':lambda:game_ai_task('play'),
+
+            'window_inspect':lambda:window_task('inspect'),
+
+            'launch':lambda:work(
+                lambda:discover_application(intent.target),
+                start_application,
+                'execute'
+            )
+        }
+
+        owner_action(
+            label+'\nAll existing workflow-specific approvals still apply.',
+            actions[code]
+        )
+
+    work(inspect,ready)
+
+
+def route_desktop_intent(text):
+    intent=interpret_intent(text)
+
+    if intent is None:
+        return False
+
+    if intent.kind in ('ambiguous','unsupported'):
+        show(
+            'Desktop task not executed. Specify one supported goal: '
+            'Blender project, application diagnosis, ZIP mod staging, '
+            'local Player 2, window inspection, or named application launch. '
+            'No system changes requested.'
+        )
+
+        return True
+
+    if not full.get() or not oauth_token:
+        show(
+            'Desktop goal recognized: '+intent.kind+
+            '. Sign in and activate Full System, then repeat the request.'
+        )
+
+        return True
+
+    owner_action(
+        'Check readiness for '+intent.kind+
+        ' | '+(intent.target or 'application to be selected')+
+        '. Read-only check; choose a specific workflow afterward.',
+        lambda:desktop_intent_task(intent)
+    )
+
+    return True
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -4596,6 +4718,10 @@ def send(event=None):
 
     if not text:
         return
+    if not image and route_desktop_intent(text):
+        entry.delete(0,'end')
+        return
+
     if not image and device_command(text):
         entry.delete(0, "end")
         return
