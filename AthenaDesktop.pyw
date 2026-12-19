@@ -15,6 +15,8 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+from desktopWindowControl import (window_command, exe_name as window_exe_name,
+    inspect_window, supported as supported_controls, invoke_calculator, report as window_report)
 import zipfile
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
@@ -2936,6 +2938,170 @@ def local_workflow(kind):
     work(run, done)
 
 
+def window_task(kind):
+
+    generation, session, device = (
+        epoch, oauth_token, device_token
+    )
+
+    def active():
+
+        return (
+            generation == epoch
+            and session == oauth_token
+            and device == device_token
+        )
+
+    def auth():
+
+        verify_owner(
+            API,
+            request,
+            device,
+            session
+        )
+
+        if not active():
+            raise PermissionError('Canceled')
+
+    if not full.get() or not active():
+        return
+
+    name = (
+        'CalculatorApp.exe'
+        if kind == 'calculator'
+        else resource_dialog(
+            simpledialog.askstring,
+            'Select foreground application',
+            'Enter the executable name (for example blender.exe). '
+            'Only this application will be inspected.'
+        )
+    )
+
+    if not name or not active():
+        return
+
+    try:
+
+        name = window_exe_name(name.strip())
+
+    except ValueError:
+
+        show('Unsupported executable name.')
+        return
+
+    if not resource_dialog(
+        messagebox.askyesno,
+        'Approve window inspection',
+        'Inspect application control labels and IDs in '
+        + name
+        + ' locally? No text field values, uploads or clicks. '
+        'After approval, switch to this application and keep it '
+        'foreground until inspection finishes.'
+    ):
+        return
+
+    def scan():
+
+        auth()
+
+        return inspect_window(
+            name,
+            active
+        )
+
+    def received(snapshot):
+
+        if not active() or not full.get():
+            return
+
+        show(window_report(snapshot))
+
+        if kind == 'inspect' or snapshot is None:
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Window inspection',
+                'Inspection finished. Reopen Athena to read the local report.'
+            )
+
+            return
+
+        choices = supported_controls(snapshot)
+
+        if not choices:
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Calculator control',
+                'No supported visible calculator button was discovered.'
+            )
+
+            return
+
+        listing = '\n'.join(
+            str(i+1) + '. ' + r['name'] + ' (' + r['id'] + ')'
+            for i, r in enumerate(choices)
+        )
+
+        index = resource_dialog(
+            simpledialog.askinteger,
+            'Select calculator button',
+            'Select one button by number:\n\n' + listing,
+            minvalue=1,
+            maxvalue=len(choices)
+        )
+
+        if (
+            index is None
+            or not active()
+            or not full.get()
+        ):
+            return
+
+        row = choices[index-1]
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve exactly one button',
+            'Invoke ' + row['name'] + ' (' + row['id'] + ') '
+            'in the same Windows Calculator window? '
+            'After approval, switch back to that window. '
+            'No other action authorized.'
+        ):
+            return
+
+        if not active() or not full.get():
+            return
+
+        def execute():
+
+            auth()
+
+            return invoke_calculator(
+                snapshot,
+                row['id'],
+                active
+            )
+
+        def completed(result):
+
+            if active() and full.get():
+
+                show(result)
+                voice_say(result)
+
+        work(
+            execute,
+            completed,
+            'execute'
+        )
+
+    if active() and full.get():
+
+        work(scan, received)
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -2962,6 +3128,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif window_command(s):
+        action = lambda: window_task(window_command(s))
     elif workflow_command(s):
         action = lambda: local_workflow(workflow_command(s))
     elif s in (
