@@ -33,6 +33,10 @@ from desktopWindowControl import (window_command, exe_name as window_exe_name,
     inspect_window, supported as supported_controls, invoke_calculator, report as window_report)
 import zipfile
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
+from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIELDS,
+    inspect_references as inspect_character, fields_from_text as character_fields,
+    draft as character_draft, analysis_payload as character_payload,
+    parse_analysis as character_analysis, report as character_report, character_store)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -4452,6 +4456,183 @@ def handoff_task(action):
 
 
 
+def character_dialog(spec, edit=False, parent=None):
+    class Review(simpledialog.Dialog):
+        def body(self,master):
+            frame=tk.Frame(master)
+            frame.pack(fill='both',expand=True)
+            scroll=tk.Scrollbar(frame)
+            scroll.pack(side='right',fill='y')
+            view=tk.Text(frame,width=78,height=17,wrap='word',yscrollcommand=scroll.set)
+            view.pack(side='left',fill='both',expand=True)
+            scroll.config(command=view.yview)
+            view.insert('1.0',character_report(spec))
+            view.config(state='disabled')
+            if edit:
+                tk.Label(master,text='Confirm design details yourself. Leave unknown fields blank.').pack(anchor='w')
+                self.notes=tk.Text(master,width=78,height=9,wrap='word')
+                self.notes.pack(fill='both',expand=True)
+                self.notes.insert('1.0','\n'.join(k+'='+spec['fields'].get(k,'') for k in CHARACTER_FIELDS))
+                return self.notes
+            return view
+
+        def validate(self):
+            if not edit: return True
+            try:
+                self.confirmed=character_fields(self.notes.get('1.0','end'))
+                return True
+            except ValueError:
+                messagebox.showerror('Invalid design fields',
+                    'Use one listed field=value per line, at most 300 characters per field.',parent=self)
+                return False
+
+        def apply(self):
+            self.result=self.confirmed if edit else True
+
+    return Review(parent,'Athena - Character specification').result
+
+
+def character_task(action):
+    if busy or approving or not oauth_token or not device_token:
+        show('Use your authenticated and registered desktop for character references.')
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+
+    def loaded(value):
+        owner,existing=value
+        if not active(): return
+        if action=='view':
+            if existing:
+                resource_dialog(character_dialog,existing)
+            else: show('No character specification saved. Enter Character reference setup.')
+            return
+        if action=='forget':
+            if not existing:
+                show('No character specification saved.')
+                return
+            if not resource_dialog(messagebox.askyesno,'Forget character specification',
+                'Delete the saved local specification? Original reference images will not be changed.'):
+                return
+            def remove():
+                if auth()!=owner: raise PermissionError('Owner changed')
+                character_store(API,owner,device).forget(active)
+            work(remove,lambda _:show('Private character specification deleted.'),daemon=False)
+            return
+
+        def review(spec):
+            if not active(): return
+            notes=resource_dialog(character_dialog,spec,edit=True)
+            if notes is None or not active(): return
+            spec['fields']=notes
+            if not resource_dialog(messagebox.askyesno,'Save character specification',
+                'Save this one owner/device-scoped encrypted specification, including any provisional model analysis? '
+                'It will replace the prior specification if one exists. No image bytes or local paths are saved. '
+                'This does not authorize Blender edits.'):
+                return
+            def save():
+                if auth()!=owner: raise PermissionError('Owner changed')
+                character_store(API,owner,device).save(spec,active)
+            def saved(_):
+                show(character_report(spec))
+                show('Athena: Your private character specification is saved. No Blender file was changed.')
+            work(save,saved,daemon=False)
+
+        if action=='edit':
+            if existing: review(existing)
+            else: show('No character specification saved.')
+            return
+
+        try:
+            from PIL import Image as ReferenceImage
+        except ImportError:
+            show('Pillow is not available in this Python environment. No installation attempted.')
+            return
+
+        if not resource_dialog(messagebox.askyesno,'Inspect character references',
+            'Select one to six artwork images you are authorized to use. Athena will read local PNG/JPEG bytes, '
+            'verify image decoding and extract an overall color palette. Any optional cloud analysis requires '
+            'a separate approval. No files will be modified.'):
+            return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Select up to six character references',
+                              filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not active(): return
+        if len(paths)>6:
+            show('Select at most six references.')
+            return
+        choices=[]
+        for i,path in enumerate(paths,1):
+            choice=resource_dialog(simpledialog.askinteger,'Label reference '+str(i),
+                'Choose view for '+Path(path).name+'\n'+
+                '\n'.join(str(j)+'. '+v for j,v in enumerate(CHARACTER_VIEWS,1)),
+                minvalue=1,maxvalue=len(CHARACTER_VIEWS))
+            if choice is None or not active(): return
+            choices.append((path,CHARACTER_VIEWS[choice-1]))
+
+        def scanned(result):
+            rows,previews=result
+            spec=character_draft(rows)
+            if not active(): return
+            if not resource_dialog(messagebox.askyesno,'Optional semantic visual analysis',
+                'Ask the configured cloud visual model to analyze up to three selected reference previews? '
+                'The previews are resized JPEGs without original file metadata. The model may be wrong. '
+                'Provider retention and charges may apply. Choose No to continue entirely locally.'):
+                review(spec)
+                return
+            value=resource_dialog(simpledialog.askstring,'Select cloud reference views',
+                'Enter one to three comma-separated reference numbers:\n'+
+                '\n'.join(str(j)+'. '+r['view'] for j,r in enumerate(rows,1)),
+                initialvalue=','.join(str(j) for j in range(1,min(3,len(rows))+1)))
+            if value is None or not active():
+                review(spec)
+                return
+            try:
+                numbers=[int(x.strip()) for x in value.split(',')]
+                payload,mapping=character_payload(rows,previews,numbers)
+            except ValueError:
+                show('Invalid cloud selection. Continue locally.')
+                review(spec)
+                return
+            if not resource_dialog(messagebox.askyesno,'Authorize exact cloud submission',
+                'Send normalized previews '+', '.join(mapping)+' to the Athena evidence endpoint and its configured '
+                'Google Gemini model for character analysis? No local paths or original metadata are sent.'):
+                review(spec)
+                return
+            def analyze():
+                if auth()!=owner: raise PermissionError('Owner changed')
+                try:
+                    result=request(API+'/api/client/evidence',payload,device)
+                    if not active(): raise PermissionError('Canceled')
+                    return character_analysis(payload,mapping,result),None
+                except Exception as e:
+                    return None,http_diagnostic(e)
+            def analyzed(result):
+                if not active(): return
+                spec['analysis'],error=result
+                if error: show('Cloud character analysis unavailable: '+error+'. Continue with local design fields.')
+                review(spec)
+            work(analyze,analyzed)
+
+        def scan():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            return inspect_character(choices,active)
+        work(scan,scanned)
+
+    work(load,loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -4509,6 +4690,7 @@ def desktop_intent_task(intent):
             'blender_review':lambda:inspect_animation('plan animation'),
             'blender_rig':lambda:rig_animation_task('inspect'),
             'blender_animation':lambda:rig_animation_task('animate'),
+            'blender_character':lambda:character_task('setup'),
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -4773,6 +4955,23 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    character_actions={
+        'character reference setup':'setup',
+        'analyze character references':'setup',
+        'desktop task analyze character references':'setup',
+        'i want you to analyze my character references':'setup',
+        'character specification':'view',
+        'edit character specification':'edit',
+        'forget character specification':'forget'
+    }
+    if key in character_actions:
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_task(character_actions[key])
+        else:
+            show('Use character reference commands when ready, without an evidence attachment.')
+        return
 
     if key in ('discord dm history','older discord dm history'):
         entry.delete(0,'end')

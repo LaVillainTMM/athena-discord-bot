@@ -24,7 +24,8 @@ STEPS={
         ('blender_inventory','Inspect existing project and reference metadata'),
         ('blender_review','Inspect scene and offer optional reference comparison'),
         ('blender_rig','Inspect existing armature and bones'),
-        ('blender_animation','Create bounded bone animation in a new copy')
+        ('blender_animation','Create bounded bone animation in a new copy'),
+        ('blender_character','Build private character reference specification (no project required)')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -49,7 +50,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Whole-character generation, complex rig creation and render verification are not implemented yet. Existing project required.',
+    'blender':'Character specification can start without a project; existing project-dependent workflows still require one. Whole-character generation, complex rig creation and render verification are not implemented yet.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
     'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',
