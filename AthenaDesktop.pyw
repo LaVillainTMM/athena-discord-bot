@@ -37,6 +37,8 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
     inspect_references as inspect_character, fields_from_text as character_fields,
     draft as character_draft, analysis_payload as character_payload,
     parse_analysis as character_analysis, report as character_report, character_store)
+from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
+    parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -4633,6 +4635,153 @@ def character_task(action):
     work(load,loaded)
 
 
+def mesh_plan_dialog(spec,parent=None):
+    class MeshPlan(simpledialog.Dialog):
+        def body(self,master):
+            tk.Label(master,justify='left',wraplength=610,text=
+                'Initial stylized humanoid blockout, not an exact likeness. '
+                'Generic defaults are proposed unless confirmed fields contain supported numeric values. '
+                'Height is meters; shoulders, hips, legs and depth are fractions of height. '
+                'Heads is the height/head-height ratio. Limits: height 1.4-2.2, heads 5.5-9, '
+                'shoulders .19-.29, hips .15-.26, legs .44-.55, depth .09-.16. Colors are #RRGGBB. '
+                'Hair style: short, long, none. Review every value.').pack(anchor='w')
+            self.text=tk.Text(master,width=70,height=14)
+            self.text.pack(fill='both',expand=True)
+            self.text.insert('1.0',mesh_plan_text(mesh_suggest(spec)))
+            return self.text
+
+        def validate(self):
+            try:
+                self.plan=mesh_parse(self.text.get('1.0','end'))
+                return True
+            except (ValueError,OverflowError) as e:
+                messagebox.showerror('Invalid blockout plan',str(e),parent=self)
+                return False
+
+        def apply(self): self.result=self.plan
+
+    return MeshPlan(parent,'Athena - Approve character geometry').result
+
+
+def character_mesh_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System before building the character.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+
+    def valid(): return active() and full.get()
+
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena character construction',text)
+
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+
+        if spec is None:
+            info('No character specification saved. Run Character reference setup first.')
+            return
+
+        exe=find_blender()
+
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,
+                title='Select your existing trusted Blender executable',
+                filetypes=[('Blender executable','blender.exe')])
+
+        if not exe or not valid(): return
+
+        if not resource_dialog(messagebox.askyesno,'Verify saved character references',
+            'Reselect all '+str(len(spec['references']))+' original images from your saved specification. '
+            'Athena will compare their SHA-256 hashes, normalize local previews and pack the previews '
+            'into a new Blender file. No cloud upload or original image edits.'):
+            return
+
+        paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all saved reference images',
+                              filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+
+        if not paths or not valid(): return
+
+        def prepare():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            try:
+                return mesh_bind(spec,paths,active),None
+            except Exception as e:
+                return None,http_diagnostic(e)
+
+        def prepared(result):
+            if not valid(): return
+            bound,error=result
+
+            if error:
+                info('Reference verification failed: '+error+'. Select all exact original PNG/JPEG images.')
+                return
+
+            refs,images=bound
+            resource_dialog(character_dialog,spec)
+            if not valid(): return
+
+            plan=resource_dialog(mesh_plan_dialog,spec)
+            if plan is None or not valid(): return
+
+            dest=resource_dialog(filedialog.askdirectory,title='Select parent folder for a new character project')
+
+            if not dest or not valid(): return
+
+            if not resource_dialog(messagebox.askyesno,'Authorize new Blender character',
+                'Build a new editable stylized blockout in a unique folder under:\n'+dest+
+                '\nUsing Blender: '+str(exe)+'\n\n'+mesh_plan_text(plan)+
+                '\n\nPacked reference previews: '+str(len(refs))+
+                '. No existing project overwritten, no rig, no final likeness guarantee. Proceed?'):
+                return
+
+            if not valid(): return
+
+            def execute():
+                if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                    raise PermissionError('Owner or specification changed')
+                try:
+                    return mesh_build(exe,dest,spec,plan,refs,images,active),None
+                except Exception as e:
+                    return None,http_diagnostic(e)
+
+            def completed(result):
+                r,error=result
+                if error:
+                    info('Character creation failed: '+error+'. No verified project was produced.')
+                    return
+                info('New character blockout saved and reopened successfully.\n'+r['path']+
+                    '\nMesh parts: '+str(r['parts'])+' | Vertices: '+str(r['vertices'])+
+                    ' | Packed references: '+str(r['references'])+
+                    '\nSHA-256: '+r['sha256']+
+                    '\nOpen the new project in Blender to inspect its shape. No final likeness or rig verified.')
+
+            work(execute,completed,'execute',daemon=False)
+
+        work(prepare,prepared)
+
+    work(load,loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -4691,6 +4840,7 @@ def desktop_intent_task(intent):
             'blender_rig':lambda:rig_animation_task('inspect'),
             'blender_animation':lambda:rig_animation_task('animate'),
             'blender_character':lambda:character_task('setup'),
+            'blender_mesh':character_mesh_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -4955,6 +5105,15 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in ('build character mesh','construct character mesh','create character blockout',
+               'desktop task build character mesh'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_mesh_task()
+        else:
+            show('Use the mesh workflow when ready, without an evidence attachment.')
+        return
 
     character_actions={
         'character reference setup':'setup',

@@ -25,7 +25,8 @@ STEPS={
         ('blender_review','Inspect scene and offer optional reference comparison'),
         ('blender_rig','Inspect existing armature and bones'),
         ('blender_animation','Create bounded bone animation in a new copy'),
-        ('blender_character','Build private character reference specification (no project required)')
+        ('blender_character','Build private character reference specification (no project required)'),
+        ('blender_mesh','Create new reference-bound character blockout in Blender')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -50,7 +51,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Character specification can start without a project; existing project-dependent workflows still require one. Whole-character generation, complex rig creation and render verification are not implemented yet.',
+    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Whole-character generation to exact reference likeness, complex rig creation and render verification are not implemented yet.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
     'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',
