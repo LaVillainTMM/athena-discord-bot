@@ -15,6 +15,9 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+from desktopOrchestrator import (orchestration_command, checkpoint_for, checkpoint_report,
+    validate_plan as validate_orchestration_plan, description as describe_orchestration,
+    run_plan as run_orchestration, execute_step as execute_orchestration_step)
 from desktopWindowControl import (window_command, exe_name as window_exe_name,
     inspect_window, supported as supported_controls, invoke_calculator, report as window_report)
 import zipfile
@@ -3102,6 +3105,309 @@ def window_task(kind):
         work(scan, received)
 
 
+def task_plan_ui(action):
+
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    generation, session, device = (
+        epoch,
+        oauth_token,
+        device_token
+    )
+
+    def active():
+
+        return (
+            generation == epoch
+            and session == oauth_token
+            and device == device_token
+        )
+
+    def valid():
+
+        return active() and full.get()
+
+    def auth():
+
+        owner = verify_owner(
+            API,
+            request,
+            device,
+            session
+        )
+
+        if not active():
+            raise PermissionError('Canceled')
+
+        return owner
+
+    def load():
+
+        owner = auth()
+
+        return (
+            owner,
+            checkpoint_for(API, owner, device).load()
+        )
+
+    def info(text):
+
+        show(text)
+
+        resource_dialog(
+            messagebox.showinfo,
+            'Athena task orchestration',
+            'Task report is available in this local chat session. '
+            'Reopen Athena to read it.'
+        )
+
+    def loaded(value):
+
+        if not valid():
+            return
+
+        owner, old = value
+
+        if action == 'status':
+
+            info(
+                checkpoint_report(old)
+            )
+
+            return
+
+        if action == 'discard':
+
+            if old is None:
+
+                show('No task checkpoint to discard.')
+
+                return
+
+            if not resource_dialog(
+                messagebox.askyesno,
+                'Discard checkpoint',
+                'Delete the saved local task plan and its receipts? '
+                'No application files will be deleted.'
+            ):
+                return
+
+            if not valid():
+                return
+
+            def discard():
+
+                if auth() != owner:
+                    raise PermissionError('Owner changed')
+
+                checkpoint_for(
+                    API,
+                    owner,
+                    device
+                ).discard(old, active)
+
+            work(
+                discard,
+                lambda _: show(
+                    'Private task checkpoint discarded.'
+                )
+            )
+
+            return
+
+        resume = action == 'resume'
+
+        if resume:
+
+            if old is None or old['state'] == 'complete':
+
+                show('No interrupted task plan to resume.')
+
+                return
+
+            plan = old['plan']
+
+        else:
+
+            plan = {'kind': action}
+
+            if action in ('repair','mods','player2','window'):
+
+                app = resource_dialog(
+                    simpledialog.askstring,
+                    'Select application',
+                    'Enter the exact installed application or Steam game name:'
+                )
+
+                if not app or not valid():
+                    return
+
+                plan['app'] = app.strip()
+
+            if action == 'repair':
+
+                path = resource_dialog(
+                    filedialog.askdirectory,
+                    title='Select application project folder',
+                    mustexist=True
+                )
+
+                if not path or not valid():
+                    return
+
+                plan['project'] = path
+
+            elif action == 'mods':
+
+                paths = resource_dialog(
+                    filedialog.askopenfilenames,
+                    title='Select up to four ZIP mod packs',
+                    filetypes=[('ZIP archives','*.zip')]
+                )
+
+                if not paths or not valid():
+                    return
+
+                plan['archives'] = list(paths)
+
+            elif action == 'window':
+
+                name = resource_dialog(
+                    simpledialog.askstring,
+                    'Select foreground executable',
+                    'Enter the exact executable name, for example blender.exe:'
+                )
+
+                if not name or not valid():
+                    return
+
+                plan['exe'] = name.strip()
+
+            elif action == 'blender':
+
+                project = resource_dialog(
+                    filedialog.askopenfilename,
+                    title='Select trusted Blender project',
+                    filetypes=[('Blender project','*.blend')]
+                )
+
+                if not project or not valid():
+                    return
+
+                reference = resource_dialog(
+                    filedialog.askopenfilename,
+                    title='Select character reference',
+                    filetypes=[
+                        ('Images','*.png *.jpg *.jpeg *.webp')
+                    ]
+                )
+
+                if not reference or not valid():
+                    return
+
+                plan.update(
+                    project=project,
+                    reference=reference
+                )
+
+        try:
+
+            validate_orchestration_plan(plan)
+
+            detail = describe_orchestration(plan)
+
+        except ValueError:
+
+            show('Invalid task selections. Choose a valid local plan.')
+
+            return
+
+        extra = (
+            'Resume re-runs all read-only checks because earlier findings may be stale.'
+            if resume
+            else 'This replaces the previous private checkpoint.'
+            if old
+            else ''
+        )
+
+        if plan['kind'] == 'window':
+
+            extra += (
+                ' Switch to the selected executable after approval '
+                'and keep it foreground.'
+            )
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve exact task plan',
+            detail
+            + '\n\n'
+            + extra
+            + '\nRun only these read-only checks and save selected paths '
+              'and receipts in owner/device-scoped encrypted local storage? '
+              'No uploads, application launches, modifications, '
+              'installations, or administrative actions.'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def execute():
+
+            store = checkpoint_for(
+                API,
+                owner,
+                device
+            )
+
+            return run_orchestration(
+                plan,
+                store,
+                old,
+                resume,
+                owner,
+                auth,
+                active,
+
+                lambda step, plan, active:
+                    execute_orchestration_step(
+                        step,
+                        plan,
+                        active,
+                        discover_application
+                    )
+            )
+
+        def completed(record):
+
+            if valid():
+
+                info(
+                    checkpoint_report(record)
+                )
+
+                voice_say(
+                    'Task inspection '
+                    + (
+                        'finished'
+                        if record['state'] == 'complete'
+                        else 'paused'
+                    )
+                    + '. Review the local checkpoint. No changes were made.'
+                )
+
+        work(
+            execute,
+            completed,
+            'execute',
+            daemon=False
+        )
+
+    work(load, loaded)
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -3128,6 +3434,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif orchestration_command(s):
+        action = lambda: task_plan_ui(orchestration_command(s))
     elif window_command(s):
         action = lambda: window_task(window_command(s))
     elif workflow_command(s):
