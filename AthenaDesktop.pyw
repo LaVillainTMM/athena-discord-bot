@@ -14,6 +14,8 @@ import tkinter as tk
 from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
+from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+import zipfile
 from desktopPlanning import project_stamp, prepare_plan, fetch_plan, format_plan
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopExperience import receipt, reviewed, store_for, advice
@@ -2775,6 +2777,165 @@ def search_assets(text):
             show('No default browser available.')
 
 
+def local_workflow(kind):
+
+    generation, session, device = epoch, oauth_token, device_token
+
+    def active():
+
+        return (
+            generation == epoch
+            and oauth_token == session
+            and device_token == device
+        )
+
+    if not active() or not full.get():
+        return
+
+    if kind == 'repair':
+
+        selection = resource_dialog(
+            filedialog.askdirectory,
+            title='Select only the application project folder',
+            mustexist=True
+        )
+
+        if not selection:
+            return
+
+        prompt = (
+            'Inspect filenames and bounded package.json metadata locally? '
+            'No edits or execution.'
+        )
+
+        task = lambda: inspect_project(selection, active)
+
+    elif kind == 'mods':
+
+        selection = resource_dialog(
+            filedialog.askopenfilenames,
+            title='Select downloaded ZIP mod packs',
+            filetypes=[('ZIP archives', '*.zip')]
+        )
+
+        if not selection:
+            return
+
+        if len(selection) > 8:
+
+            show(
+                'Select at most eight ZIP archives per inspection.'
+            )
+
+            return
+
+        prompt = (
+            'Inspect ZIP directory metadata only? '
+            'No extraction, installation or execution.'
+        )
+
+        def task():
+
+            reports = []
+
+            for path in selection:
+
+                try:
+
+                    reports.append(
+                        inspect_zip(path, active)
+                    )
+
+                except (
+                    OSError,
+                    ValueError,
+                    zipfile.BadZipFile
+                ) as e:
+
+                    reports.append(
+                        Path(path).name
+                        + ': inspection failed ('
+                        + type(e).__name__
+                        + ')'
+                    )
+
+            return '\n\n'.join(reports)
+
+    elif kind == 'game':
+
+        selection = resource_dialog(
+            simpledialog.askstring,
+            'Local Player 2',
+            'Enter the exact installed Steam/Windows game name:'
+        )
+
+        if (
+            not selection
+            or not selection.strip()
+            or len(selection) > 100
+        ):
+            return
+
+        prompt = (
+            'Check installed game and connected XInput slots? '
+            'No controller input will be sent.'
+        )
+
+        task = lambda: game_report(
+            selection.strip(),
+            discover_application,
+            active
+        )
+
+    else:
+
+        return
+
+    if (
+        not active()
+        or not full.get()
+        or not resource_dialog(
+            messagebox.askyesno,
+            'Approve local inspection',
+            prompt
+        )
+    ):
+        return
+
+    if not active() or not full.get():
+        return
+
+    def run():
+
+        verify_owner(
+            API,
+            request,
+            device,
+            session
+        )
+
+        if not active():
+            raise PermissionError('Canceled')
+
+        return task()
+
+    def done(report):
+
+        if active() and full.get():
+
+            show(report)
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Local inspection completed',
+                'Report saved in this chat session. '
+                'Reopen Athena to read it. '
+                'No changes were applied.'
+            )
+
+    work(run, done)
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -2801,6 +2962,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif workflow_command(s):
+        action = lambda: local_workflow(workflow_command(s))
     elif s in (
 
         'close all windows',
