@@ -15,6 +15,8 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+from desktopRepair import (repair_command, scan_project as scan_repair_project,
+    prepare_json_repair, describe as describe_json_repair, apply_repair as apply_json_repair)
 from desktopOrchestrator import (orchestration_command, checkpoint_for, checkpoint_report,
     validate_plan as validate_orchestration_plan, description as describe_orchestration,
     run_plan as run_orchestration, execute_step as execute_orchestration_step)
@@ -3408,6 +3410,173 @@ def task_plan_ui(action):
     work(load, loaded)
 
 
+def repair_source_task(action):
+
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    generation, session, device = (
+        epoch,
+        oauth_token,
+        device_token
+    )
+
+    def active():
+
+        return (
+            generation == epoch
+            and session == oauth_token
+            and device == device_token
+        )
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+
+        verify_owner(
+            API,
+            request,
+            device,
+            session
+        )
+
+        if not active():
+            raise PermissionError('Canceled')
+
+    def info(text):
+
+        if valid():
+
+            show(text)
+
+            resource_dialog(
+                messagebox.showinfo,
+                'Athena source diagnostics',
+                text[:1500]
+            )
+
+    if action == 'diagnose':
+
+        folder = resource_dialog(
+            filedialog.askdirectory,
+            title='Select application source folder',
+            mustexist=True
+        )
+
+        if not folder or not valid():
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve static source diagnostics',
+            'Inspect selected Python and JSON source files under:\n'
+            + folder
+            + '\nNo code execution, uploads, dependency installations or edits.'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def scan():
+
+            auth()
+
+            return scan_repair_project(
+                folder,
+                active
+            )
+
+        work(scan, info)
+
+        return
+
+    source = resource_dialog(
+        filedialog.askopenfilename,
+        title='Select JSON configuration',
+        filetypes=[('JSON configuration', '*.json')]
+    )
+
+    if not source or not valid():
+        return
+
+    folder = resource_dialog(
+        filedialog.askdirectory,
+        title='Select separate repair output folder',
+        mustexist=True
+    )
+
+    if not folder or not valid():
+        return
+
+    if not resource_dialog(
+        messagebox.askyesno,
+        'Inspect proposed repair',
+        'Inspect '
+        + source
+        + ' for supported trailing-comma errors?\nNo changes yet.'
+    ):
+        return
+
+    if not valid():
+        return
+
+    def prepare():
+
+        auth()
+
+        return prepare_json_repair(
+            source,
+            folder,
+            active
+        )
+
+    def prepared(plan):
+
+        if not valid():
+            return
+
+        if plan is None:
+
+            info(
+                'JSON already passes strict parsing. No repair requested.'
+            )
+
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            'Approve exact repaired copy',
+            describe_json_repair(plan)
+            + '\n\nCreate only this new repaired copy? '
+              'No overwrite, application launch, installation, '
+              'or administrative authority.'
+        ):
+            return
+
+        if not valid():
+            return
+
+        def execute():
+
+            auth()
+
+            return apply_json_repair(
+                plan,
+                active
+            )
+
+        work(
+            execute,
+            info,
+            'execute',
+            daemon=False
+        )
+
+    work(prepare, prepared)
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -3434,6 +3603,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif repair_command(s):
+        action = lambda: repair_source_task(repair_command(s))
     elif orchestration_command(s):
         action = lambda: task_plan_ui(orchestration_command(s))
     elif window_command(s):
