@@ -15,6 +15,7 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
+from desktopPlayer2 import player2_command, run_player2
 from desktopMods import (mod_command, stage_plan as prepare_mod_stage, stage_pack as extract_mod_stage,
     install_plan as prepare_mod_install, install_or_rollback as apply_mod_install,
     describe_mod as describe_mod_operation)
@@ -3946,6 +3947,67 @@ def rig_animation_task(action):
 
 
 
+def player2_task():
+    if busy or approving or not full.get() or not oauth_token:
+        return
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return (generation==epoch and session==oauth_token
+                and device==device_token)
+
+    def valid():
+        return active() and full.get()
+
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena Player 2',text)
+
+    game=resource_dialog(filedialog.askopenfilename,
+        title='Select executable of the running local game',
+        filetypes=[('Game executable','*.exe')])
+    if not game or not valid():
+        return
+    if not resource_dialog(messagebox.askyesno,'Authorize local Player 2 practice',
+        'Target: '+game+
+        '\n\nOnly an offline, local multiplayer/training session is permitted.'
+        '\nConnect exactly one existing XInput controller for yourself.'
+        '\nAthena will use an already-installed virtual controller adapter only.'
+        '\nNo downloads, installs or admin changes.'
+        '\n\nAfter approving, switch to the game and keep it foreground.'
+        '\nAthena sends one A pulse for controller mapping.'
+        '\nVerify that it affects ONLY Player 2, enter a local practice arena, '
+        'then press Ctrl+Alt+Shift+F9 to approve the six-button drill.'
+        '\nIf mapping is wrong, do not confirm. '
+        'Emergency: Ctrl+Alt+Shift+F10 or exit Full System.'
+        '\n\nConfirm that you are offline, the game permits this input, '
+        'and you accept the exact calibration and drill [LEFT RIGHT DOWN X Y B]?'):
+        return
+    if not valid():
+        return
+
+    def execute():
+        verify_owner(API,request,device,session)
+        if not active():
+            raise PermissionError('Canceled')
+        return run_player2(game,active)
+
+    def completed(result):
+        if result['status']=='completed':
+            info('Local Player 2 drill completed. XInput slot: '
+                 +str(result['slot'])+'; verified button pulses: '
+                 +str(result['verified_pulses'])+
+                 '. Virtual slot release observed. '
+                 'In-game effects and player assignment depend on your confirmation.')
+        else:
+            info('Player 2 session ended: '+result.get('reason','Adapter failed')
+                 +'. No automatic retry or installation.')
+
+    work(execute,completed,'execute',daemon=False)
+
+
+
 # UNIVERSAL LOCAL DEVICE COMMAND DISPATCHER
 
 def device_command(text):
@@ -3982,6 +4044,8 @@ def device_command(text):
         action = lambda: task_plan_ui(orchestration_command(s))
     elif window_command(s):
         action = lambda: window_task(window_command(s))
+    elif player2_command(s):
+        action = player2_task
     elif workflow_command(s):
         action = lambda: local_workflow(workflow_command(s))
     elif s in (
