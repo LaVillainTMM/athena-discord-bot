@@ -39,6 +39,8 @@ from desktopRigging import (rig_command, inspect_rigs, pose_spec,
 from desktopExperience import receipt, reviewed, store_for, advice
 from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history_call, http_diagnostic
 from desktopDmHistory import call as dm_history_call, format_page as format_dm_page
+from desktopRemember import (LoginStore, hardware_hash, grant as renewable_grant,
+    remember as remember_login, restore as restore_login)
 from desktopIntent import (interpret as interpret_intent, preflight as intent_preflight,
     report as intent_report, options as intent_options, select as intent_select)
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
@@ -73,7 +75,7 @@ class NoRedirect(HTTPRedirectHandler):
 http = build_opener(NoRedirect())
 
 
-def request(url, data=None, token=None, form=False):
+def raw_request(url, data=None, token=None, form=False):
 
     headers = {"Accept": "application/json"}
 
@@ -97,6 +99,16 @@ def request(url, data=None, token=None, form=False):
     ) as res:
 
         return json.loads(res.read(2_000_000))
+
+
+def request(url, data=None, token=None, form=False):
+    s=remembered_login
+    if s is not None and url.startswith(API+'/api/client/'):
+        if token==s.alias:
+            token=s.current()
+        if isinstance(data,dict) and data.get('ownerToken')==s.alias:
+            data=dict(data,ownerToken=s.current())
+    return raw_request(url,data,token,form)
 
 
 # PRIVATE DEVICE CREDENTIAL
@@ -161,6 +173,8 @@ root.configure(bg="#101827")
 device_token = load_device_token()
 token = None
 oauth_token = None
+remembered_login = None
+pending_grant = None
 history_cursor = None
 dm_history_cursor = None
 last_task = None
@@ -724,23 +738,102 @@ def dm_history_task(reset=False):
     )
 
 
-def login():
-    global oauth_token,token
-    if busy or full.get(): return
+def login_store():
+    return LoginStore(Path(os.environ['LOCALAPPDATA'])/'Athena',
+                      API,device_token or '')
 
-    oauth_token=None
-    token=None
+
+def remember_now(after=None):
+    if busy or approving or full.get() or not oauth_token:
+        return False
+    if remembered_login is not None:
+        show('This device already remembers your sign-in.')
+        return False
+    if not device_token or not re.fullmatch(PATTERN,device_token):
+        show('Authorize this device before remembering your sign-in.')
+        return False
+    try:
+        g=renewable_grant(pending_grant or {})
+    except ValueError:
+        show('Renewable session unavailable. Sign in again after the updated backend is deployed.')
+        return False
+    if not resource_dialog(messagebox.askyesno,
+        'Remember this PC',
+        'Keep your Discord sign-in encrypted for this registered Windows account? '
+        'Store a device-specific fingerprint of the BIOS serial (if available) '
+        'and last authentication time in your private registered device record. '
+        'No raw serial is uploaded. Full System approvals remain separate.'):
+        return False
+    key=device_token
+
+    def saved(session):
+        global remembered_login,pending_grant
+        remembered_login=session
+        pending_grant=None
+        show('Authenticated device remembered. You can close and reopen Athena without another login.')
+        if after: after()
+
+    work(lambda: remember_login(API,raw_request,key,login_store(),g,hardware_hash(key)),
+         saved,daemon=False)
+    return True
+
+
+def auto_login():
+    if busy or oauth_token or not device_token or not re.fullmatch(PATTERN,device_token):
+        return
+    key=device_token
+    if not login_store().path.exists(): return
+
+    def load():
+        try:
+            return restore_login(API,raw_request,key,login_store(),hardware_hash(key)),None
+        except Exception as e:
+            return None,http_diagnostic(e)
+
+    def done(result):
+        global remembered_login,oauth_token,token
+        session,error=result
+        if session is not None:
+            remembered_login=session
+            oauth_token=token=session.alias
+            show('Welcome back. Your registered Windows device and Discord account are verified.')
+            history_task(True)
+        elif error:
+            show('Saved sign-in could not be restored: '+error+'. Use Login with Discord to recover.')
+
+    work(load,done,daemon=False)
+
+
+def login():
+    global oauth_token,token,remembered_login,pending_grant
+    if busy or full.get(): return
+    if oauth_token:
+        show('Already signed in. Use Logout to switch accounts.')
+        return
+    try:
+        if sys.platform=='win32':
+            login_store().forget()
+    except Exception:
+        show('Cannot safely clear the old local sign-in.')
+        return
+    remembered_login=pending_grant=None
     clear_account_display()
 
-    def done(value):
-        global oauth_token,token
+    def sign_in():
+        grants=[]
+        value=discord_login(API,raw_request,on_grant=grants.append)
+        return value,grants[0]
 
-        oauth_token=token=value
-
+    def done(result):
+        global oauth_token,token,pending_grant
+        oauth_token=token=result[0]
+        pending_grant=result[1]
         show('Discord login verified. Enter My profile or Authorize this device.')
-        history_task(True)
+        if not (device_token and re.fullmatch(PATTERN,device_token) and
+                remember_now(lambda: history_task(True))):
+            history_task(True)
 
-    work(lambda: discord_login(API,request),done)
+    work(sign_in,done)
 
 
 def mode():
@@ -2223,7 +2316,8 @@ def account_task(action):
 
         show('Device registered and authenticated. Full System and scheduling can now be requested.')
 
-        account_task('my profile')
+        if not remember_now(lambda: account_task('my profile')):
+            account_task('my profile')
 
     work(
         lambda: enroll_device(API,request,session,active),
@@ -4627,12 +4721,26 @@ def send(event=None):
     if key.startswith('athena '): key=key[7:]
 
     if key == 'logout':
-        global oauth_token,token
-        oauth_token=None
-        token=None
+        global oauth_token,token,remembered_login,pending_grant
+        if busy:
+            show('Wait for the active request to finish before logging out. Full System exit remains available.')
+            return
+        oauth_token=token=remembered_login=pending_grant=None
         stop_control()
         clear_account_display()
+        try:
+            if sys.platform=='win32': login_store().forget()
+            show('Signed out. The next launch requires Discord login.')
+        except Exception:
+            show('Signed out in memory, but the saved credential could not be removed. Do not restart until it is removed safely.')
+        return
+
+    if key=='remember this device':
         entry.delete(0,'end')
+        if not voice_dispatching and not busy and not full.get():
+            remember_now()
+        else:
+            show('Use normal local chat when ready.')
         return
 
     if not busy:
@@ -5419,6 +5527,7 @@ def instance_tick():
 
 
 root.after(250,instance_tick)
+root.after(350,auto_login)
 root.after(60000,schedule_tick)
 root.after(200, voice_tick)
 root.after(80, emergency_control_tick)

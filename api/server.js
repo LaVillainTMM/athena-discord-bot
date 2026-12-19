@@ -16,6 +16,7 @@ import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { registerTaskHandoff } from "./taskHandoff.js";
 import { registerDirectDmHistory } from "./directDmHistory.js";
+import { registerDeviceSessions } from "./rememberedDevice.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { admin, firestore } from "../firebase.js";
 import { getAthenaUserIdForDiscordId, getOrCreateAthenaUser } from "../athenaUser.js";
@@ -352,7 +353,9 @@ function registerClientRoutes(app) {
 
         if(!identity) return res.sendStatus(409);
 
-        return res.json({accessToken:data.access_token});
+        return res.json({accessToken:data.access_token,
+          refreshToken:typeof data.refresh_token==="string"?data.refresh_token:null,
+          expiresAt:Date.parse(info.expires)});
 
       } catch {
 
@@ -1028,6 +1031,7 @@ export function startAthenaAPI() {
   const clientAuth=registerClientRoutes(app);
   registerTaskHandoff(app,clientAuth,express.json,firestore);
   registerDirectDmHistory(app,clientAuth,express.json,arguments[0]);
+  registerDeviceSessions(app,clientAuth,express.json,firestore);
 
   app.use(express.json({
     limit: "32kb"

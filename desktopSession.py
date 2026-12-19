@@ -53,7 +53,7 @@ def verify_owner(api, request, device, oauth):
     return o['athenaUserId']
 
 
-def discord_login(api, request, device=None):
+def discord_login(api, request, device=None, on_grant=None):
     cfg = request(api + '/api/client/login-config')
     client = cfg.get('clientId', '')
 
@@ -140,6 +140,8 @@ def discord_login(api, request, device=None):
     if not identity.get('athenaUserId') or identity.get('device') is not None:
         raise PermissionError('Discord identity not verified')
 
+    if on_grant is not None:
+        on_grant(result)
     return oauth
 
 

@@ -49,6 +49,8 @@ export function deviceView(d,now=Date.now()){
       d.status==='active'&&Number.isSafeInteger(d.expiresAt)&&
       d.expiresAt>now,
 
+    hardwareFingerprint:/^[a-f0-9]{64}$/.test(d.hardwareFingerprint||"")?d.hardwareFingerprint:null,
+    lastAuthenticatedAt:Number.isSafeInteger(d.lastAuthenticatedAt)?d.lastAuthenticatedAt:null,
     expiresAt:Number.isSafeInteger(d.expiresAt)?d.expiresAt:null
   };
 }
