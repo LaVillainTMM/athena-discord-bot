@@ -46,6 +46,9 @@ from desktopCharacterReview import (VIEWS as review_views,prepare_review as revi
     render_review as review_render,comparison_payload as review_payload)
 from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
     prepare_refinement as refine_prepare,refine_copy as refine_build)
+from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
+    proposal_payload as iteration_payload,proposal_factors as iteration_factors,
+    apply_iteration as iteration_apply)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -5107,7 +5110,7 @@ def character_visual_task():
     work(load,loaded)
 
 
-def character_refine_dialog(names,parent):
+def character_refine_dialog(names,parent,initial=None):
     class Refine(simpledialog.Dialog):
         def body(self,master):
             tk.Label(master,justify='left',wraplength=590,text=
@@ -5117,7 +5120,7 @@ def character_refine_dialog(names,parent):
                 'Hair length requires HairBack. All changes are stylized geometry, not exact likeness.').pack(anchor='w')
             self.text=tk.Text(master,width=65,height=15)
             self.text.pack(fill='both',expand=True)
-            self.text.insert('1.0','\n'.join(k+'=1.00' for k in refine_fields))
+            self.text.insert('1.0','\n'.join(k+'='+str((initial or {}).get(k,1.0)) for k in refine_fields))
             return self.text
         def validate(self):
             try:
@@ -5218,6 +5221,139 @@ def character_refine_task(source_hint=None):
     work(load,loaded)
 
 
+def character_iteration_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and enter Full System to start a refinement cycle.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        choices=[r for r in spec['references'] if r['view'] in review_views] if spec else []
+        if not choices:
+            show('Save your reference specification and generate a neutral rig first.')
+            return
+        i=resource_dialog(simpledialog.askinteger,'Select matched view',
+            '\n'.join(str(i+1)+'. '+r['id']+' - '+r['view'] for i,r in enumerate(choices)),
+            minvalue=1,maxvalue=len(choices))
+        if i is None or not valid(): return
+        ref=choices[i-1]; view=ref['view']
+        if view=='side':
+            i=resource_dialog(simpledialog.askinteger,'Camera view',
+                '1. Left (+X)\n2. Right (-X)',minvalue=1,maxvalue=2)
+            if i is None or not valid(): return
+            view=('left','right')[i-1]
+        source=resource_dialog(filedialog.askopenfilename,title='Select neutral Athena rig or refined copy',
+                               filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,
+            title='Select all original character references',
+            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+        refpath=resource_dialog(filedialog.askopenfilename,title='Select exact original '+ref['id'],
+            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not refpath or not valid(): return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select trusted installed Blender',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize baseline',
+            'Inspect this neutral rig and all exact saved references, then render a local '+view+
+            ' still at its first frame?\n'+source+'\nNo original edits or uploads.'):
+            return
+        if not valid(): return
+        def unchanged():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+        def baseline():
+            unchanged()
+            prepared=iteration_prepare(exe,source,spec,paths,refpath,ref['id'],view,active)
+            stamp,old,m,saved,raw,frame=prepared
+            before=review_render(exe,source,stamp,m,saved,raw,view,frame,active)
+            return prepared,before
+        def ready(value):
+            if not valid(): return
+            prepared,before=value
+            stamp,old,m,saved,raw,frame=prepared
+            show('Baseline: '+before['sheet'])
+            resource_dialog(character_review_preview,before['sheet'])
+            if not valid(): return
+            def approve(initial=None):
+                if not valid(): return
+                plan=resource_dialog(character_refine_dialog,old['rig']['manifest']['parts'],initial=initial)
+                if plan is None or not valid(): return
+                details='\n'.join(k+' = '+str(v) for k,v in plan.items() if v!=1)
+                if not resource_dialog(messagebox.askyesno,'Authorize one refinement cycle',
+                    'Create and verify a new geometry copy with these exact relative factors?\n'+details+
+                    '\nRender the new copy in the same view and compare locally. '
+                    'Independent camera framing may differ. No original overwrite, '
+                    'installation, upload or automatic acceptance.'):
+                    return
+                if not valid(): return
+                def execute():
+                    unchanged()
+                    return iteration_apply(exe,source,spec,refpath,prepared,before,plan,view,active)
+                def finished(value):
+                    if not valid(): return
+                    result,error=value
+                    candidate=result['candidate']
+                    show('Verified geometry copy: '+candidate['path'])
+                    if error:
+                        show('Post-edit comparison incomplete: '+error+
+                             '. Candidate was retained; use Review your appearance to inspect it.')
+                        return
+                    show('Before/after comparison: '+result['sheet']+
+                         '\nIteration receipt: '+result['receipt'])
+                    resource_dialog(character_review_preview,result['sheet'])
+                    if valid():
+                        show('Review the reference, before and after images. '
+                             'Choose the refined copy for the next cycle only if you prefer it. '
+                             'Run Iterate your appearance again to refine it further; '
+                             'or Animate your character when satisfied. No likeness score or deployment.')
+                work(execute,finished,'execute',daemon=False)
+            if not resource_dialog(messagebox.askyesno,'Optional AI suggestions',
+                'Send these two exact normalized previews and limited scene counts to Athena and Gemini '
+                'for tentative geometry factors? Provider retention may apply. No original image or .blend, '
+                'no automatic execution or shared-memory retention.\n'+before['reference']+'\n'+before['preview']):
+                approve()
+                return
+            if not valid(): return
+            def compare():
+                try:
+                    unchanged()
+                    payload=iteration_payload(before,m,old)
+                    proposal=fetch_plan(API,request,device,session,payload,active,verify_owner)
+                    return proposal,iteration_factors(proposal,before,old),None
+                except Exception as e:
+                    return None,None,http_diagnostic(e)
+            def compared(value):
+                if not valid(): return
+                proposal,initial,error=value
+                if error: show('AI suggestions unavailable; use manual factors: '+error)
+                else: show(format_plan(proposal))
+                approve(initial)
+            work(compare,compared)
+        work(baseline,ready,'execute',daemon=False)
+    work(load,loaded)
+
+
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -5281,6 +5417,7 @@ def desktop_intent_task(intent):
             'blender_character_motion':character_motion_task,
             'blender_character_visual':character_visual_task,
             'blender_character_refine':character_refine_task,
+            'blender_character_iteration':character_iteration_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5589,6 +5726,15 @@ def send(event=None):
             character_refine_task()
         else:
             show('Use the geometry refinement workflow without an evidence attachment.')
+        return
+
+    if key in ('iterate your appearance','iterate character refinement','compare refinement',
+               'desktop task iterate your appearance'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_iteration_task()
+        else:
+            show('Use the refinement cycle without an evidence attachment.')
         return
 
     character_actions={
