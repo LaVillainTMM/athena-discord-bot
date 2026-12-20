@@ -42,6 +42,8 @@ from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_
 from desktopCharacterRig import (prepare_rig as character_rig_prepare, rig_copy as character_rig_build)
 from desktopCharacterMotion import (CLIPS as motion_clips,clip_plan as motion_plan,
     prepare_motion as motion_prepare,motion_copy as motion_build)
+from desktopCharacterReview import (VIEWS as review_views,prepare_review as review_prepare,
+    render_review as review_render,comparison_payload as review_payload)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -4955,6 +4957,148 @@ def character_motion_task():
     work(load,loaded)
 
 
+def character_review_preview(path,parent):
+    from PIL import Image,ImageTk
+    class Preview(simpledialog.Dialog):
+        def body(self,master):
+            with Image.open(path) as im:
+                im.thumbnail((min(780,parent.winfo_screenwidth()-80),
+                              min(560,parent.winfo_screenheight()-150)))
+                self.photo=ImageTk.PhotoImage(im)
+            tk.Label(master,image=self.photo).pack()
+    Preview(parent,'Athena - local reference comparison')
+
+
+def character_visual_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and enter Full System to review character renders.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena visual review',text)
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        choices=[r for r in spec['references'] if r['view'] in review_views] if spec else []
+        if not choices:
+            info('Save a front, side, back or face reference specification first.')
+            return
+        choice=resource_dialog(simpledialog.askinteger,'Reference view',
+            '\n'.join(str(i+1)+'. '+r['id']+' - '+r['view'] for i,r in enumerate(choices)),
+            minvalue=1,maxvalue=len(choices))
+        if choice is None or not valid(): return
+        ref=choices[choice-1]
+        view=ref['view']
+        if view=='side':
+            side=resource_dialog(simpledialog.askinteger,'Match the reference angle',
+                '1. Camera on character left (+X)\n2. Camera on character right (-X)\n'
+                'Select the view that matches your saved image.',minvalue=1,maxvalue=2)
+            if side is None or not valid(): return
+            view=('left','right')[side-1]
+        path=resource_dialog(filedialog.askopenfilename,title='Reselect exact original '+ref['id'],
+                             filetypes=[('PNG or JPEG','*.png *.jpg *.jpeg')])
+        if not path or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select trusted Athena character Blender project',
+                               filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select installed trusted Blender executable',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize local inspection',
+            'Verify the exact selected reference and inspect this trusted project?\n'+source+
+            '\nNo source edits, image uploads or installations.'):
+            return
+        def prepare():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            try: return review_prepare(exe,source,spec,path,ref['id'],active),None
+            except Exception as e: return None,http_diagnostic(e)
+        def prepared(value):
+            if not valid(): return
+            data,error=value
+            if error:
+                info('Visual inspection failed: '+error+'. Select the matching generated project and original reference.')
+                return
+            approved,m,saved,raw=data
+            lo,hi=m['range']
+            frame=resource_dialog(simpledialog.askinteger,'Preview frame',
+                'Render one frame of the selected character. Range: '+str(lo)+' to '+str(hi),
+                initialvalue=lo,minvalue=lo,maxvalue=hi)
+            if frame is None or not valid(): return
+            if not resource_dialog(messagebox.askyesno,'Authorize local still render',
+                'Render '+view+' at frame '+str(frame)+' using CPU Cycles (2 threads, 8 samples)?\n'
+                'Save the render, reference preview and local comparison in a new folder beside the project. '
+                'The original is not changed. Lighting is standardized, not the original production lighting. '
+                'This is a still image, not a motion quality or exact likeness test.'):
+                return
+            if not valid(): return
+            def execute():
+                if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                    raise PermissionError('Owner or specification changed')
+                try: return review_render(exe,source,approved,m,saved,raw,view,frame,active),None
+                except Exception as e: return None,http_diagnostic(e)
+            def offer_edit():
+                if valid() and resource_dialog(messagebox.askyesno,'Optional targeted material refinement',
+                    'Start the existing manual material editor for a separate working copy? '
+                    'You must choose the exact mesh, material slot, color and roughness and authorize it. '
+                    'No model instructions will be executed. Re-render the edited copy to review the change.'):
+                    if valid(): edit_animation(source,tuple(approved[:4]))
+            def completed(value):
+                if not valid(): return
+                r,error=value
+                if error:
+                    info('Render failed: '+error+'. No verified review folder produced.')
+                    return
+                show('Local visual comparison saved: '+r['sheet']+'\nReview receipt: '+r['receipt'])
+                resource_dialog(character_review_preview,r['sheet'])
+                if not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Optional AI comparison',
+                    'Send only these two normalized image previews and the selected view/frame objective '
+                    'and scene counts to Athena and Google Gemini? Provider retention may apply. '
+                    'No .blend file, original image, shared-memory retention or editing authority.\n\n'
+                    +r['reference']+'\n'+r['preview']):
+                    offer_edit()
+                    return
+                if not valid(): return
+                def compare():
+                    try:
+                        payload=review_payload(r,m)
+                        plan=fetch_plan(API,request,device,session,payload,active,verify_owner)
+                        return plan,None
+                    except Exception as e: return None,http_diagnostic(e)
+                def compared(value):
+                    if not valid(): return
+                    plan,error=value
+                    if error:
+                        info('Optional AI comparison unavailable: '+error+'. The local comparison is retained.')
+                    else:
+                        show(format_plan(plan))
+                        info('Provisional cross-image observations and candidate corrections are in Athena chat. '
+                             'They are not verified instructions or proof of likeness.')
+                    offer_edit()
+                work(compare,compared)
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared)
+    work(load,loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -5016,6 +5160,7 @@ def desktop_intent_task(intent):
             'blender_mesh':character_mesh_task,
             'blender_character_rig':character_rig_task,
             'blender_character_motion':character_motion_task,
+            'blender_character_visual':character_visual_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5306,6 +5451,15 @@ def send(event=None):
             character_motion_task()
         else:
             show('Use the character animation workflow without an evidence attachment.')
+        return
+
+    if key in ('review character render','review your appearance','render character',
+               'compare character reference','desktop task review character render'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_visual_task()
+        else:
+            show('Use the visual review workflow without an evidence attachment.')
         return
 
     character_actions={

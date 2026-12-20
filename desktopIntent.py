@@ -28,7 +28,8 @@ STEPS={
         ('blender_character','Build private character reference specification (no project required)'),
         ('blender_mesh','Create new reference-bound character blockout in Blender'),
         ('blender_character_rig','Rig the generated character blockout and verify movement in a new copy'),
-        ('blender_character_motion','Create and verify a reusable multi-bone animation clip')
+        ('blender_character_motion','Create and verify a reusable multi-bone animation clip'),
+        ('blender_character_visual','Render a selected character frame and compare to a matched reference')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -53,7 +54,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Whole-character generation to exact reference likeness, advanced deformation and render verification are not implemented yet.',
+    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering and optional provisional visual comparison are supported. Whole-character generation to exact reference likeness, advanced deformation and motion-quality verification are not implemented yet.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
     'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',
