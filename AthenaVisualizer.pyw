@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from desktopAvatar import active_avatar,avatar_root,package_info
 from desktopAvatarSprites import display_mode,sprite_name
+from desktopSpeechVisemes import FaceSpeech
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -867,7 +868,7 @@ def main():
     next_walk = 0
     walk_ready = False
     checked_at = 0
-    speech_until=0
+    speech=FaceSpeech()
     last_speech=None
 
     def mark_walk(value):
@@ -879,7 +880,7 @@ def main():
         nonlocal icons, sample_at, pos, target
         nonlocal requested, text, expires
         nonlocal last, direction, next_walk, checked_at
-        nonlocal speech_until,last_speech
+        nonlocal last_speech
 
         while not commands.empty():
 
@@ -893,8 +894,8 @@ def main():
                 app.quit()
                 return
 
-            if c.get("cmd") == "speech" and type(c.get("active")) is bool:
-                speech_until=time.monotonic()+65 if c['active'] else 0
+            if c.get("cmd") == "speech":
+                speech.apply(c,time.monotonic())
 
             if c.get("cmd") == "summon":
 
@@ -932,10 +933,11 @@ def main():
 
         now = time.monotonic()
 
-        speech_active=now<speech_until
-        if speech_active!=last_speech:
-            page.runJavaScript('window.athenaFaceSpeech?.('+json.dumps(speech_active)+')')
-            last_speech=speech_active
+        speech_key,speech_frame=speech.snapshot(now)
+        speech_active=speech_frame['active']
+        if speech_key!=last_speech:
+            page.runJavaScript('window.athenaFaceSpeech?.('+json.dumps(speech_frame)+')')
+            last_speech=speech_key
 
         if requested=='reply' and speech_active and expires and now>=expires:
             expires=now+.5

@@ -1,9 +1,68 @@
 /* Runtime-only face controls.
    Body actions keep their separate animation mixer. */
 
-window.athenaFaceSpeech = active => {
-    window.athenaFaceSpeaking = active === true;
+// Approximate US-English SAPI viseme groups using the four existing mouth morphs.
+const mouthShapes=['Athena_A','Athena_O','Athena_E','Athena_M'];
+
+const sapiShapes=[
+    [0,0,0,0], [.8,0,0,0], [1,0,0,0], [0,.8,0,0],
+    [.15,0,.7,0], [0,.3,.5,0], [0,0,.9,0], [0,1,0,0],
+    [0,.85,0,0], [.5,.4,0,0], [0,.5,.4,0], [.5,0,.4,0],
+    [.35,0,0,0], [0,.35,.3,0], [0,0,.4,0], [0,0,.65,0],
+    [0,.65,0,0], [0,0,.35,0], [0,0,0,.5], [0,0,.35,0],
+    [.3,0,0,0], [0,0,0,1]
+];
+
+let speechFrame=null;
+
+window.athenaFaceSpeech = frame => {
+    if (typeof frame==='boolean') {
+        frame={active:frame,mode:'fallback'};
+    }
+    window.athenaFaceSpeaking = frame?.active===true;
+    speechFrame=null;
+
+    if (!window.athenaFaceSpeaking) return;
+
+    const mode=frame.mode;
+    speechFrame={mode};
+    const e=frame.event;
+
+    if (mode==='timed' && Array.isArray(e) && e.length===4
+        && e.every(Number.isInteger) && e[0]>=0 && e[0]<=21
+        && e[1]>=0 && e[1]<=21 && e[2]>=1 && e[2]<=5000
+        && e[3]>=0 && e[3]<=65000 && Number.isFinite(frame.age)
+        && frame.age>=0 && frame.age<e[2]+100) {
+
+        speechFrame.event=e;
+        speechFrame.start=performance.now()-frame.age;
+    }
 };
+
+function speechMouth(seconds) {
+    if (!speechFrame) return sapiShapes[0];
+
+    if (speechFrame.mode==='fallback') {
+        const sequence=[1,6,8,21,2,7];
+        return sapiShapes[sequence[Math.floor(seconds*7)%sequence.length]];
+    }
+
+    const e=speechFrame.event;
+    if (!e) return sapiShapes[0];
+
+    const elapsed=performance.now()-speechFrame.start;
+
+    if (elapsed>=e[2]+100) return sapiShapes[0];
+    if (e[0]===0) return sapiShapes[0];
+
+    const blend=Math.max(
+        0,Math.min(1,(elapsed/e[2]-.7)/.3)
+    );
+
+    return sapiShapes[e[0]].map(
+        (v,i)=>v+(sapiShapes[e[1]][i]-v)*blend
+    );
+}
 
 window.athenaMakeFace = root => {
     const expected = {
@@ -72,21 +131,10 @@ window.athenaMakeFace = root => {
         }
 
         if (window.athenaFaceSpeaking) {
-            const sequence=[
-                'Athena_A',
-                'Athena_E',
-                'Athena_O',
-                'Athena_M',
-                'Athena_A',
-                'Athena_O'
-            ];
-
             next.Athena_Smile=0;
             next.Athena_Frown=0;
-
-            next[sequence[
-                Math.floor(seconds*7)%sequence.length
-            ]]=.75;
+            const weights=speechMouth(seconds);
+            mouthShapes.forEach((name,i)=>next[name]=weights[i]);
         }
 
         const t=Math.max(0,Math.min(1,dt*15));

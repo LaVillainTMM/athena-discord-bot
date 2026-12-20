@@ -40,6 +40,7 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
 from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
     parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
 from desktopAvatarSprites import set_display_mode
+from desktopSpeechVisemes import SpeechStream
 from desktopAvatar import (CLIP_NAMES as avatar_clips, EXTENDED_CLIPS as extended_avatar_clips, prepare_avatar as avatar_prepare,
     export_avatar as avatar_export,package_info as avatar_info,install_avatar as avatar_install,
     avatar_root,deactivate_avatar as avatar_deactivate,active_avatar)
@@ -6042,6 +6043,11 @@ def send(event=None):
     if key.startswith('hey athena '): key=key[4:]
     if key.startswith('athena '): key=key[7:]
 
+    if key == 'lip sync status':
+        entry.delete(0,'end')
+        show(speech_stream.status() if speech_stream is not None else speech_status)
+        return
+
     if key == 'logout':
         global oauth_token,token,remembered_login,pending_grant
         if busy:
@@ -6405,6 +6411,8 @@ voice_deadline = 0
 voice_next = 0
 voice_pending = None
 voice_dispatching = False
+speech_stream = None
+speech_status = 'No local spoken reply measured yet.'
 
 
 WAKE_SCRIPT = r'''
@@ -6466,6 +6474,14 @@ try {
 
     } catch {}
 
+    try {
+        Add-Type -Path $env:ATHENA_VISEME_HELPER -ReferencedAssemblies @($s.GetType().Assembly.Location,'System.dll')
+        [AthenaSpeechVisemes]::Attach($s)
+    } catch {
+        [Console]::WriteLine('F')
+        [Console]::Out.Flush()
+    }
+
     $s.Speak($env:ATHENA_SPEECH_TEXT)
 
 } finally {
@@ -6479,8 +6495,8 @@ def voice_cancel():
 
     global voice_discard
 
-    if voice_kind=='speak':
-        visual_command({'cmd':'speech','active':False})
+    if voice_kind=='speak' and speech_stream is not None:
+        visual_command(speech_stream.stop_frame())
 
     if voice_job is not None:
 
@@ -6560,7 +6576,7 @@ def voice_say(text):
 def voice_start(kind, text=''):
 
     global voice_job, voice_kind
-    global voice_discard, voice_deadline
+    global voice_discard, voice_deadline, speech_stream
 
     script = WAKE_SCRIPT if kind == 'listen' else SPEAK_SCRIPT
 
@@ -6570,7 +6586,8 @@ def voice_start(kind, text=''):
 
     env = dict(
         os.environ,
-        ATHENA_SPEECH_TEXT=text
+        ATHENA_SPEECH_TEXT=text,
+        ATHENA_VISEME_HELPER=str(Path(__file__).resolve().parent / 'scripts' / 'AthenaSpeechVisemes.cs')
     )
 
     exe = (
@@ -6613,7 +6630,8 @@ def voice_start(kind, text=''):
     if kind == 'speak':
 
         visual_state('reply', text)
-        visual_command({'cmd':'speech','active':True})
+        speech_stream = SpeechStream(secrets.token_hex(12), voice_job.stdout)
+        visual_command(speech_stream.update(time.monotonic()))
 
 
 # DIRECT NATURAL LANGUAGE COMMAND EXECUTION
@@ -6694,7 +6712,7 @@ def voice_dispatch(text):
 def voice_tick():
 
     global voice_job, voice_kind
-    global voice_pending, voice_next
+    global voice_pending, voice_next, speech_stream, speech_status
 
     try:
 
@@ -6703,6 +6721,11 @@ def voice_tick():
         if voice_job is not None:
 
             code = voice_job.poll()
+
+            if code is None and voice_kind == 'speak' and not voice_discard and speech_stream:
+                frame = speech_stream.update(now)
+                if frame is not None:
+                    visual_command(frame)
 
             if code is None:
 
@@ -6731,11 +6754,19 @@ def voice_tick():
 
                 return
 
-            data = voice_job.communicate()[0]
+            if (voice_kind == 'speak' and speech_stream and not speech_stream.done.is_set()
+                    and now < voice_deadline):
+                return
 
             kind, discard = voice_kind, voice_discard
-            if kind=='speak':
-                visual_command({'cmd':'speech','active':False})
+            if kind == 'speak':
+                data = b''
+                if speech_stream is not None:
+                    visual_command(speech_stream.stop_frame())
+                    speech_status = speech_stream.status()
+                    speech_stream = None
+            else:
+                data = voice_job.communicate()[0]
 
             voice_job = voice_kind = None
 
@@ -6809,7 +6840,7 @@ def voice_tick():
 
     finally:
 
-        root.after(200, voice_tick)
+        root.after(25 if voice_kind == 'speak' else 200, voice_tick)
 
 
 # LOCAL WINDOWS VOICE DICTATION
