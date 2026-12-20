@@ -44,6 +44,8 @@ from desktopCharacterMotion import (CLIPS as motion_clips,clip_plan as motion_pl
     prepare_motion as motion_prepare,motion_copy as motion_build)
 from desktopCharacterReview import (VIEWS as review_views,prepare_review as review_prepare,
     render_review as review_render,comparison_payload as review_payload)
+from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
+    prepare_refinement as refine_prepare,refine_copy as refine_build)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -5060,6 +5062,12 @@ def character_visual_task():
                     'You must choose the exact mesh, material slot, color and roughness and authorize it. '
                     'No model instructions will be executed. Re-render the edited copy to review the change.'):
                     if valid(): edit_animation(source,tuple(approved[:4]))
+                    return
+                if valid() and m['armatures']==1 and m['actions']==0 and resource_dialog(
+                    messagebox.askyesno,'Optional geometry refinement',
+                    'Open the neutral-rig geometry correction workflow? Review the exact factors and approve '
+                    'the separate working copy. No automatic model-directed edits.'):
+                    if valid(): character_refine_task(source)
             def completed(value):
                 if not valid(): return
                 r,error=value
@@ -5094,6 +5102,117 @@ def character_visual_task():
                              'They are not verified instructions or proof of likeness.')
                     offer_edit()
                 work(compare,compared)
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared)
+    work(load,loaded)
+
+
+def character_refine_dialog(names,parent):
+    class Refine(simpledialog.Dialog):
+        def body(self,master):
+            tk.Label(master,justify='left',wraplength=590,text=
+                'Relative factors: 1.00 = unchanged, 1.10 = 10% larger, 0.90 = 10% smaller. '
+                'Use 0.85 to 1.15. Shoulder and hip widths also move matching limb joints. '
+                'Face width/depth move the facial features together; eye size scales iris and pupil together. '
+                'Hair length requires HairBack. All changes are stylized geometry, not exact likeness.').pack(anchor='w')
+            self.text=tk.Text(master,width=65,height=15)
+            self.text.pack(fill='both',expand=True)
+            self.text.insert('1.0','\n'.join(k+'=1.00' for k in refine_fields))
+            return self.text
+        def validate(self):
+            try:
+                self.plan=refine_parse(self.text.get('1.0','end'),names)
+                return True
+            except (ValueError,OverflowError) as e:
+                messagebox.showerror('Invalid refinement',str(e),parent=self)
+                return False
+        def apply(self): self.result=self.plan
+    return Refine(parent,'Athena - Approve relative geometry factors').result
+
+
+def character_refine_task(source_hint=None):
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System before geometry refinement.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena geometry refinement',text)
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            info('Save your character references and build a neutral rig first.')
+            return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select installed trusted Blender executable',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=source_hint or resource_dialog(filedialog.askopenfilename,title='Select neutral Athena_Rigged or Athena_Refined project',
+                               filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,
+            title='Reselect all exact original saved reference images',
+            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize local geometry inspection',
+            'Inspect '+source+' and validate all original reference hashes and packed previews? '
+            'Only neutral generated rigs are supported. No source edits or image uploads.'):
+            return
+        def prepare():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            try: return refine_prepare(exe,source,spec,paths,active),None
+            except Exception as e: return None,http_diagnostic(e)
+        def prepared(value):
+            if not valid(): return
+            data,error=value
+            if error:
+                info('Geometry inspection failed: '+error+'. Select a neutral generated rig and matching original images.')
+                return
+            approved,old=data
+            names=old['rig']['manifest']['parts']
+            plan=resource_dialog(character_refine_dialog,names)
+            if plan is None or not valid(): return
+            details='\n'.join(k+' = '+str(v) for k,v in plan.items() if v!=1)
+            if not resource_dialog(messagebox.askyesno,'Authorize exact geometry refinement',
+                'Create a separate refined project with these relative factors?\n'+details+
+                '\nOriginal: '+source+'\nMove affected rest joints and verify vertex weights, '
+                'mesh topology, materials, references and seven movement probes. '
+                'No animation deletion, downloads, cloud uploads or original overwrite.'):
+                return
+            if not valid(): return
+            def execute():
+                if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                    raise PermissionError('Owner or specification changed')
+                try: return refine_build(exe,source,approved,old,plan,active),None
+                except Exception as e: return None,http_diagnostic(e)
+            def completed(value):
+                if not valid(): return
+                r,error=value
+                if error:
+                    info('Refinement failed: '+error+'. No verified new project produced.')
+                    return
+                info('Refined geometry saved and reopened.\n'+r['path']+
+                    '\nChanged parts: '+', '.join(r['changed'])+
+                    '\nBones: '+str(r['bones'])+' | Motion checks: '+str(r['probes'])+
+                    '\nReceipt: '+r['receipt']+
+                    '\nRun Review your appearance on this new file, or generate fresh animation clips.')
             work(execute,completed,'execute',daemon=False)
         work(prepare,prepared)
     work(load,loaded)
@@ -5161,6 +5280,7 @@ def desktop_intent_task(intent):
             'blender_character_rig':character_rig_task,
             'blender_character_motion':character_motion_task,
             'blender_character_visual':character_visual_task,
+            'blender_character_refine':character_refine_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5460,6 +5580,15 @@ def send(event=None):
             character_visual_task()
         else:
             show('Use the visual review workflow without an evidence attachment.')
+        return
+
+    if key in ('refine character geometry','refine your appearance','refine character',
+               'desktop task refine character geometry'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_refine_task()
+        else:
+            show('Use the geometry refinement workflow without an evidence attachment.')
         return
 
     character_actions={
