@@ -178,6 +178,8 @@ canvas {
 
 <script>window.athenaSpriteConfig = /*SPRITE_CONFIG*/{};</script>
 <script src="./sprite.js"></script>
+<script>window.athenaFaceEnabled=/*FACE_CONFIG*/false;</script>
+<script src="./face.js"></script>
 <script>
 window.athenaState = (s,text,dir) => {
     window.athenaSpriteState?.(s,dir);
@@ -204,6 +206,7 @@ let mixer = null;
 let active = null;
 let clips = [];
 let model = null;
+let updateFace = null;
 
 const names = {
     idle: 'Idle',
@@ -363,6 +366,7 @@ try {
 
             if (graphicsLost) return;
             const root = g.scene;
+            if (window.athenaFaceEnabled) updateFace=window.athenaMakeFace?.(root);
 
             const box = new THREE.Box3()
                 .setFromObject(root);
@@ -453,6 +457,7 @@ try {
             const turn = wanted==="walk" ? wantedDirection*.95 : 0;
             model.rotation.y += (turn-model.rotation.y)*Math.min(1,dt*8);
         }
+        if (updateFace) updateFace(wanted,now/1000,dt);
         renderer.render(scene, camera);
     });
 
@@ -494,15 +499,18 @@ def main():
 
     managed = active_avatar(avatar_root())
     sprite_config={}
+    face_enabled=False
     lite=display_mode(avatar_root())=='lightweight'
     if managed is not None:
         try:
             receipt=package_info(managed.parent)
             sprite_config=receipt.get('sprites',{})
+            face_enabled=receipt['version']==3
             model=managed
         except Exception:
             managed=None
     html=HTML.replace('/*SPRITE_CONFIG*/{}',json.dumps(sprite_config,separators=(',',':')))
+    html=html.replace('/*FACE_CONFIG*/false',json.dumps(face_enabled))
     if lite:
         start=html.index('<script type="module">')
         end=html.index('</script>',start)+len('</script>')
@@ -547,6 +555,10 @@ def main():
                     p = model.with_name("Athena_Preview.webp")
 
                     mime = "image/webp"
+
+                elif path == prefix + "face.js":
+                    p=folder/"assets"/"athena"/"avatarFace.js"
+                    mime="text/javascript"
 
                 elif path == prefix + "sprite.js":
                     p=folder/"assets"/"athena"/"avatarSprites.js"
@@ -855,6 +867,8 @@ def main():
     next_walk = 0
     walk_ready = False
     checked_at = 0
+    speech_until=0
+    last_speech=None
 
     def mark_walk(value):
         nonlocal walk_ready
@@ -865,6 +879,7 @@ def main():
         nonlocal icons, sample_at, pos, target
         nonlocal requested, text, expires
         nonlocal last, direction, next_walk, checked_at
+        nonlocal speech_until,last_speech
 
         while not commands.empty():
 
@@ -877,6 +892,9 @@ def main():
 
                 app.quit()
                 return
+
+            if c.get("cmd") == "speech" and type(c.get("active")) is bool:
+                speech_until=time.monotonic()+65 if c['active'] else 0
 
             if c.get("cmd") == "summon":
 
@@ -913,6 +931,14 @@ def main():
             pass
 
         now = time.monotonic()
+
+        speech_active=now<speech_until
+        if speech_active!=last_speech:
+            page.runJavaScript('window.athenaFaceSpeech?.('+json.dumps(speech_active)+')')
+            last_speech=speech_active
+
+        if requested=='reply' and speech_active and expires and now>=expires:
+            expires=now+.5
 
         if expires and now >= expires:
 
@@ -1097,8 +1123,9 @@ def main():
 
     def loaded(ok):
 
-        nonlocal last,walk_ready
+        nonlocal last,walk_ready,last_speech
 
+        last_speech=None
         last = None
         walk_ready=False
 

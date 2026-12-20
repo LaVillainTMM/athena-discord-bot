@@ -3,13 +3,38 @@ import bpy,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from animateCharacter import (rig,scene,mode,req,output,report,inspect_clip,create,neutral,fail_if)
-from desktopAvatar import clip_names,checked_revisions
+from desktopAvatar import clip_names,checked_revisions,FACE_BLEND
+from faceRig import build_face,inspect_face
 from desktopCharacterAnimationEdit import revision_plan
 from desktopCharacterMotion import verify_motion_report
 
-fail_if(not mode.startswith('export:') or req['manifest'] is None,'Wrong export request')
-revisions=checked_revisions(json.loads(mode[7:]))
+operation,_,payload=mode.partition(':')
+fail_if(operation not in ('export','face-export','verify-face') or req['manifest'] is None,'Wrong export request')
+revisions=checked_revisions(json.loads(payload))
 names=clip_names(revisions)
+facial=operation!='export'
+fail_if(facial and len(names)!=6,'Six clips required for face export')
+
+if operation=='verify-face':
+    face=inspect_face(scene)
+    fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Wrong saved body actions')
+    rig.animation_data_clear(); neutral()
+    for o in scene.objects:
+        if o.type=='MESH' and o.data.shape_keys: o.shape_key_clear()
+    baseline=None
+    for name,label in names.items():
+        p=revision_plan(revisions[name])
+        action=bpy.data.actions[label]
+        action.name=p['action']
+        rig.animation_data_create().action=action
+        scene.frame_start=1; scene.frame_end=p['frames'][-1]; scene.frame_set(1)
+        checked=inspect_clip(p,single_action=False)
+        if baseline is None: baseline=checked['rig']
+        verify_motion_report(checked,baseline,p)
+        rig.animation_data_clear(); neutral()
+    with open(report,'x',encoding='utf-8') as f:
+        json.dump(dict(revisions=revisions,clips=list(names.values()),face=face),f,sort_keys=True)
+    sys.exit(0)
 baseline=inspect_clip(revision_plan(revisions['idle']))['rig']
 original=rig.animation_data.action
 rig.animation_data_clear(); neutral()
@@ -28,6 +53,16 @@ for name,label in names.items():
 fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Missing exported actions')
 rig.animation_data_create().action=bpy.data.actions['Idle']
 scene.frame_set(1)
+face=build_face(scene) if facial else None
+
+if facial:
+    scene.frame_start=1
+    scene.frame_end=revision_plan(revisions['idle'])['frames'][-1]
+    dst=Path(output).with_name(FACE_BLEND)
+    fail_if(dst.exists(),'Refusing overwrite of face rig')
+    scene['athena_face_rig']=1
+    bpy.context.preferences.filepaths.save_version=0
+    fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=str(dst)),'Face rig save failed')
 
 bpy.ops.object.select_all(action='DESELECT')
 
@@ -47,7 +82,10 @@ status=bpy.ops.export_scene.gltf(
     export_cameras=False,
     export_lights=False,
     export_extras=False,
-    export_morph=False,
+    export_morph=facial,
+    export_morph_normal=False,
+    export_morph_animation=False,
+    export_try_sparse_sk=False,
     export_animations=True,
     export_animation_mode='ACTIONS',
     export_frame_range=False,
@@ -60,4 +98,6 @@ status=bpy.ops.export_scene.gltf(
 fail_if('FINISHED' not in status,'GLB export failed')
 
 with open(report,'x',encoding='utf-8') as f:
-    json.dump(dict(revisions=revisions,clips=list(names.values())),f,sort_keys=True)
+    result=dict(revisions=revisions,clips=list(names.values()))
+    if facial: result['face']=face
+    json.dump(result,f,sort_keys=True)
