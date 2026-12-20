@@ -276,12 +276,68 @@ def export_avatar(exe,prepared,active,runner=run_stage,facial=False,advanced=Fal
 def avatar_root():
     return Path(os.environ['LOCALAPPDATA'])/'Athena'/'avatars'
 
-def install_avatar(package,root,active):
+def checked_pointer(root,p):
+    root=Path(root).resolve()
+    if (not isinstance(p,dict) or set(p)!={'folder','sha256'}
+        or not re.fullmatch(r'Athena-avatar-[a-z0-9_]{8}',p['folder'])):
+        raise ValueError('Invalid avatar pointer')
+    folder=(root/p['folder']).resolve()
+    if folder.parent!=root or package_info(folder)['glb_sha256']!=p['sha256']:
+        raise ValueError('Invalid avatar pointer target')
+    return folder/GL
+
+def read_pointer(root):
+    p=json.loads(bounded(Path(root)/'current.json',4096))
+    if set(p)=={'folder','sha256'}:
+        checked_pointer(root,p)
+    elif set(p)=={'folder','sha256','scope','previous'} and re.fullmatch('[a-f0-9]{64}',p['scope']):
+        checked_pointer(root,{k:p[k] for k in ('folder','sha256')})
+        # An invalid previous package must not prevent the current avatar from loading.
+        if p['previous'] is not None and (not isinstance(p['previous'],dict)
+            or set(p['previous'])!={'folder','sha256'}):
+            raise ValueError('Invalid rollback pointer')
+    else: raise ValueError('Invalid avatar pointer')
+    return p
+
+def rollback_target(root,scope):
+    p=read_pointer(root)
+    if p.get('scope')!=scope or not p.get('previous'):
+        raise ValueError('No previous avatar for this verified owner and device')
+    return p,checked_pointer(root,p['previous'])
+
+def rollback_avatar(root,scope,approved,active):
+    p,target=rollback_target(root,scope)
+    if p!=approved: raise ValueError('Avatar selection changed')
+    current(active)
+    root=Path(root); pointer=None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=root,delete=False) as f:
+            pointer=Path(f.name)
+            json.dump(dict(p['previous'],scope=scope,previous={k:p[k] for k in ('folder','sha256')}),f)
+            f.flush(); os.fsync(f.fileno())
+        if read_pointer(root)!=approved: raise ValueError('Avatar selection changed')
+        current(active); os.replace(pointer,root/'current.json')
+        return str(target)
+    finally:
+        if pointer is not None: pointer.unlink(missing_ok=True)
+
+def install_avatar(package,root,active,scope=None):
     source=Path(package['folder']); receipt=package_info(source)
     if receipt!=package['receipt']:
         raise ValueError('Approved avatar changed')
     current(active)
     root=Path(root); root.mkdir(parents=True,exist_ok=True)
+    previous=None
+    if scope is not None:
+        if not re.fullmatch('[a-f0-9]{64}',scope): raise ValueError('Invalid owner scope')
+        try:
+            old=read_pointer(root)
+            candidate={k:old[k] for k in ('folder','sha256')}
+            if (old.get('scope')==scope or ('scope' not in old and
+                package_info(checked_pointer(root,candidate).parent)['spec_hash']==receipt['spec_hash'])):
+                previous=candidate
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
     folder=Path(tempfile.mkdtemp(prefix='Athena-avatar-',dir=root))
     files=(GL,PREVIEW,META,*map(sprite_name,receipt.get('sprites',{})))
     pointer=None; success=False
@@ -292,7 +348,10 @@ def install_avatar(package,root,active):
             raise ValueError('Copied avatar differs')
         with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=root,delete=False) as f:
             pointer=Path(f.name)
-            json.dump(dict(folder=folder.name,sha256=receipt['glb_sha256']),f)
+            data=dict(folder=folder.name,sha256=receipt['glb_sha256'])
+            if scope is not None: data.update(scope=scope,previous=previous)
+            json.dump(data,f)
+            f.flush(); os.fsync(f.fileno())
         current(active)
         os.replace(pointer,root/'current.json')
         success=True
@@ -305,14 +364,8 @@ def install_avatar(package,root,active):
 
 def active_avatar(root):
     try:
-        root=Path(root).resolve()
-        p=json.loads(bounded(root/'current.json',4096))
-        if set(p)!={'folder','sha256'} or not re.fullmatch(r'Athena-avatar-[a-z0-9_]{8}',p['folder']):
-            raise ValueError('Invalid avatar pointer')
-        folder=(root/p['folder']).resolve()
-        if folder.parent!=root or package_info(folder)['glb_sha256']!=p['sha256']:
-            raise ValueError('Invalid active avatar')
-        return folder/GL
+        p=read_pointer(root)
+        return Path(root).resolve()/p['folder']/GL
     except Exception:
         return None
 

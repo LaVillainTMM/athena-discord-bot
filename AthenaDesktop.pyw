@@ -53,6 +53,9 @@ from desktopCharacterReview import (VIEWS as review_views,prepare_review as revi
 from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
     prepare_refinement as refine_prepare,refine_copy as refine_build)
 import desktopAppearance as appearance
+import desktopDeployment as deployment
+from desktopExperience import scope_key as deployment_scope
+from desktopAvatar import rollback_target,rollback_avatar
 from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
     proposal_payload as iteration_payload,proposal_factors as iteration_factors,
     apply_iteration as iteration_apply)
@@ -5450,7 +5453,7 @@ def character_appearance_task():
                     unchanged()
                     return appearance.analyse(batch,fetch,active)
                 work(compare,done)
-            def rebuild(batch):
+            def rebuild(batch,receipt):
                 if not valid(): return
                 choice=resource_dialog(simpledialog.askinteger,'Optional animation continuity',
                     'Accepted geometry remains separate.\n1. Recreate six default clips.\n'
@@ -5467,16 +5470,25 @@ def character_appearance_task():
                         existing[name]=path
                 if not resource_dialog(messagebox.askyesno,'Authorize six new animation copies',
                     'Recreate and verify all six actions on the accepted neutral rig? '
-                    'Existing source clips remain unchanged. No avatar deployment.'):
+                    'Save a private deployment recipe on this device. Existing source clips remain unchanged. No avatar deployment.'):
                     return
                 if not valid(): return
                 def build():
                     unchanged()
-                    return appearance.rebuild_clips(exe,spec,paths,original,batch,existing,active)
+                    outputs=appearance.rebuild_clips(exe,spec,paths,original,batch,existing,active)
+                    unchanged()
+                    record=deployment.recipe(spec,paths,batch,receipt,outputs,active)
+                    deployment.store_for(API,owner,device).save(record,active)
+                    return outputs
                 def built(outputs):
-                    if valid(): show('Verified new animation projects:\n'+
+                    if not valid(): return
+                    show('Verified new animation projects:\n'+
                         '\n'.join(n+': '+p for n,p in outputs.items())+
-                        '\nUse Build advanced desktop avatar with these six files to export the facial rig.')
+                        '\nPrivate deployment recipe saved. Use Deploy prepared desktop avatar to resume.')
+                    if resource_dialog(messagebox.askyesno,'Continue to avatar deployment',
+                        'Inspect the six prepared clips for advanced desktop avatar export now? '
+                        'Export and activation each require separate approval.') and valid():
+                        character_avatar_task('prepared')
                 work(build,built,'execute',daemon=False)
             def cycle(batch,index,prior=None):
                 if not valid(): return
@@ -5528,7 +5540,7 @@ def character_appearance_task():
                                 if not valid(): return
                                 show('Appearance review receipt: '+path)
                                 if decision=='continue': cycle(result['after'],index+1,residual)
-                                elif decision=='accepted': rebuild(result['after'])
+                                elif decision=='accepted': rebuild(result['after'],path)
                             work(save,saved,'execute',daemon=False)
                         analyze(result['after'],'post-edit',assessed)
                     work(execute,finished,'execute',daemon=False)
@@ -5831,7 +5843,7 @@ def character_avatar_task(mode='build'):
 
             def activate():
                 unchanged()
-                return avatar_install(package,avatar_root(),active)
+                return avatar_install(package,avatar_root(),active,scope=deployment_scope(API,owner,device))
 
             def activated(path):
                 if not valid(): return
@@ -5848,6 +5860,24 @@ def character_avatar_task(mode='build'):
                     unchanged()
                     set_display_mode(avatar_root(),mode,active)
                 work(switch,lambda _:restart(),'execute',daemon=False)
+            return
+
+        if mode=='rollback':
+            scope=deployment_scope(API,owner,device)
+            def inspect():
+                unchanged()
+                return rollback_target(avatar_root(),scope)
+            def ready(value):
+                if not valid(): return
+                pointer,target=value
+                if not resource_dialog(messagebox.askyesno,'Restore previous desktop avatar',
+                    'Reactivate this verified previous local package?\n'+str(target)+
+                    '\nNo projects or packages will be deleted.') or not valid(): return
+                def restore_previous():
+                    unchanged()
+                    return rollback_avatar(avatar_root(),scope,pointer,active)
+                work(restore_previous,lambda path:(show('Previous avatar restored: '+path),restart()),'execute',daemon=False)
+            work(inspect,ready)
             return
 
         if mode=='restore':
@@ -5885,27 +5915,38 @@ def character_avatar_task(mode='build'):
                                 filetypes=[('Blender executable','blender.exe')])
         if not exe or not valid(): return
 
-        sources={}
-        names=extended_avatar_clips if mode in ('expanded','expressive','advanced') else avatar_clips
-        for name in names:
-            source=resource_dialog(filedialog.askopenfilename,title='Select approved '+name+' animation project',
-                                    filetypes=[('Blender project','*.blend')])
-            if not source or not valid(): return
-            sources[name]=source
+        if mode=='prepared':
+            names=extended_avatar_clips
+            def prepare():
+                unchanged()
+                record=deployment.store_for(API,owner,device).load()
+                if record is None: raise ValueError('No prepared deployment; accept and rebuild appearance first')
+                return deployment.prepare(exe,record,spec,active)
+            if not resource_dialog(messagebox.askyesno,'Inspect private deployment recipe',
+                'Verify accepted geometry, original references and all six saved animation fingerprints? '
+                'No uploads or original edits.') or not valid(): return
+        else:
+            sources={}
+            names=extended_avatar_clips if mode in ('expanded','expressive','advanced') else avatar_clips
+            for name in names:
+                source=resource_dialog(filedialog.askopenfilename,title='Select approved '+name+' animation project',
+                                        filetypes=[('Blender project','*.blend')])
+                if not source or not valid(): return
+                sources[name]=source
 
-        paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved character references',
-                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
-        if not paths or not valid(): return
+            paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved character references',
+                                   filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+            if not paths or not valid(): return
 
-        if not resource_dialog(messagebox.askyesno,'Authorize avatar inspection',
-            'Inspect '+str(len(names))+' existing animations and confirm they use the exact same rig, geometry and reference specification? '
-            'A saved front reference is required. No original edits or uploads.'):
-            return
-        if not valid(): return
+            if not resource_dialog(messagebox.askyesno,'Authorize avatar inspection',
+                'Inspect '+str(len(names))+' existing animations and confirm they use the exact same rig, geometry and reference specification? '
+                'A saved front reference is required. No original edits or uploads.'):
+                return
+            if not valid(): return
 
-        def prepare():
-            unchanged()
-            return avatar_prepare(exe,sources,spec,paths,active)
+            def prepare():
+                unchanged()
+                return avatar_prepare(exe,sources,spec,paths,active)
 
         def prepared(data):
             if not valid(): return
@@ -5913,8 +5954,8 @@ def character_avatar_task(mode='build'):
                                for n,(_,r) in data[0].items())
             if not resource_dialog(messagebox.askyesno,'Export animated desktop avatar',
                 'Build a new standalone GLB with these verified actions?\n'+details+
-                ('\nAlso render eight transparent poses per clip for lightweight animation. ' if mode in ('expanded','expressive','advanced') else '\nAlso render a transparent static fallback preview. ')+
-                ('Create and reopen an advanced editable face rig with 50 morph bindings. No original edits. ' if mode=='advanced' else 'Create and reopen a separate editable Blender face rig with 16 blend shape bindings. No original edits. ' if mode=='expressive' else '')+
+                ('\nAlso render eight transparent poses per clip for lightweight animation. ' if mode in ('expanded','expressive','advanced','prepared') else '\nAlso render a transparent static fallback preview. ')+
+                ('Create and reopen an advanced editable face rig with 50 morph bindings. No original edits. ' if mode in ('advanced','prepared') else 'Create and reopen a separate editable Blender face rig with 16 blend shape bindings. No original edits. ' if mode=='expressive' else '')+
                 'Save a new package next to the idle project. '
                 'Original projects remain unchanged. Activation requires a separate approval.'):
                 return
@@ -5922,13 +5963,13 @@ def character_avatar_task(mode='build'):
 
             def execute():
                 unchanged()
-                return avatar_export(exe,data,active,facial=mode=='expressive',advanced=mode=='advanced')
+                return avatar_export(exe,data,active,facial=mode=='expressive',advanced=mode in ('advanced','prepared'))
 
             def completed(package):
                 if not valid(): return
                 show('Verified avatar package: '+package['folder']+
                      '\nExported actions: '+', '.join(package['receipt']['clips'])+
-                     ('\nEditable face rig: '+str(Path(package['folder'])/'Athena_FacialRig.blend') if mode in ('expressive','advanced') else ''))
+                     ('\nEditable face rig: '+str(Path(package['folder'])/'Athena_FacialRig.blend') if mode in ('expressive','advanced','prepared') else ''))
                 approve_package(package)
 
             work(execute,completed,'execute',daemon=False)
@@ -6353,7 +6394,11 @@ def send(event=None):
             show('Use the motion review workflow without an evidence attachment.')
         return
 
-    avatar_actions={'build desktop avatar':'build',
+    avatar_actions={'deploy prepared desktop avatar':'prepared',
+        'desktop task deploy prepared desktop avatar':'prepared',
+        'restore previous desktop avatar':'rollback',
+        'rollback desktop avatar':'rollback',
+        'build desktop avatar':'build',
         'desktop task build desktop avatar':'build',
         'build expanded desktop avatar':'expanded',
         'desktop task build expanded desktop avatar':'expanded',

@@ -179,6 +179,7 @@ canvas {
 
 <script>window.athenaSpriteConfig = /*SPRITE_CONFIG*/{};</script>
 <script src="./sprite.js"></script>
+<script src="./performance.js"></script>
 <script>window.athenaFaceEnabled=/*FACE_CONFIG*/false;</script>
 <script src="./face.js"></script>
 <script>
@@ -298,21 +299,29 @@ try {
         antialias:true
     });
 
+    const adaptive = Object.keys(window.athenaSpriteConfig || {}).length > 0;
+    const budget = adaptive ? window.athenaRenderBudget() : null;
+    let tier=0;
     renderer.setPixelRatio(
-        Math.min(devicePixelRatio, 1.5)
+        adaptive ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 1.5)
     );
 
     renderer.setSize(innerWidth, innerHeight);
 
     let graphicsLost=false;
     renderer.setClearColor(0, 0);
-    renderer.domElement.addEventListener('webglcontextlost', () => {
+    function useFallback(reason) {
+        if (graphicsLost) return;
         graphicsLost=true;
         renderer.domElement.style.display="none";
+        window.athena3DWalkReady=false;
         window.athenaSpriteUse?.(true);
-        notice.textContent = "Graphics unavailable - preview";
+        notice.textContent = reason;
         renderer.setAnimationLoop(null);
-    });
+        renderer.dispose();
+    }
+    renderer.domElement.addEventListener('webglcontextlost', () =>
+        useFallback("Graphics unavailable - preview"));
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -381,7 +390,7 @@ try {
             );
 
             if (!Number.isFinite(size.y) || size.y <= 0) {
-                notice.textContent = 'Invalid character dimensions';
+                useFallback('Invalid character dimensions - preview');
                 return;
             }
 
@@ -431,8 +440,7 @@ try {
         undefined,
 
         () => {
-            notice.textContent =
-                'Athena_FullSystem.glb missing or invalid';
+            useFallback('Athena_FullSystem.glb missing or invalid - preview');
         }
     );
 
@@ -442,6 +450,7 @@ try {
     renderer.setAnimationLoop(() => {
 
         const now = performance.now();
+        if (adaptive && now-last<30) return;
 
         const dt = Math.min(
             (now - last) / 1000,
@@ -460,6 +469,17 @@ try {
         }
         if (updateFace) updateFace(wanted,now/1000,dt);
         renderer.render(scene, camera);
+        if (budget && model) {
+            const next=budget.sample(now,document.hidden);
+            if (next>tier) {
+                tier=next;
+                if (tier===1) {
+                    renderer.setPixelRatio(Math.min(devicePixelRatio,.75));
+                    renderer.setSize(innerWidth,innerHeight);
+                    notice.textContent="Reduced 3D quality";
+                } else useFallback("Lightweight animation - sustained low frame rate");
+            }
+        }
     });
 
 } catch (e) {
@@ -559,6 +579,10 @@ def main():
 
                 elif path == prefix + "face.js":
                     p=folder/"assets"/"athena"/"avatarFace.js"
+                    mime="text/javascript"
+
+                elif path == prefix + "performance.js":
+                    p=folder/"assets"/"athena"/"avatarPerformance.js"
                     mime="text/javascript"
 
                 elif path == prefix + "sprite.js":
