@@ -49,6 +49,9 @@ from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine
 from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
     proposal_payload as iteration_payload,proposal_factors as iteration_factors,
     apply_iteration as iteration_apply)
+from desktopCharacterAnimationEdit import (revision_text as animation_revision_text,
+    parse_revision as animation_revision_parse,prepare_revision as animation_revision_prepare,
+    revise_copy as animation_revision_build)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -5354,6 +5357,113 @@ def character_iteration_task():
 
 
 
+def character_animation_edit_dialog(revision,parent):
+    class Editor(simpledialog.Dialog):
+        def body(self,master):
+            tk.Label(master,justify='left',wraplength=590,text=
+                'Edit five keyframe times (first frame must be 1) and three interior pose strengths '
+                'per animated bone. Strength is relative to the ORIGINAL template, not the previous edit. '
+                '0.80 = smaller, 1.20 = larger; two decimals maximum. Keep a neutral pose at 1.00. '
+                'Total duration must stay within 50-200% of original at 24 FPS. '
+                'Gaps must be 4-96 frames. Original project will not be overwritten.').pack(anchor='w')
+            self.text=tk.Text(master,width=72,height=10)
+            self.text.pack(fill='both',expand=True)
+            self.text.insert('1.0',animation_revision_text(revision))
+            return self.text
+        def validate(self):
+            try:
+                self.plan=animation_revision_parse(revision['name'],self.text.get('1.0','end'))
+                if self.plan==revision: raise ValueError('Change at least one timing or strength field')
+                return True
+            except (ValueError,OverflowError) as e:
+                messagebox.showerror('Invalid animation revision',str(e),parent=self)
+                return False
+        def apply(self): self.result=self.plan
+    return Editor(parent,'Athena - Edit existing animation').result
+
+
+def character_animation_edit_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System to edit an existing character animation.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            show('Save the character references and create a verified animated character first.')
+            return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select installed trusted Blender',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select existing Athena animation or revised copy',
+                                filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all exact original saved references',
+                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize animation inspection',
+            'Inspect '+source+' and validate every existing keyframe, sampled pose, rig and packed reference? '
+            'Only verified Athena idle, greeting, attentive and speaking actions or their revisions are supported. '
+            'No source edits, upload or installation.'):
+            return
+        if not valid(): return
+        def unchanged():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+        def prepare():
+            unchanged()
+            return animation_revision_prepare(exe,source,spec,paths,active)
+        def prepared(value):
+            if not valid(): return
+            approved,old=value
+            before=old['revision']
+            show('Verified existing action: '+old['clip']['action']+
+                '\nCurrent timing and strengths:\n'+animation_revision_text(before))
+            plan=resource_dialog(character_animation_edit_dialog,before)
+            if plan is None or not valid(): return
+            if not resource_dialog(messagebox.askyesno,'Authorize exact animation revision',
+                'Edit the existing Euler rotation curves in a NEW Blender project?\n\n'
+                'Before:\n'+animation_revision_text(before)+'\n\nAfter:\n'+animation_revision_text(plan)+
+                '\n\nReopen and verify all five keyframes, four intermediate frames, '
+                'neutral endpoints, mesh motion, weights and seven rig probes. Original stays unchanged.'):
+                return
+            if not valid(): return
+            def execute():
+                unchanged()
+                return animation_revision_build(exe,source,approved,old,plan,active)
+            def completed(r):
+                if not valid(): return
+                show('Verified animation revision saved: '+r['path']+
+                    '\nExisting action: '+r['action']+
+                    ' | FPS: '+str(r['fps'])+' | Curves: '+str(r['curves'])+
+                    '\nSampled frames: '+str(r['sample_frames'])+
+                    '\nReceipt: '+r['receipt']+
+                    '\nOpen the copy in Blender and press Play. Use Review your appearance '
+                    'for a still render, or Edit your animation to revise the copy again.')
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared,'execute',daemon=False)
+    work(load,loaded)
+
+
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -5418,6 +5528,7 @@ def desktop_intent_task(intent):
             'blender_character_visual':character_visual_task,
             'blender_character_refine':character_refine_task,
             'blender_character_iteration':character_iteration_task,
+            'blender_character_animation_edit':character_animation_edit_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5735,6 +5846,15 @@ def send(event=None):
             character_iteration_task()
         else:
             show('Use the refinement cycle without an evidence attachment.')
+        return
+
+    if key in ('edit your animation','revise character animation','edit character animation',
+               'desktop task edit your animation'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_animation_edit_task()
+        else:
+            show('Use the character animation editor without an evidence attachment.')
         return
 
     character_actions={

@@ -83,26 +83,27 @@ def inspect_clip(p):
     rig.animation_data_clear()
     neutral()
     m=manifest(True)
-    fail_if(m!=req['manifest'],'Rest geometry or references changed')
+    fail_if(req['manifest'] is not None and m!=req['manifest'],'Rest geometry or references changed')
     verified=verify(m)
     rig.animation_data_create().action=a
     scene.frame_set(1)
     return dict(rig=verified,action=a.name,fps=FPS,frames=p['frames'],
         samples=samples,mesh_motion={n:round(v,6) for n,v in motion.items()},curves=len(curves))
 
-if mode=='inspect':
-    result=initial()
-else:
-    operation,_,name=mode.partition('_')
-    p=clip_plan(name)
-    if operation=='create':
-        baseline=initial()
-        fail_if(baseline['manifest']!=req['manifest'],'Approved rig differs')
-        create(p)
-    elif operation!='verify': raise ValueError('Unknown motion operation')
-    result=inspect_clip(p)
-    verify_clip(result,baseline if operation=='create' else result['rig'],name)
-    if operation=='create':
-        bpy.context.preferences.filepaths.save_version=0
-        fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output),'Save failed')
-with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)
+if __name__=='__main__':
+    if mode=='inspect':
+        result=initial()
+    else:
+        operation,_,name=mode.partition('_')
+        p=clip_plan(name)
+        if operation=='create':
+            baseline=initial()
+            fail_if(baseline['manifest']!=req['manifest'],'Approved rig differs')
+            create(p)
+        elif operation!='verify': raise ValueError('Unknown motion operation')
+        result=inspect_clip(p)
+        verify_clip(result,baseline if operation=='create' else result['rig'],name)
+        if operation=='create':
+            bpy.context.preferences.filepaths.save_version=0
+            fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output),'Save failed')
+    with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)

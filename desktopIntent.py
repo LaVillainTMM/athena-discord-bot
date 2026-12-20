@@ -31,7 +31,8 @@ STEPS={
         ('blender_character_motion','Create and verify a reusable multi-bone animation clip'),
         ('blender_character_visual','Render a selected character frame and compare to a matched reference'),
         ('blender_character_refine','Refine generated neutral rig geometry and verify affected joints'),
-        ('blender_character_iteration','Run matched-view before/after refinement with optional AI suggestions')
+        ('blender_character_iteration','Run matched-view before/after refinement with optional AI suggestions'),
+        ('blender_character_animation_edit','Edit and verify existing Athena animation timing and key-pose strengths')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -56,7 +57,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Whole-character generation to exact reference likeness, advanced deformation and motion-quality verification are not implemented yet.',
+    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Whole-character generation to exact reference likeness, advanced deformation and motion-quality verification are not implemented yet.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
     'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',

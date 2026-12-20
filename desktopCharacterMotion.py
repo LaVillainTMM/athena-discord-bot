@@ -47,7 +47,9 @@ def expected_sample(plan,name,frame):
     return [a+(b-a)*t for a,b in zip(values[i],values[i+1])]
 
 def verify_clip(r,baseline,name):
-    p=clip_plan(name)
+    return verify_motion_report(r,baseline,clip_plan(name))
+
+def verify_motion_report(r,baseline,p):
     if not isinstance(r,dict) or set(r)!={'rig','action','fps','frames','samples','mesh_motion','curves'}:
         raise ValueError('Invalid clip report')
     rig=checked_result(r['rig'],baseline['manifest'])
