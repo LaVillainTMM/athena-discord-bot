@@ -9,14 +9,15 @@ from desktopCharacterAnimationEdit import revision_plan
 from desktopCharacterMotion import verify_motion_report
 
 operation,_,payload=mode.partition(':')
-fail_if(operation not in ('export','face-export','verify-face') or req['manifest'] is None,'Wrong export request')
+fail_if(operation not in ('export','face-export','verify-face','advanced-face-export','verify-advanced-face') or req['manifest'] is None,'Wrong export request')
 revisions=checked_revisions(json.loads(payload))
 names=clip_names(revisions)
 facial=operation!='export'
+advanced=operation in ('advanced-face-export','verify-advanced-face')
 fail_if(facial and len(names)!=6,'Six clips required for face export')
 
-if operation=='verify-face':
-    face=inspect_face(scene)
+if operation in ('verify-face','verify-advanced-face'):
+    face=inspect_face(scene,advanced)
     fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Wrong saved body actions')
     rig.animation_data_clear(); neutral()
     for o in scene.objects:
@@ -53,14 +54,14 @@ for name,label in names.items():
 fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Missing exported actions')
 rig.animation_data_create().action=bpy.data.actions['Idle']
 scene.frame_set(1)
-face=build_face(scene) if facial else None
+face=build_face(scene,advanced) if facial else None
 
 if facial:
     scene.frame_start=1
     scene.frame_end=revision_plan(revisions['idle'])['frames'][-1]
     dst=Path(output).with_name(FACE_BLEND)
     fail_if(dst.exists(),'Refusing overwrite of face rig')
-    scene['athena_face_rig']=1
+    scene['athena_face_rig']=2 if advanced else 1
     bpy.context.preferences.filepaths.save_version=0
     fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=str(dst)),'Face rig save failed')
 

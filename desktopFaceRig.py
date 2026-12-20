@@ -21,6 +21,45 @@ for side in ('L','R'):
         'Athena_BrowDown'
     )
 
+ADVANCED_FACE_PARTS=dict(FACE_PARTS)
+
+ADVANCED_FACE_PARTS['Mouth']+=(
+    'Athena_JawOpen',
+    'Athena_LipPucker',
+    'Athena_LipPress',
+    'Athena_Smile.L',
+    'Athena_Smile.R'
+)
+
+ADVANCED_FACE_PARTS['Head']=(
+    'Athena_Jaw',
+    'Athena_Cheek.L',
+    'Athena_Cheek.R'
+)
+
+for side in ('L','R'):
+
+    for part in ('Eye','Iris','Pupil'):
+        name=part+'.'+side
+
+        ADVANCED_FACE_PARTS[name]+=(
+            'Athena_Blink.'+side,
+        )
+
+        if part!='Eye':
+            ADVANCED_FACE_PARTS[name]+=tuple(
+                'Athena_Look'+d+'.'+side
+                for d in ('Left','Right','Up','Down')
+            )
+
+    ADVANCED_FACE_PARTS['Brow.'+side]+=(
+        'Athena_BrowUp.'+side,
+        'Athena_BrowDown.'+side
+    )
+
+def face_parts(advanced=False):
+    return ADVANCED_FACE_PARTS if advanced else FACE_PARTS
+
 def bounds(points):
     if not points or not all(
         len(p)==3 and all(math.isfinite(x) and abs(x)<=10 for x in p)
@@ -78,6 +117,63 @@ def delta(name,point,box):
     if name=='Athena_BrowDown':
         return (0,-.35*sy,0)
 
+    control,_,side=name.partition('.')
+
+    if side in ('L','R'):
+
+        sign=1 if side=='L' else -1
+
+        if control in (
+            'Athena_Blink',
+            'Athena_BrowUp',
+            'Athena_BrowDown'
+        ):
+            return delta(control,point,box)
+
+        if control=='Athena_Smile':
+            return (
+                .09*u*max(0,sign*2*u/sx),
+                .25*sy*max(0,sign*2*u/sx)**2,
+                0
+            )
+
+        if control=='Athena_Cheek':
+            w=max(0,sign*2*u/sx)*max(
+                0,1-abs(2*v/sy+.15)
+            )
+
+            return (
+                sign*.025*sx*w,
+                .045*sy*w,
+                0
+            )
+
+        gaze={
+            'Athena_LookLeft':(.0025,0,0),
+            'Athena_LookRight':(-.0025,0,0),
+            'Athena_LookUp':(0,.0015,0),
+            'Athena_LookDown':(0,-.0015,0)
+        }
+
+        if control in gaze:
+            return gaze[control]
+
+    if name=='Athena_JawOpen':
+        return (0,.45*min(v,0),0)
+
+    if name=='Athena_Jaw':
+        return (
+            0,
+            -.035*sy*max(0,-2*v/sy)**2,
+            0
+        )
+
+    if name=='Athena_LipPucker':
+        return (-.30*u,.18*v,0)
+
+    if name=='Athena_LipPress':
+        return (0,-.65*v,0)
+
     raise ValueError('Unsupported face shape')
 
 def vec3(doc,data,index):
@@ -130,7 +226,8 @@ def vec3(doc,data,index):
 
     return rows
 
-def verify_face(doc,data):
+def verify_face(doc,data,advanced=False):
+    parts=face_parts(advanced)
     nodes=doc['nodes']
     meshes=doc['meshes']
     found={}
@@ -145,13 +242,13 @@ def verify_face(doc,data):
         keys=mesh.get('extras',{}).get('targetNames',[])
         primitives=mesh.get('primitives',[])
 
-        if name not in FACE_PARTS:
+        if name not in parts:
             if keys or any(p.get('targets') for p in primitives):
                 raise ValueError('Unexpected morph mesh')
 
             continue
 
-        expected=list(FACE_PARTS[name])
+        expected=list(parts[name])
 
         if keys!=expected or mesh.get('weights')!=[0]*len(keys) or len(primitives)!=1:
             raise ValueError('Wrong face targets: '+name)
@@ -191,7 +288,7 @@ def verify_face(doc,data):
 
         found[name]=keys
 
-    if set(found)!=set(FACE_PARTS):
+    if set(found)!=set(parts):
         raise ValueError('Incomplete face rig')
 
     if any(

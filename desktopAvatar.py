@@ -11,7 +11,7 @@ from desktopRigging import blender_path
 from desktopWorkflows import selected
 
 from desktopAvatarSprites import sprite_name,verify_sprites,render_sprites
-from desktopFaceRig import FACE_PARTS,verify_face
+from desktopFaceRig import FACE_PARTS,verify_face,face_parts
 FACE_BLEND="Athena_FacialRig.blend"
 CLIP_NAMES={'idle':'Idle','greeting':'Wave','attentive':'Listen','speaking':'Talk'}
 EXTENDED_CLIPS=dict(CLIP_NAMES,walking='Walk',thinking='Think')
@@ -86,12 +86,12 @@ def euler_angle(v):
     w=math.cos(x)*math.cos(y)*math.cos(z)+math.sin(x)*math.sin(y)*math.sin(z)
     return 2*math.acos(min(1,abs(w)))
 
-def verify_glb(raw,revisions,parts,facial=False):
+def verify_glb(raw,revisions,parts,facial=False,advanced=False):
     if not 0<len(raw)<=MAX_GL: raise ValueError('GLB size limit')
     revisions=checked_revisions(revisions); expected_parts(parts)
     doc,data=glb_data(raw)
-    if facial:
-        verify_face(doc,data)
+    if facial or advanced:
+        verify_face(doc,data,advanced)
     elif any(p.get('targets') for m in doc.get('meshes',[]) for p in m.get('primitives',[])):
         raise ValueError('Unexpected morph targets in basic avatar')
     nodes=doc.get('nodes',[]); meshes=doc.get('meshes',[]); skins=doc.get('skins',[])
@@ -186,19 +186,19 @@ def package_info(folder):
     r=json.loads(bounded(folder/META,65536))
     fields={'version','spec_hash','revisions','parts','sources','glb_sha256','preview_sha256','clips'}
     version=r.get('version')
-    extras={1:set(),2:{'sprites'},3:{'sprites','face'}}
+    extras={1:set(),2:{'sprites'},3:{'sprites','face'},4:{'sprites','face'}}
     if type(version) is not int or version not in extras or set(r)!=fields|extras[version]:
         raise ValueError('Wrong avatar receipt')
     names=clip_names(r['revisions'])
-    if (version in (2,3))!=(names==EXTENDED_CLIPS): raise ValueError('Wrong avatar package version')
-    if version==3 and r['face']!={n:list(keys) for n,keys in FACE_PARTS.items()}:
+    if (version in (2,3,4))!=(names==EXTENDED_CLIPS): raise ValueError('Wrong avatar package version')
+    if version in (3,4) and r['face']!={n:list(keys) for n,keys in face_parts(version==4).items()}:
         raise ValueError('Wrong facial rig receipt')
     if not re.fullmatch('[a-f0-9]{64}',r['spec_hash']):
         raise ValueError('Wrong avatar specification hash')
     if set(r['sources'])!=set(names) or any(not re.fullmatch('[a-f0-9]{64}',v) for v in r['sources'].values()):
         raise ValueError('Wrong source hashes')
     raw=bounded(folder/GL,MAX_GL)
-    if sha(raw)!=r['glb_sha256'] or verify_glb(raw,r['revisions'],r['parts'],version==3)!=r['clips']:
+    if sha(raw)!=r['glb_sha256'] or verify_glb(raw,r['revisions'],r['parts'],version in (3,4),version==4)!=r['clips']:
         raise ValueError('Invalid avatar GLB')
     raw=bounded(folder/PREVIEW,4*1024*1024)
     if sha(raw)!=r['preview_sha256']:
@@ -207,10 +207,11 @@ def package_info(folder):
         if im.format!='WEBP' or im.mode!='RGBA' or not 1<=im.width<=360 or not 1<=im.height<=512 or im.n_frames!=1:
             raise ValueError('Wrong avatar preview format')
         im.load()
-    if version in (2,3): verify_sprites(folder,r['sprites'],r['revisions'],names)
+    if version in (2,3,4): verify_sprites(folder,r['sprites'],r['revisions'],names)
     return r
 
-def export_avatar(exe,prepared,active,runner=run_stage,facial=False):
+def export_avatar(exe,prepared,active,runner=run_stage,facial=False,advanced=False):
+    facial=facial or advanced
     exe=blender_path(exe); clips,review=prepared
     check_sources(clips,active)
     stamp,old=clips['idle']; m=old['clip']['rig']['manifest']
@@ -223,18 +224,18 @@ def export_avatar(exe,prepared,active,runner=run_stage,facial=False):
     try:
         req.write_text(json.dumps(dict(spec_hash=m['spec_hash'],manifest=m)),encoding='utf-8')
         adapter=Path(__file__).resolve().parent/'scripts'/'exportDesktopAvatar.py'
-        runner(exe,stamp[0],adapter,('face-export:' if facial else 'export:')+json.dumps(revisions,separators=(',',':')),req,folder/GL,report,active)
+        runner(exe,stamp[0],adapter,('advanced-face-export:' if advanced else 'face-export:' if facial else 'export:')+json.dumps(revisions,separators=(',',':')),req,folder/GL,report,active)
         expected=dict(revisions=revisions,clips=list(names.values()))
-        if facial: expected['face']={n:list(keys) for n,keys in FACE_PARTS.items()}
+        if facial: expected['face']={n:list(keys) for n,keys in face_parts(advanced).items()}
         if read_report(report)!=expected:
             raise ValueError('Wrong export report')
         report.unlink()
         raw=bounded(folder/GL,MAX_GL); parts=sorted(m['parts'])
-        result=verify_glb(raw,revisions,parts,facial)
+        result=verify_glb(raw,revisions,parts,facial,advanced)
         if facial:
             face_file=folder/FACE_BLEND
             face_stamp=fingerprint(face_file,active)
-            runner(exe,face_file,adapter,'verify-face:'+json.dumps(revisions,separators=(',',':')),
+            runner(exe,face_file,adapter,('verify-advanced-face:' if advanced else 'verify-face:')+json.dumps(revisions,separators=(',',':')),
                    req,folder/'unused.glb',report,active)
             if read_report(report)!=expected or fingerprint(face_file,active)!=face_stamp:
                 raise ValueError('Reopened facial rig changed')
@@ -258,7 +259,7 @@ def export_avatar(exe,prepared,active,runner=run_stage,facial=False):
             receipt['sprites']=render_sprites(exe,folder,clips,names,runner,active)
             check_sources(clips,active)
         if facial:
-            receipt['version']=3
+            receipt['version']=4 if advanced else 3
             receipt['face']=expected['face']
         (folder/META).write_text(json.dumps(receipt,indent=2),encoding='utf-8')
         if package_info(folder)!=receipt:

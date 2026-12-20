@@ -367,7 +367,7 @@ try {
 
             if (graphicsLost) return;
             const root = g.scene;
-            if (window.athenaFaceEnabled) updateFace=window.athenaMakeFace?.(root);
+            if (window.athenaFaceEnabled) updateFace=window.athenaMakeFace?.(root,window.athenaFaceEnabled===4);
 
             const box = new THREE.Box3()
                 .setFromObject(root);
@@ -506,7 +506,7 @@ def main():
         try:
             receipt=package_info(managed.parent)
             sprite_config=receipt.get('sprites',{})
-            face_enabled=receipt['version']==3
+            face_enabled=receipt['version'] if receipt['version'] in (3,4) else False
             model=managed
         except Exception:
             managed=None

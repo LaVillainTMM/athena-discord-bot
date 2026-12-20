@@ -5714,7 +5714,7 @@ def character_avatar_task(mode='build'):
         if not exe or not valid(): return
 
         sources={}
-        names=extended_avatar_clips if mode in ('expanded','expressive') else avatar_clips
+        names=extended_avatar_clips if mode in ('expanded','expressive','advanced') else avatar_clips
         for name in names:
             source=resource_dialog(filedialog.askopenfilename,title='Select approved '+name+' animation project',
                                     filetypes=[('Blender project','*.blend')])
@@ -5741,8 +5741,8 @@ def character_avatar_task(mode='build'):
                                for n,(_,r) in data[0].items())
             if not resource_dialog(messagebox.askyesno,'Export animated desktop avatar',
                 'Build a new standalone GLB with these verified actions?\n'+details+
-                ('\nAlso render eight transparent poses per clip for lightweight animation. ' if mode in ('expanded','expressive') else '\nAlso render a transparent static fallback preview. ')+
-                ('Create and reopen a separate editable Blender face rig with 16 blend shape bindings. No original edits. ' if mode=='expressive' else '')+
+                ('\nAlso render eight transparent poses per clip for lightweight animation. ' if mode in ('expanded','expressive','advanced') else '\nAlso render a transparent static fallback preview. ')+
+                ('Create and reopen an advanced editable face rig with 50 morph bindings. No original edits. ' if mode=='advanced' else 'Create and reopen a separate editable Blender face rig with 16 blend shape bindings. No original edits. ' if mode=='expressive' else '')+
                 'Save a new package next to the idle project. '
                 'Original projects remain unchanged. Activation requires a separate approval.'):
                 return
@@ -5750,13 +5750,13 @@ def character_avatar_task(mode='build'):
 
             def execute():
                 unchanged()
-                return avatar_export(exe,data,active,facial=mode=='expressive')
+                return avatar_export(exe,data,active,facial=mode=='expressive',advanced=mode=='advanced')
 
             def completed(package):
                 if not valid(): return
                 show('Verified avatar package: '+package['folder']+
                      '\nExported actions: '+', '.join(package['receipt']['clips'])+
-                     ('\nEditable face rig: '+str(Path(package['folder'])/'Athena_FacialRig.blend') if mode=='expressive' else ''))
+                     ('\nEditable face rig: '+str(Path(package['folder'])/'Athena_FacialRig.blend') if mode in ('expressive','advanced') else ''))
                 approve_package(package)
 
             work(execute,completed,'execute',daemon=False)
@@ -6180,6 +6180,8 @@ def send(event=None):
         'desktop task build expanded desktop avatar':'expanded',
         'build expressive desktop avatar':'expressive',
         'desktop task build expressive desktop avatar':'expressive',
+        'build advanced desktop avatar':'advanced',
+        'desktop task build advanced desktop avatar':'advanced',
         'use lightweight visualizer':'lightweight','use 3d visualizer':'auto',
         'activate desktop avatar':'activate','restore original visualizer':'restore'}
     if key in avatar_actions:

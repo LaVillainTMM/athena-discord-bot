@@ -64,7 +64,7 @@ function speechMouth(seconds) {
     );
 }
 
-window.athenaMakeFace = root => {
+window.athenaMakeFace = (root,advanced=false) => {
     const expected = {
         Athena_A:1,
         Athena_O:1,
@@ -76,6 +76,33 @@ window.athenaMakeFace = root => {
         Athena_BrowUp:2,
         Athena_BrowDown:2
     };
+
+    if (advanced) {
+
+        Object.assign(expected,{
+            Athena_JawOpen:1,
+            Athena_LipPucker:1,
+            Athena_LipPress:1,
+            Athena_Jaw:1
+        });
+
+        for (const side of ['L','R']) {
+
+            for (const name of [
+                'Smile','Cheek','BrowUp','BrowDown'
+            ]) {
+                expected['Athena_'+name+'.'+side]=1;
+            }
+
+            expected['Athena_Blink.'+side]=3;
+
+            for (const dir of [
+                'Left','Right','Up','Down'
+            ]) {
+                expected['Athena_Look'+dir+'.'+side]=2;
+            }
+        }
+    }
 
     const controls = Object.fromEntries(
         Object.keys(expected).map(n=>[n,[]])
@@ -137,13 +164,106 @@ window.athenaMakeFace = root => {
             mouthShapes.forEach((name,i)=>next[name]=weights[i]);
         }
 
+        if (advanced) {
+
+            // Do not apply combined and independent controls twice.
+
+            next.Athena_Blink=0;
+
+            const up=next.Athena_BrowUp||0;
+            const down=next.Athena_BrowDown||(state==='execute'?.2:0);
+
+            next.Athena_BrowUp=next.Athena_BrowDown=0;
+
+            const friendly=state==='wave'||state==='appear';
+
+            const focus=state==='thinking'||state==='execute';
+
+            const attentive=state==='listening'||state==='observe';
+
+            const speaking=window.athenaFaceSpeaking===true;
+
+            const a=next.Athena_A||0;
+            const o=next.Athena_O||0;
+            const m=next.Athena_M||0;
+
+            const opening=Math.min(1,a+o);
+
+            next.Athena_JawOpen=.25*opening;
+            next.Athena_Jaw=.35*opening;
+
+            next.Athena_LipPucker=.22*o;
+            next.Athena_LipPress=.10*m;
+
+            const smile=(
+                friendly?.28:attentive?.08:0
+            )*(1-m)*(speaking?.5:1);
+
+            if (speaking) next.Athena_Smile=0;
+
+            for (const side of ['L','R']) {
+
+                const phase=(
+                    seconds+(side==='R'?.045:0)
+                )%4.2;
+
+                const blink=Math.max(
+                    0,1-Math.abs(phase-3.88)/.14
+                );
+
+                next['Athena_Blink.'+side]=blink;
+
+                next['Athena_BrowUp.'+side]=(
+                    up*(side==='L'?1:.85)
+                );
+
+                next['Athena_BrowDown.'+side]=(
+                    down*(side==='L'?.85:1)
+                );
+
+                next['Athena_Smile.'+side]=(
+                    smile*(side==='L'?1:.8)
+                );
+
+                next['Athena_Cheek.'+side]=smile*.7;
+
+                // Procedural, bounded local gaze shifts.
+
+                const x=Math.sin(
+                    seconds*.73+(side==='L'?0:.12)
+                )*(focus?.35:attentive?.24:.12);
+
+                const y=(
+                    focus?.12:attentive?.07:0
+                )+.11*Math.sin(seconds*.47);
+
+                const visible=1-blink;
+
+                next['Athena_LookLeft.'+side]=(
+                    Math.max(0,x)*visible
+                );
+
+                next['Athena_LookRight.'+side]=(
+                    Math.max(0,-x)*visible
+                );
+
+                next['Athena_LookUp.'+side]=(
+                    Math.max(0,y)*visible
+                );
+
+                next['Athena_LookDown.'+side]=(
+                    Math.max(0,-y)*visible
+                );
+            }
+        }
+
         const t=Math.max(0,Math.min(1,dt*15));
 
         for (const name of Object.keys(expected)) {
             values[name]+=(
                 Math.max(0,Math.min(1,next[name]||0))
                 -values[name]
-            )*t;
+            )*(advanced && name.startsWith('Athena_Blink.')?Math.min(1,Math.max(0,dt*30)):t);
 
             for (const [influences,index] of controls[name]) {
                 influences[index]=values[name];

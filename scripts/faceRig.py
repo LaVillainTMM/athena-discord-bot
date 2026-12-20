@@ -1,6 +1,6 @@
 """Generate and verify Blender shape keys on a disposable avatar copy."""
 import bpy
-from desktopFaceRig import FACE_PARTS,bounds,delta
+from desktopFaceRig import face_parts,bounds,delta
 
 def coords(co):
     return (
@@ -9,8 +9,8 @@ def coords(co):
         float(co.y)
     )
 
-def build_face(scene):
-    for name,keys in FACE_PARTS.items():
+def build_face(scene,advanced=False):
+    for name,keys in face_parts(advanced).items():
         o=scene.objects.get(name)
 
         if o is None or o.type!='MESH' or o.data.shape_keys:
@@ -41,9 +41,10 @@ def build_face(scene):
                 v.co.y+=dy
                 v.co.z+=dz
 
-    return inspect_face(scene)
+    return inspect_face(scene,advanced)
 
-def inspect_face(scene):
+def inspect_face(scene,advanced=False):
+    parts=face_parts(advanced)
     result={}
 
     for o in scene.objects:
@@ -52,13 +53,13 @@ def inspect_face(scene):
 
         sk=o.data.shape_keys
 
-        if o.name not in FACE_PARTS:
+        if o.name not in parts:
             if sk is not None:
                 raise ValueError('Unexpected shape keys')
 
             continue
 
-        keys=list(FACE_PARTS[o.name])
+        keys=list(parts[o.name])
 
         if (not sk
             or sk.animation_data
@@ -99,7 +100,7 @@ def inspect_face(scene):
 
         result[o.name]=keys
 
-    if set(result)!=set(FACE_PARTS):
+    if set(result)!=set(parts):
         raise ValueError('Incomplete facial rig')
 
     return result
