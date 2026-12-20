@@ -52,6 +52,10 @@ from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
 from desktopCharacterAnimationEdit import (revision_text as animation_revision_text,
     parse_revision as animation_revision_parse,prepare_revision as animation_revision_prepare,
     revise_copy as animation_revision_build)
+from desktopMotionReview import (prepare_sequence as motion_review_prepare,
+    render_sequence as motion_review_render,suggested_timing as motion_review_suggest,
+    proposal_payload as motion_review_payload,proposal_revision as motion_review_proposal,
+    correct_sequence as motion_review_correct)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -5357,7 +5361,7 @@ def character_iteration_task():
 
 
 
-def character_animation_edit_dialog(revision,parent):
+def character_animation_edit_dialog(revision,parent,initial=None):
     class Editor(simpledialog.Dialog):
         def body(self,master):
             tk.Label(master,justify='left',wraplength=590,text=
@@ -5368,7 +5372,7 @@ def character_animation_edit_dialog(revision,parent):
                 'Gaps must be 4-96 frames. Original project will not be overwritten.').pack(anchor='w')
             self.text=tk.Text(master,width=72,height=10)
             self.text.pack(fill='both',expand=True)
-            self.text.insert('1.0',animation_revision_text(revision))
+            self.text.insert('1.0',animation_revision_text(initial or revision))
             return self.text
         def validate(self):
             try:
@@ -5464,6 +5468,137 @@ def character_animation_edit_task():
 
 
 
+def character_motion_review_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System before motion review.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        refs=[r for r in spec['references'] if r['view'] in ('front','back','side')] if spec else []
+        if not refs:
+            show('Save a front, back or side reference and a verified animated character first.')
+            return
+        i=resource_dialog(simpledialog.askinteger,'Select full-body view',
+            '\n'.join(str(i+1)+'. '+r['id']+' '+r['view'] for i,r in enumerate(refs)),
+            minvalue=1,maxvalue=len(refs))
+        if i is None or not valid(): return
+        ref=refs[i-1]; view=ref['view']
+        if view=='side':
+            i=resource_dialog(simpledialog.askinteger,'Camera side',
+                '1. Left (+X)\n2. Right (-X)',minvalue=1,maxvalue=2)
+            if i is None or not valid(): return
+            view=('left','right')[i-1]
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select trusted installed Blender',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select supported Athena animation',
+                                filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved references',
+                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+        refpath=resource_dialog(filedialog.askopenfilename,title='Reselect exact '+ref['id'],
+                                filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not refpath or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize motion review',
+            'Verify the existing animation and render all five key poses in a fixed full-body camera? '
+            'This uses five local CPU renders and may take several minutes. No source edits or uploads.'):
+            return
+        if not valid(): return
+        def unchanged():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+        def baseline():
+            unchanged()
+            prepared=motion_review_prepare(exe,source,spec,paths,refpath,ref['id'],view,active)
+            return prepared,motion_review_render(exe,source,prepared,view,active)
+        def ready(value):
+            if not valid(): return
+            prepared,before=value
+            old=prepared[1]['revision']; proposed=motion_review_suggest(old)
+            d=before['diagnostics']
+            show('Motion review: '+before['sheets']['Sequence']['path']+
+                '\nDuration: '+str(d['duration_seconds'])+' seconds; interval Euler rates: '+
+                str(d['interval_rates'])+' degrees/second. '+d['limitations']+
+                '\nLocal timing suggestion (same duration and strengths):\n'+animation_revision_text(proposed))
+            resource_dialog(character_review_preview,before['sheets']['Sequence']['path'])
+            if not valid(): return
+            def approve(initial):
+                if not valid(): return
+                revision=resource_dialog(character_animation_edit_dialog,old,initial=initial)
+                if revision is None or not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Authorize motion correction',
+                    'Save a separate verified animation copy and render five new key poses?\n\nBefore:\n'+
+                    animation_revision_text(old)+'\n\nAfter:\n'+animation_revision_text(revision)+
+                    '\nNo original overwrite or automatic approval of visual quality.'):
+                    return
+                if not valid(): return
+                def execute():
+                    unchanged()
+                    return motion_review_correct(exe,source,spec,paths,refpath,prepared,before,revision,view,active)
+                def done(value):
+                    if not valid(): return
+                    result,error=value
+                    show('Verified animation copy: '+result['candidate']['path'])
+                    if error:
+                        show('Comparison incomplete: '+error+'. Candidate retained.')
+                        return
+                    d=result['after']['diagnostics']
+                    show('Comparison: '+result['sheet']+'\nReceipt: '+result['receipt']+
+                         '\nRevised interval Euler rates: '+str(d['interval_rates'])+
+                         '\nReview both sequences and play the animation in Blender. No automatic quality score.')
+                    resource_dialog(character_review_preview,result['sheet'])
+                work(execute,done,'execute',daemon=False)
+            if not resource_dialog(messagebox.askyesno,'Optional AI pose suggestions',
+                'Send only the Early and Late contact sheets and current motion parameters to Athena and Gemini? '
+                'Provider retention may apply. Returned suggestions are provisional. No original project, '
+                'reference image, shared-memory retention or editing permission.\n'+
+                before['sheets']['Early']['path']+'\n'+before['sheets']['Late']['path']):
+                approve(proposed); return
+            if not valid(): return
+            def compare():
+                try:
+                    unchanged()
+                    payload=motion_review_payload(before,old)
+                    plan=fetch_plan(API,request,device,session,payload,active,verify_owner)
+                    return plan,motion_review_proposal(plan,before,old),None
+                except Exception as e:
+                    return None,proposed,http_diagnostic(e)
+            def compared(value):
+                if not valid(): return
+                plan,revision,error=value
+                if error: show('AI review unavailable; using local timing suggestion: '+error)
+                else:
+                    show('Provisional pose observations (E1 early; E2 late):\n'+
+                        '\n'.join(str(n)+'. '+o['source']+': '+o['detail'] for n,o in plan['observations'].items())+
+                        '\nProposals:\n'+'\n'.join(s['proposal'] for s in plan['steps'])+
+                        '\nLimitations:\n'+'\n'.join(plan['limitations']))
+                approve(revision if revision!=old else proposed)
+            work(compare,compared)
+        work(baseline,ready,'execute',daemon=False)
+    work(load,loaded)
+
+
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -5529,6 +5664,7 @@ def desktop_intent_task(intent):
             'blender_character_refine':character_refine_task,
             'blender_character_iteration':character_iteration_task,
             'blender_character_animation_edit':character_animation_edit_task,
+            'blender_character_motion_review':character_motion_review_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5855,6 +5991,15 @@ def send(event=None):
             character_animation_edit_task()
         else:
             show('Use the character animation editor without an evidence attachment.')
+        return
+
+    if key in ('evaluate your animation','review your motion','correct your animation',
+               'desktop task evaluate your animation'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_motion_review_task()
+        else:
+            show('Use the motion review workflow without an evidence attachment.')
         return
 
     character_actions={

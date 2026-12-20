@@ -67,13 +67,16 @@ def render(m):
     lo=Vector([min(p[i] for p in points) for i in range(3)])
     hi=Vector([max(p[i] for p in points) for i in range(3)])
     target=(lo+hi)/2; span=hi-lo
+    if mode=='fixed':
+        target=Vector((0,0,req['fixed_height']*.5))
     axis={'front':(0,-1,0),'face':(0,-1,0),'back':(0,1,0),'left':(1,0,0),'right':(-1,0,0)}[view]
     cam=next(o for o in scene.objects if o.type=='CAMERA')
     cam.location=target+Vector(axis)*4
     cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
     cam.data.type='ORTHO'; cam.data.sensor_fit='VERTICAL'
     w,h=DIMS[view]; horizontal=span.y if view in ('left','right') else span.x
-    cam.data.ortho_scale=max(span.z,horizontal*h/w)*1.18
+    cam.data.ortho_scale=(req['fixed_height']*1.9 if mode=='fixed'
+                          else max(span.z,horizontal*h/w)*1.18)
     cam.data.clip_start=.01; cam.data.clip_end=30; scene.camera=cam
     # Lighting and camera edits exist only in this disposable Blender process.
     world=bpy.data.worlds.new('Athena review world'); scene.world=world
@@ -109,5 +112,13 @@ if mode=='inspect':
 elif mode=='render':
     require(set(req)=={'spec_hash','scene','view','frame'} and m==req['scene'],'Approved scene changed')
     result=render(m)
+elif mode=='fixed':
+    require(set(req)=={'spec_hash','scene','view','frame','fixed_height'} and m==req['scene'],
+            'Approved fixed scene changed')
+    require(req['view'] in ('front','back','left','right') and
+            type(req['fixed_height']) in (int,float) and 1.39<=req['fixed_height']<=2.21,
+            'Invalid fixed camera height')
+    result=render(m)
+    result['fixed_height']=req['fixed_height']
 else: raise ValueError('Unknown review operation')
 with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)
