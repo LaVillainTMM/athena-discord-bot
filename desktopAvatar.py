@@ -10,14 +10,20 @@ from desktopEditing import fingerprint,current,run_stage
 from desktopRigging import blender_path
 from desktopWorkflows import selected
 
+from desktopAvatarSprites import sprite_name,verify_sprites,render_sprites
 CLIP_NAMES={'idle':'Idle','greeting':'Wave','attentive':'Listen','speaking':'Talk'}
+EXTENDED_CLIPS=dict(CLIP_NAMES,walking='Walk',thinking='Think')
+
+def clip_names(values):
+    if isinstance(values,dict) and set(values)==set(CLIP_NAMES): return CLIP_NAMES
+    if isinstance(values,dict) and set(values)==set(EXTENDED_CLIPS): return EXTENDED_CLIPS
+    raise ValueError('Select the four original clips or all six extended clips')
 MAX_GL=48*1024*1024
 GL='Athena_FullSystem.glb'; PREVIEW='Athena_Preview.webp'; META='Avatar.json'
 
 def checked_revisions(revisions):
-    if not isinstance(revisions,dict) or set(revisions)!=set(CLIP_NAMES):
-        raise ValueError('Four exact animation clips required')
-    out={n:checked_revision(revisions[n]) for n in CLIP_NAMES}
+    names=clip_names(revisions)
+    out={n:checked_revision(revisions[n]) for n in names}
     if any(v['name']!=n for n,v in out.items()):
         raise ValueError('Wrong clip selected')
     return out
@@ -94,11 +100,12 @@ def verify_glb(raw,revisions,parts):
     for s in skins:
         if {names[i] for i in s['joints']}!=set(PARENTS):
             raise ValueError('Wrong skin joints')
+    names_map=clip_names(revisions)
     animations=doc.get('animations',[])
-    if len(animations)!=4 or {a.get('name') for a in animations}!=set(CLIP_NAMES.values()):
+    if len(animations)!=len(names_map) or {a.get('name') for a in animations}!=set(names_map.values()):
         raise ValueError('Wrong exported animation names')
     result={}
-    for name,label in CLIP_NAMES.items():
+    for name,label in names_map.items():
         p=revision_plan(revisions[name])
         a=next(x for x in animations if x['name']==label)
         channels={}
@@ -132,10 +139,9 @@ def verify_glb(raw,revisions,parts):
     return result
 
 def prepare_avatar(exe,sources,spec,paths,active):
-    if set(sources)!=set(CLIP_NAMES):
-        raise ValueError('Select all four animation projects')
+    names=clip_names(sources)
     prepared={}; baseline=None
-    for name in CLIP_NAMES:
+    for name in names:
         stamp,record=prepare_revision(exe,sources[name],spec,paths,active)
         rig=record['clip']['rig']
         if record['revision']['name']!=name:
@@ -172,11 +178,15 @@ def package_info(folder):
     from PIL import Image
     folder=Path(folder)
     r=json.loads(bounded(folder/META,65536))
-    if set(r)!={'version','spec_hash','revisions','parts','sources','glb_sha256','preview_sha256','clips'} or r['version']!=1:
+    fields={'version','spec_hash','revisions','parts','sources','glb_sha256','preview_sha256','clips'}
+    version=r.get('version')
+    if version not in (1,2) or set(r)!=fields|({'sprites'} if version==2 else set()):
         raise ValueError('Wrong avatar receipt')
+    names=clip_names(r['revisions'])
+    if (version==2)!=(names==EXTENDED_CLIPS): raise ValueError('Wrong avatar package version')
     if not re.fullmatch('[a-f0-9]{64}',r['spec_hash']):
         raise ValueError('Wrong avatar specification hash')
-    if set(r['sources'])!=set(CLIP_NAMES) or any(not re.fullmatch('[a-f0-9]{64}',v) for v in r['sources'].values()):
+    if set(r['sources'])!=set(names) or any(not re.fullmatch('[a-f0-9]{64}',v) for v in r['sources'].values()):
         raise ValueError('Wrong source hashes')
     raw=bounded(folder/GL,MAX_GL)
     if sha(raw)!=r['glb_sha256'] or verify_glb(raw,r['revisions'],r['parts'])!=r['clips']:
@@ -188,6 +198,7 @@ def package_info(folder):
         if im.format!='WEBP' or im.mode!='RGBA' or not 1<=im.width<=360 or not 1<=im.height<=512 or im.n_frames!=1:
             raise ValueError('Wrong avatar preview format')
         im.load()
+    if version==2: verify_sprites(folder,r['sprites'],r['revisions'],names)
     return r
 
 def export_avatar(exe,prepared,active,runner=run_stage):
@@ -195,6 +206,7 @@ def export_avatar(exe,prepared,active,runner=run_stage):
     check_sources(clips,active)
     stamp,old=clips['idle']; m=old['clip']['rig']['manifest']
     revisions=checked_revisions({n:r['revision'] for n,(_,r) in clips.items()})
+    names=clip_names(revisions)
     folder=Path(tempfile.mkdtemp(prefix='Athena-avatar-',dir=Path(stamp[0]).parent))
     req=folder/'request.json'; report=folder/'report.json'; render=folder/'Preview.png'
     success=False
@@ -202,7 +214,7 @@ def export_avatar(exe,prepared,active,runner=run_stage):
         req.write_text(json.dumps(dict(spec_hash=m['spec_hash'],manifest=m)),encoding='utf-8')
         adapter=Path(__file__).resolve().parent/'scripts'/'exportDesktopAvatar.py'
         runner(exe,stamp[0],adapter,'export:'+json.dumps(revisions,separators=(',',':')),req,folder/GL,report,active)
-        if read_report(report)!=dict(revisions=revisions,clips=list(CLIP_NAMES.values())):
+        if read_report(report)!=dict(revisions=revisions,clips=list(names.values())):
             raise ValueError('Wrong export report')
         report.unlink()
         raw=bounded(folder/GL,MAX_GL); parts=sorted(m['parts'])
@@ -221,6 +233,10 @@ def export_avatar(exe,prepared,active,runner=run_stage):
             parts=parts,sources={n:s[-1] for n,(s,_) in clips.items()},
             glb_sha256=sha(raw),
             preview_sha256=sha(bounded(folder/PREVIEW,4*1024*1024)),clips=result)
+        if names==EXTENDED_CLIPS:
+            receipt['version']=2
+            receipt['sprites']=render_sprites(exe,folder,clips,names,runner,active)
+            check_sources(clips,active)
         (folder/META).write_text(json.dumps(receipt,indent=2),encoding='utf-8')
         if package_info(folder)!=receipt:
             raise ValueError('Reopened avatar package differs')
@@ -229,7 +245,7 @@ def export_avatar(exe,prepared,active,runner=run_stage):
     finally:
         for p in (req,report,render): p.unlink(missing_ok=True)
         if not success:
-            for name in (GL,PREVIEW,META): (folder/name).unlink(missing_ok=True)
+            for name in (GL,PREVIEW,META,*map(sprite_name,names.values())): (folder/name).unlink(missing_ok=True)
             try: folder.rmdir()
             except OSError: pass
 
@@ -243,9 +259,10 @@ def install_avatar(package,root,active):
     current(active)
     root=Path(root); root.mkdir(parents=True,exist_ok=True)
     folder=Path(tempfile.mkdtemp(prefix='Athena-avatar-',dir=root))
+    files=(GL,PREVIEW,META,*map(sprite_name,receipt.get('sprites',{})))
     pointer=None; success=False
     try:
-        for name in (GL,PREVIEW,META):
+        for name in files:
             current(active); shutil.copyfile(source/name,folder/name)
         if package_info(folder)!=receipt:
             raise ValueError('Copied avatar differs')
@@ -259,7 +276,7 @@ def install_avatar(package,root,active):
     finally:
         if pointer is not None: pointer.unlink(missing_ok=True)
         if not success:
-            for name in (GL,PREVIEW,META): (folder/name).unlink(missing_ok=True)
+            for name in files: (folder/name).unlink(missing_ok=True)
             folder.rmdir()
 
 def active_avatar(root):

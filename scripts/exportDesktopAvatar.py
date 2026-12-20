@@ -3,18 +3,19 @@ import bpy,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from animateCharacter import (rig,scene,mode,req,output,report,inspect_clip,create,neutral,fail_if)
-from desktopAvatar import CLIP_NAMES,checked_revisions
+from desktopAvatar import clip_names,checked_revisions
 from desktopCharacterAnimationEdit import revision_plan
 from desktopCharacterMotion import verify_motion_report
 
 fail_if(not mode.startswith('export:') or req['manifest'] is None,'Wrong export request')
 revisions=checked_revisions(json.loads(mode[7:]))
+names=clip_names(revisions)
 baseline=inspect_clip(revision_plan(revisions['idle']))['rig']
 original=rig.animation_data.action
 rig.animation_data_clear(); neutral()
 bpy.data.actions.remove(original)
 
-for name,label in CLIP_NAMES.items():
+for name,label in names.items():
     p=revision_plan(revisions[name])
     create(p)
     verified=inspect_clip(p,single_action=False)
@@ -24,7 +25,7 @@ for name,label in CLIP_NAMES.items():
     action.name=label
     rig.animation_data_clear(); neutral()
 
-fail_if(set(a.name for a in bpy.data.actions)!=set(CLIP_NAMES.values()),'Missing exported actions')
+fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Missing exported actions')
 rig.animation_data_create().action=bpy.data.actions['Idle']
 scene.frame_set(1)
 
@@ -59,4 +60,4 @@ status=bpy.ops.export_scene.gltf(
 fail_if('FINISHED' not in status,'GLB export failed')
 
 with open(report,'x',encoding='utf-8') as f:
-    json.dump(dict(revisions=revisions,clips=list(CLIP_NAMES.values())),f,sort_keys=True)
+    json.dump(dict(revisions=revisions,clips=list(names.values())),f,sort_keys=True)

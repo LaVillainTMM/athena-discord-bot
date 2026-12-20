@@ -9,7 +9,8 @@ import threading
 import time
 
 from pathlib import Path
-from desktopAvatar import active_avatar,avatar_root
+from desktopAvatar import active_avatar,avatar_root,package_info
+from desktopAvatarSprites import display_mode,sprite_name
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -107,7 +108,9 @@ canvas {
     pointer-events:none;
 }
 
-#presence[hidden], #preview[hidden] {
+#presence.sprite-mode {animation:none;height:224px;top:82px;}
+#sprite {width:168px;height:224px;background-size:400% 200%;background-repeat:no-repeat;}
+#presence[hidden], #preview[hidden], #sprite[hidden], #core[hidden] {
     display:none;
 }
 
@@ -166,14 +169,18 @@ canvas {
 <div id="message">ATHENA</div>
 <div id="presence">
     <div id="core"></div>
+    <div id="sprite" hidden></div>
     <img id="preview" src="./preview.webp"
         onerror="this.hidden=true" alt="">
 </div>
 
 <div id="notice">Preview - 3D model not loaded</div>
 
+<script>window.athenaSpriteConfig = /*SPRITE_CONFIG*/{};</script>
+<script src="./sprite.js"></script>
 <script>
 window.athenaState = (s,text,dir) => {
+    window.athenaSpriteState?.(s,dir);
     window.athenaPending = [s,text,dir];
     document.getElementById('message').textContent =
         'ATHENA - ' + (text || s);
@@ -264,16 +271,13 @@ window.athenaState = (s, text, dir) => {
 
     if (!Object.hasOwn(names, s)) return;
 
+    window.athenaSpriteState?.(s,dir);
     wanted = s;
     wantedDirection = Number.isFinite(dir) ? dir : 0;
 
     msg.textContent = text
         ? `ATHENA · ${text}`
         : `ATHENA · ${s}`;
-
-    if (model) {
-        model.rotation.y = wantedDirection * .65;
-    }
 
     play();
 };
@@ -296,9 +300,12 @@ try {
 
     renderer.setSize(innerWidth, innerHeight);
 
+    let graphicsLost=false;
     renderer.setClearColor(0, 0);
     renderer.domElement.addEventListener('webglcontextlost', () => {
-        document.getElementById("presence").hidden = false;
+        graphicsLost=true;
+        renderer.domElement.style.display="none";
+        window.athenaSpriteUse?.(true);
         notice.textContent = "Graphics unavailable - preview";
         renderer.setAnimationLoop(null);
     });
@@ -354,6 +361,7 @@ try {
 
         g => {
 
+            if (graphicsLost) return;
             const root = g.scene;
 
             const box = new THREE.Box3()
@@ -396,6 +404,8 @@ try {
             scene.add(model);
 
             clips = g.animations;
+            window.athena3DWalkReady=clips.some(c=>c.name.toLowerCase()==="walk");
+            window.athenaSpriteUse?.(false);
 
             mixer = new THREE.AnimationMixer(root);
 
@@ -439,6 +449,10 @@ try {
             mixer.update(dt);
         }
 
+        if (model) {
+            const turn = wanted==="walk" ? wantedDirection*.95 : 0;
+            model.rotation.y += (turn-model.rotation.y)*Math.min(1,dt*8);
+        }
         renderer.render(scene, camera);
     });
 
@@ -479,7 +493,21 @@ def main():
     )
 
     managed = active_avatar(avatar_root())
-    if managed is not None: model = managed
+    sprite_config={}
+    lite=display_mode(avatar_root())=='lightweight'
+    if managed is not None:
+        try:
+            receipt=package_info(managed.parent)
+            sprite_config=receipt.get('sprites',{})
+            model=managed
+        except Exception:
+            managed=None
+    html=HTML.replace('/*SPRITE_CONFIG*/{}',json.dumps(sprite_config,separators=(',',':')))
+    if lite:
+        start=html.index('<script type="module">')
+        end=html.index('</script>',start)+len('</script>')
+        html=html[:start]+html[end:]
+        html=html.replace('Preview - 3D model not loaded','Lightweight preview')
 
     three = (
         Path(os.environ["LOCALAPPDATA"])
@@ -504,7 +532,7 @@ def main():
 
             if path == prefix:
 
-                data = HTML.encode()
+                data = html.encode()
                 mime = "text/html; charset=utf-8"
 
             else:
@@ -520,7 +548,19 @@ def main():
 
                     mime = "image/webp"
 
-                elif path.startswith(prefix + "three/"):
+                elif path == prefix + "sprite.js":
+                    p=folder/"assets"/"athena"/"avatarSprites.js"
+                    mime="text/javascript"
+
+                elif path.startswith(prefix + "sprite/"):
+                    label=path[len(prefix+"sprite/"):].removesuffix(".webp")
+                    if label not in sprite_config or path!=prefix+"sprite/"+label+".webp":
+                        self.send_error(404)
+                        return
+                    p=model.with_name(sprite_name(label))
+                    mime="image/webp"
+
+                elif path.startswith(prefix + "three/") and not lite:
 
                     p = (
                         three / path[len(prefix + "three/"):]
@@ -813,13 +853,18 @@ def main():
     last = None
     direction = 0
     next_walk = 0
+    walk_ready = False
+    checked_at = 0
 
+    def mark_walk(value):
+        nonlocal walk_ready
+        walk_ready = value is True
 
     def tick():
 
         nonlocal icons, sample_at, pos, target
         nonlocal requested, text, expires
-        nonlocal last, direction, next_walk
+        nonlocal last, direction, next_walk, checked_at
 
         while not commands.empty():
 
@@ -892,7 +937,11 @@ def main():
 
         fresh = icons is not None and now - sample_at <= 8
 
-        can_walk = desktop and fresh and managed is None
+        if sprite_config and now-checked_at>=.5:
+            checked_at=now
+            page.runJavaScript('window.athenaWalkReady?.() === true',mark_walk)
+        can_walk = desktop and fresh and (
+            (managed is None and not lite) or ('Walk' in sprite_config and walk_ready))
 
         if not can_walk:
             target = None
@@ -966,6 +1015,7 @@ def main():
                     (128, 0), (-128, 0),
                     (0, 128), (0, -128)
                 )
+                if managed is None or y==0
             ]
 
             candidates = [
@@ -995,7 +1045,8 @@ def main():
 
                 dist = math.hypot(dx, dy)
 
-                if dist <= 4:
+                step=2.4 if managed is not None else 4
+                if dist <= step:
 
                     pos = target
                     target = None
@@ -1003,8 +1054,8 @@ def main():
                 else:
 
                     pos = (
-                        pos[0] + dx * 4 / dist,
-                        pos[1] + dy * 4 / dist
+                        pos[0] + dx * step / dist,
+                        pos[1] + dy * step / dist
                     )
 
                     state = "walk"
@@ -1046,9 +1097,10 @@ def main():
 
     def loaded(ok):
 
-        nonlocal last
+        nonlocal last,walk_ready
 
         last = None
+        walk_ready=False
 
 
     view.loadFinished.connect(loaded)

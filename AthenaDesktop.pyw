@@ -39,7 +39,8 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
     parse_analysis as character_analysis, report as character_report, character_store)
 from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
     parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
-from desktopAvatar import (CLIP_NAMES as avatar_clips, prepare_avatar as avatar_prepare,
+from desktopAvatarSprites import set_display_mode
+from desktopAvatar import (CLIP_NAMES as avatar_clips, EXTENDED_CLIPS as extended_avatar_clips, prepare_avatar as avatar_prepare,
     export_avatar as avatar_export,package_info as avatar_info,install_avatar as avatar_install,
     avatar_root,deactivate_avatar as avatar_deactivate,active_avatar)
 from desktopCharacterRig import spec_hash as avatar_spec_hash
@@ -4939,7 +4940,7 @@ def character_motion_task():
             names=tuple(motion_clips)
             number=resource_dialog(simpledialog.askinteger,'Choose character animation',
                 '1. Idle body movement\n2. Greeting gesture\n3. Attentive head and eyes\n'
-                '4. Speaking body gestures (not lip sync)\n\nSelect one clip.',
+                '4. Speaking body gestures (not lip sync)\n5. Walking loop\n6. Thinking gesture\n\nSelect one clip.',
                 minvalue=1,maxvalue=len(names))
             if number is None or not valid(): return
             name=names[number-1]
@@ -5649,7 +5650,7 @@ def character_avatar_task(mode='build'):
                 show('Avatar does not match the current saved character specification.')
                 return
             if not resource_dialog(messagebox.askyesno,'Activate local desktop avatar',
-                'Install the verified model and four animations in this Windows profile?\n'+package['folder']+
+                'Install the verified model and '+str(len(package['receipt']['clips']))+' animations in this Windows profile?\n'+package['folder']+
                 '\nThe visualizer will restart. Previous packages and the original icon are retained. '
                 'No cloud upload, system installation or administrator access.'):
                 return
@@ -5665,6 +5666,16 @@ def character_avatar_task(mode='build'):
                 restart()
 
             work(activate,activated,'execute',daemon=False)
+
+        if mode in ('lightweight','auto'):
+            if resource_dialog(messagebox.askyesno,'Visualizer display mode',
+                'Switch to '+mode+' rendering for this Windows profile? The visualizer will restart.'):
+                if not valid(): return
+                def switch():
+                    unchanged()
+                    set_display_mode(avatar_root(),mode,active)
+                work(switch,lambda _:restart(),'execute',daemon=False)
+            return
 
         if mode=='restore':
             if resource_dialog(messagebox.askyesno,'Restore original visualizer',
@@ -5702,7 +5713,8 @@ def character_avatar_task(mode='build'):
         if not exe or not valid(): return
 
         sources={}
-        for name in avatar_clips:
+        names=extended_avatar_clips if mode=='expanded' else avatar_clips
+        for name in names:
             source=resource_dialog(filedialog.askopenfilename,title='Select approved '+name+' animation project',
                                     filetypes=[('Blender project','*.blend')])
             if not source or not valid(): return
@@ -5713,7 +5725,7 @@ def character_avatar_task(mode='build'):
         if not paths or not valid(): return
 
         if not resource_dialog(messagebox.askyesno,'Authorize avatar inspection',
-            'Inspect four existing animations and confirm they use the exact same rig, geometry and reference specification? '
+            'Inspect '+str(len(names))+' existing animations and confirm they use the exact same rig, geometry and reference specification? '
             'A saved front reference is required. No original edits or uploads.'):
             return
         if not valid(): return
@@ -5724,11 +5736,12 @@ def character_avatar_task(mode='build'):
 
         def prepared(data):
             if not valid(): return
-            details='\n'.join(avatar_clips[n]+': '+str((r['revision']['frames'][-1]-1)/24)+'s'
+            details='\n'.join(names[n]+': '+str((r['revision']['frames'][-1]-1)/24)+'s'
                                for n,(_,r) in data[0].items())
             if not resource_dialog(messagebox.askyesno,'Export animated desktop avatar',
                 'Build a new standalone GLB with these verified actions?\n'+details+
-                '\nAlso render a transparent static fallback preview. Save a new package next to the idle project. '
+                ('\nAlso render eight transparent poses per clip for lightweight animation. ' if mode=='expanded' else '\nAlso render a transparent static fallback preview. ')+
+                'Save a new package next to the idle project. '
                 'Original projects remain unchanged. Activation requires a separate approval.'):
                 return
             if not valid(): return
@@ -5740,7 +5753,7 @@ def character_avatar_task(mode='build'):
             def completed(package):
                 if not valid(): return
                 show('Verified avatar package: '+package['folder']+
-                     '\nFour exported actions: '+', '.join(package['receipt']['clips']))
+                     '\nExported actions: '+', '.join(package['receipt']['clips']))
                 approve_package(package)
 
             work(execute,completed,'execute',daemon=False)
@@ -6155,6 +6168,9 @@ def send(event=None):
 
     avatar_actions={'build desktop avatar':'build',
         'desktop task build desktop avatar':'build',
+        'build expanded desktop avatar':'expanded',
+        'desktop task build expanded desktop avatar':'expanded',
+        'use lightweight visualizer':'lightweight','use 3d visualizer':'auto',
         'activate desktop avatar':'activate','restore original visualizer':'restore'}
     if key in avatar_actions:
         entry.delete(0,'end')

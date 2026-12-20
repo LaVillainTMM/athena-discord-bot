@@ -38,7 +38,7 @@ class MotionTests(unittest.TestCase):
         return prepare_motion(self.exe,self.source,self.spec,lambda:True,self.runner)
 
     def test_all_templates(self):
-        self.assertEqual(len(CLIPS),4)
+        self.assertEqual(len(CLIPS),6)
         for name in CLIPS:
             p=clip_plan(name)
             self.assertTrue(set(p['tracks'])<=set(PARENTS))
