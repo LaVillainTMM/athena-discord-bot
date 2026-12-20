@@ -42,7 +42,9 @@ def inspect():
             arms+=1
             if o.animation_data:
                 ad=o.animation_data
-                require(ad.action and ad.action.name in {'AthenaMotion_'+n for n in CLIPS} and
+                require(ad.action and (ad.action.name in {'AthenaMotion_'+n for n in CLIPS} or
+                         (mode=='choreography-fixed' and ad.action.name=='AthenaMotion_Choreography'
+                          and isinstance(scene.get('athena_choreography'),str))) and
                         not len(ad.drivers) and not len(ad.nla_tracks),'Unsupported animation')
                 actions+=1
         elif o.type=='CAMERA':
@@ -119,6 +121,15 @@ elif mode=='matched':
     require(set(req)=={'spec_hash','scene','view','frame','camera'} and m==req['scene'],'Approved matched scene changed')
     result=render(m)
     result['camera']=checked_camera(req['camera'])
+elif mode=='choreography-fixed':
+    require(set(req)=={'spec_hash','view','frame','fixed_height'} and m['actions']==1 and m['armatures']==1
+            and scene.objects.get(RIG).animation_data.action.name=='AthenaMotion_Choreography'
+            and req['view'] in ('front','back','left','right') and
+            type(req['fixed_height']) in (int,float) and 1.39<=req['fixed_height']<=2.21,
+            'Wrong verified choreography render request')
+    mode='fixed'
+    result=render(m)
+    result['fixed_height']=req['fixed_height']
 elif mode=='fixed':
     require(set(req)=={'spec_hash','scene','view','frame','fixed_height'} and m==req['scene'],
             'Approved fixed scene changed')

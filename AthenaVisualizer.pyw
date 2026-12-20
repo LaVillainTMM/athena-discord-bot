@@ -233,42 +233,55 @@ function selectClip(state,available) {
 }
 
 // ANIMATION STATE ENGINE
+// Explicit weights preserve an interrupted blend instead of restarting it.
+let blend = null;
+const weights = new Map();
+
+function advanceBlend(dt) {
+    if (!blend) return;
+    blend.elapsed = Math.min(.22, blend.elapsed + Math.max(0,dt));
+    const t=blend.elapsed/.22;
+    const u=t*t*(3-2*t);
+    for (const [action,from] of blend.from) {
+        const weight=from+(Number(action===active)-from)*u;
+        weights.set(action,weight);
+        action.setEffectiveWeight(weight);
+    }
+    if (t===1) {
+        for (const action of weights.keys()) {
+            if (action!==active) {
+                action.stop();
+                weights.delete(action);
+            }
+        }
+        blend=null;
+    }
+}
 
 function play() {
-
     if (!mixer) return;
-
-    const clip = selectClip(wanted,clips);
-
+    const clip=selectClip(wanted,clips);
     if (!clip) {
-        notice.textContent = 'No matching animation clip';
+        notice.textContent='No matching animation clip';
         return;
     }
-
-    const next = mixer.clipAction(clip);
-
-    if (next === active) return;
-
-    const one = ['wave','appear'].includes(wanted)
+    const next=mixer.clipAction(clip);
+    if (next===active) return;
+    const one=['wave','appear'].includes(wanted)
         && ['wave','appear'].includes(clip.name.toLowerCase());
-
-    next.reset()
-        .setEffectiveWeight(1)
-        .setEffectiveTimeScale(1);
-
-    next.setLoop(
-        one ? THREE.LoopOnce : THREE.LoopRepeat,
-        one ? 1 : Infinity
-    );
-
-    next.clampWhenFinished = one;
-    next.play();
-
-    if (active) {
-        active.crossFadeTo(next, .22, false);
+    const first=weights.size===0;
+    if (!weights.has(next)) {
+        next.reset().setEffectiveTimeScale(1);
+        weights.set(next,first?1:0);
+    } else if (next.paused) {
+        next.reset().setEffectiveTimeScale(1);
     }
-
-    active = next;
+    next.setEffectiveWeight(weights.get(next));
+    next.setLoop(one?THREE.LoopOnce:THREE.LoopRepeat,one?1:Infinity);
+    next.clampWhenFinished=one;
+    next.play();
+    active=next;
+    blend=first?null:{from:new Map(weights),elapsed:0};
 }
 
 
@@ -460,6 +473,7 @@ try {
         last = now;
 
         if (mixer) {
+            advanceBlend(dt);
             mixer.update(dt);
         }
 

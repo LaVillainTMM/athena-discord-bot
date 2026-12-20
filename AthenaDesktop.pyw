@@ -63,6 +63,8 @@ from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
 from desktopCharacterAnimationEdit import (revision_text as animation_revision_text,
     parse_revision as animation_revision_parse,prepare_revision as animation_revision_prepare,
     revise_copy as animation_revision_build)
+from desktopChoreography import (VIEWS as choreography_views,prepare as choreography_prepare,
+    timeline as choreography_timeline,diagnostics as choreography_metrics,compose as choreography_compose)
 from desktopMotionReview import (prepare_sequence as motion_review_prepare,
     render_sequence as motion_review_render,suggested_timing as motion_review_suggest,
     proposal_payload as motion_review_payload,proposal_revision as motion_review_proposal,
@@ -5754,6 +5756,91 @@ def character_animation_edit_task():
 
 
 
+def character_choreography_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System to choreograph Athena animation.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.'); return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            show('Save Athena character references and generate the verified motion clips first.'); return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select trusted installed Blender',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        count=resource_dialog(simpledialog.askinteger,'Choreography',
+            'Number of clips, in the order you want Athena to perform them:',minvalue=2,maxvalue=8,initialvalue=3)
+        if count is None or not valid(): return
+        sources=[]
+        for i in range(count):
+            source=resource_dialog(filedialog.askopenfilename,title='Select verified motion clip '+str(i+1)+' of '+str(count),
+                                  filetypes=[('Blender project','*.blend')])
+            if not source or not valid(): return
+            sources.append(source)
+        refs=resource_dialog(filedialog.askopenfilenames,title='Reselect all original character references',
+                            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not refs or not valid(): return
+        hold=resource_dialog(simpledialog.askinteger,'Neutral transition pause',
+            'Frames to pause between movements at 24 FPS (0-24):',minvalue=0,maxvalue=24,initialvalue=6)
+        if hold is None or not valid(): return
+        view=resource_dialog(simpledialog.askstring,'Preview camera','Select front, back, left or right:',initialvalue='front')
+        if view is None or not valid(): return
+        view=view.strip().lower()
+        if view not in choreography_views:
+            show('Select a supported full-body preview camera.'); return
+        if not resource_dialog(messagebox.askyesno,'Authorize clip inspection',
+            'Verify these existing clip projects in playback order against your exact saved references?\n\n'+
+            '\n'.join(sources)+'\n\nNo source edits, uploads, installations or desktop avatar changes.'):
+            return
+        if not valid(): return
+        def unchanged():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+        def prepare():
+            unchanged()
+            return choreography_prepare(exe,sources,spec,refs,hold,active)
+        def prepared(value):
+            if not valid(): return
+            sources_checked,plan=value; t=choreography_timeline(plan)
+            metrics=choreography_metrics(t)
+            order='\n'.join(s['name']+': frames '+str(s['start'])+'-'+str(s['end']) for s in t['segments'])
+            detail=order+'\nDuration: '+str(metrics['duration_seconds'])+'s | Neutral pause: '+str(hold)+' frames'
+            show('Verified choreography plan:\n'+detail)
+            if not resource_dialog(messagebox.askyesno,'Authorize choreography construction',
+                'Build a NEW editable Blender project and fixed-camera motion contact sheet?\n\n'+detail+
+                '\n\nUse eased keyframes and neutral transitions. Reopen and verify curves, poses and mesh motion. '
+                'Originals and active desktop avatar stay unchanged. Rendering may take several minutes.'):
+                return
+            if not valid(): return
+            def execute():
+                unchanged()
+                return choreography_compose(exe,sources_checked,plan,view,active)
+            def completed(r):
+                if not valid(): return
+                show('Verified choreography project: '+r['path']+'\nMotion contact sheet: '+r['contact_sheet']+
+                     '\nMotion diagnostics: '+json.dumps(r['metrics'])+'\nReceipt: '+r['receipt']+
+                     '\nOpen the Blender copy and play the timeline. This sequence does not replace your desktop avatar.')
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared,'execute',daemon=False)
+    work(load,loaded)
+
+
 def character_motion_review_task():
     if busy or approving or not full.get() or not oauth_token or not device_token:
         show('Authenticate and activate Full System before motion review.')
@@ -6142,6 +6229,7 @@ def desktop_intent_task(intent):
             'blender_character_motion_review':character_motion_review_task,
             'blender_character_avatar':character_avatar_task,
             'blender_character_detail':lambda:character_appearance_task(detail_mode=True),
+            'blender_character_choreography':character_choreography_task,
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -6487,6 +6575,13 @@ def send(event=None):
             character_animation_edit_task()
         else:
             show('Use the character animation editor without an evidence attachment.')
+        return
+
+    if key in ('choreograph your animation','construct animation sequence',
+               'desktop task choreograph your animation'):
+        entry.delete(0,'end')
+        if image is None and not busy: character_choreography_task()
+        else: show('Use choreography without an evidence attachment.')
         return
 
     if key in ('evaluate your animation','review your motion','correct your animation',
