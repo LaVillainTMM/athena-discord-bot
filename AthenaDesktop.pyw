@@ -40,6 +40,8 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
 from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
     parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
 from desktopCharacterRig import (prepare_rig as character_rig_prepare, rig_copy as character_rig_build)
+from desktopCharacterMotion import (CLIPS as motion_clips,clip_plan as motion_plan,
+    prepare_motion as motion_prepare,motion_copy as motion_build)
 from desktopEditing import material_spec, fingerprint, edit_copy
 from desktopRigging import (rig_command, inspect_rigs, pose_spec,
     frames as rig_frames, animate_copy)
@@ -4864,6 +4866,95 @@ def character_rig_task():
     work(load,loaded)
 
 
+def character_motion_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authorize this device and enter Full System to animate your character.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if valid():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena character animation',text)
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            info('Save your character reference specification and build its verified rig first.')
+            return
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select installed trusted Blender executable',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select neutral Athena_Rigged.blend',
+                               filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Authorize rig inspection',
+            'Inspect this trusted neutral Stage 2AH6E project?\n'+source+
+            '\nVerify geometry, packed references, bone hierarchy and vertex weights. No file edits.'):
+            return
+        def prepare():
+            if auth()!=owner: raise PermissionError('Owner changed')
+            try: return motion_prepare(exe,source,spec,active),None
+            except Exception as e: return None,http_diagnostic(e)
+        def prepared(result):
+            if not valid(): return
+            value,error=result
+            if error:
+                info('Rig inspection failed: '+error+'. Select the matching neutral rig without existing animation.')
+                return
+            approved,baseline=value
+            names=tuple(motion_clips)
+            number=resource_dialog(simpledialog.askinteger,'Choose character animation',
+                '1. Idle body movement\n2. Greeting gesture\n3. Attentive head and eyes\n'
+                '4. Speaking body gestures (not lip sync)\n\nSelect one clip.',
+                minvalue=1,maxvalue=len(names))
+            if number is None or not valid(): return
+            name=names[number-1]
+            plan=motion_plan(name)
+            if not resource_dialog(messagebox.askyesno,'Authorize character animation',
+                'Create '+name+' in a separate Blender project?\n'+
+                'Animated bones: '+str(len(plan['tracks']))+
+                ' | Key poses per bone: 5 | FPS: 24\n'+
+                'The original rig remains unchanged. Athena will check keyframes, in-between poses, '
+                'mesh displacement and neutral loop endpoints, then reopen the saved copy. '
+                'These are template FK gestures, not reference-matched performances or lip sync.'):
+                return
+            if not valid(): return
+            def execute():
+                if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                    raise PermissionError('Owner or reference specification changed')
+                try: return motion_build(exe,source,approved,baseline,name,active),None
+                except Exception as e: return None,http_diagnostic(e)
+            def completed(value):
+                r,error=value
+                if error:
+                    info('Character animation failed: '+error+'. No verified animated project produced.')
+                    return
+                info('Character animation saved and reopened.\n'+r['path']+
+                    '\nReusable Action: '+r['action']+' | Animated bones: '+str(r['tracks'])+
+                    ' | Curves: '+str(r['curves'])+' | Sampled frames: '+str(r['samples'])+
+                    '\nSHA-256: '+r['sha256']+
+                    '\nOpen the new project in Blender and press Play. Generate another clip from the original neutral rig.')
+            work(execute,completed,'execute',daemon=False)
+        work(prepare,prepared)
+    work(load,loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -4924,6 +5015,7 @@ def desktop_intent_task(intent):
             'blender_character':lambda:character_task('setup'),
             'blender_mesh':character_mesh_task,
             'blender_character_rig':character_rig_task,
+            'blender_character_motion':character_motion_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -5205,6 +5297,15 @@ def send(event=None):
             character_rig_task()
         else:
             show('Use the rig workflow when ready, without an evidence attachment.')
+        return
+
+    if key in ('animate your character','animate character','create character animation',
+               'desktop task animate character'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_motion_task()
+        else:
+            show('Use the character animation workflow without an evidence attachment.')
         return
 
     character_actions={

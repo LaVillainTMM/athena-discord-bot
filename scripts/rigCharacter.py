@@ -176,19 +176,20 @@ def verify(m):
     fail_if(max(movement(rest[n],positions(meshes[n])) for n in meshes)>.00005,'Neutral reset failed')
     return checked_result(dict(manifest=m,weights=weights,rest_error=round(rest_error,6),motion=moves),m)
 
-if mode=='inspect':
-    result=manifest(False)
-elif mode=='rig':
-    m=manifest(False)
-    fail_if(m!=req['manifest'],'Approved source differs')
-    create(m)
-    fail_if(manifest(True)!=m,'Rest geometry changed')
-    result=verify(m)
-    bpy.context.preferences.filepaths.save_version=0
-    if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output): raise RuntimeError('Save failed')
-elif mode=='verify':
-    m=manifest(True)
-    fail_if(m!=req['manifest'],'Reopened source differs')
-    result=verify(m)
-else: raise ValueError('Unknown rig operation')
-with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)
+if __name__=='__main__':
+    if mode=='inspect':
+        result=manifest(False)
+    elif mode=='rig':
+        m=manifest(False)
+        fail_if(m!=req['manifest'],'Approved source differs')
+        create(m)
+        fail_if(manifest(True)!=m,'Rest geometry changed')
+        result=verify(m)
+        bpy.context.preferences.filepaths.save_version=0
+        if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output): raise RuntimeError('Save failed')
+    elif mode=='verify':
+        m=manifest(True)
+        fail_if(m!=req['manifest'],'Reopened source differs')
+        result=verify(m)
+    else: raise ValueError('Unknown rig operation')
+    with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)
