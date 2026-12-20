@@ -17,6 +17,8 @@ LEGS=('Thigh.','Shin.','Foot.')
 FACE=('Head','Nose','Mouth','Eye.','Iris.','Pupil.','Ear.','Brow.','HairCap','HairBack')
 
 def checked_plan(p,names):
+    if any(n.startswith("Detail") for n in names):
+        raise ValueError("Refine the preserved pre-detail rig, then reconstruct its details.")
     if not isinstance(p,dict) or set(p) not in (set(FIELDS),set(FIELDS+DETAIL_FIELDS)): raise ValueError('Wrong geometry fields')
     for k,v in p.items():
         lo,hi=(.90,1.10) if k in DETAIL_FIELDS else (.85,1.15)

@@ -54,6 +54,7 @@ from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine
     prepare_refinement as refine_prepare,refine_copy as refine_build)
 import desktopAppearance as appearance
 import desktopDeployment as deployment
+import desktopDetail as character_detail
 from desktopExperience import scope_key as deployment_scope
 from desktopAvatar import rollback_target,rollback_avatar
 from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
@@ -5373,7 +5374,42 @@ def character_iteration_task():
 
 
 
-def character_appearance_task():
+def character_detail_dialog(spec,names,initial,parent):
+    class DetailDialog(simpledialog.Dialog):
+        def body(self,master):
+            tk.Label(master,text='Select supported details; all remain editable and attached to the rig.').pack(anchor='w')
+            self.flags={}
+            for k,label in character_detail.LABELS.items():
+                flag=tk.BooleanVar(master,value=k in initial['groups'])
+                self.flags[k]=flag
+                check=tk.Checkbutton(master,text=label,variable=flag)
+                if k=='fringe' and 'HairCap' not in names: check.configure(state='disabled')
+                check.pack(anchor='w')
+            self.entries={}
+            for key,label in [('trim','Fabric trim #RRGGBB'),('metal','Metal accent #RRGGBB'),
+                              ('thickness','Thickness factor (0.85-1.20)')]:
+                tk.Label(master,text=label).pack(anchor='w')
+                field=tk.Entry(master)
+                field.insert(0,str(initial[key])); field.pack(fill='x')
+                self.entries[key]=field
+            return self.entries['trim']
+
+        def validate(self):
+            try:
+                p=dict(groups=[k for k,v in self.flags.items() if v.get()],
+                    trim=self.entries['trim'].get(),metal=self.entries['metal'].get(),
+                    thickness=float(self.entries['thickness'].get()))
+                self.plan=character_detail.checked_plan(p,names)
+                return True
+            except (ValueError,OverflowError) as e:
+                messagebox.showerror('Invalid detail plan',str(e),parent=self)
+                return False
+
+        def apply(self): self.result=self.plan
+    return DetailDialog(parent,'Athena - Approve character details').result
+
+
+def character_appearance_task(detail_mode=False):
     if busy or approving or not full.get() or not oauth_token or not device_token:
         show('Authorize this device and activate Full System before appearance refinement.')
         return
@@ -5490,6 +5526,65 @@ def character_appearance_task():
                         'Export and activation each require separate approval.') and valid():
                         character_avatar_task('prepared')
                 work(build,built,'execute',daemon=False)
+            def add_details():
+                names=original['old']['rig']['manifest']['parts']
+                if set(names)&set(character_detail.PARTS):
+                    show('Choose the preserved neutral rig from before detail construction.')
+                    return
+                def choose(analysis):
+                    if not valid(): return
+                    initial=character_detail.suggested(spec,names)
+                    if analysis is not None:
+                        show('Tentative visible detail suggestions: '+json.dumps(analysis,ensure_ascii=False))
+                        initial['groups']=list(dict.fromkeys(initial['groups']+analysis['groups']))
+                    plan=resource_dialog(character_detail_dialog,spec,names,initial)
+                    if plan is None or not valid(): return
+                    if not resource_dialog(messagebox.askyesno,'Authorize exact detail construction',
+                        'Construct the selected detail meshes in a new neutral rig copy?\n'+
+                        '\n'.join(character_detail.LABELS[k] for k in plan['groups'])+
+                        '\nTrim: '+plan['trim']+' | Metal: '+plan['metal']+
+                        ' | Thickness: '+str(plan['thickness'])+
+                        '\nVerify geometry, weights, movement and matched renders. No original edits or downloads.'):
+                        return
+                    if not valid(): return
+                    def execute():
+                        unchanged()
+                        return character_detail.apply(exe,source,spec,paths,views,original,plan,active)
+                    def finished(result):
+                        if not valid(): return
+                        if result['status']!='awaiting_owner_review':
+                            show('Verified detail copy retained; matched review incomplete: '+result['candidate']['path']+
+                                 ' | '+result['error'])
+                            return
+                        show('Verified detail copy: '+result['candidate']['path']+
+                             '\nNew meshes: '+', '.join(result['candidate']['added']))
+                        for row in result['sheets']:
+                            if not valid(): return
+                            resource_dialog(character_review_preview,row['path'])
+                        choice=resource_dialog(simpledialog.askinteger,'Detail quality decision',
+                            '1. Accept this copy\n2. Reject this copy\nCancel = defer. No automatic activation.',
+                            minvalue=1,maxvalue=2)
+                        if not valid(): return
+                        decision={1:'accepted',2:'rejected',None:'deferred'}[choice]
+                        def save():
+                            unchanged()
+                            return appearance.finish(result,None,decision,active,before_analysis=analysis)
+                        def saved(path):
+                            if not valid(): return
+                            show('Detail review receipt: '+path)
+                            if decision=='accepted': rebuild(result['after'],path)
+                        work(save,saved,'execute',daemon=False)
+                    work(execute,finished,'execute',daemon=False)
+                if resource_dialog(messagebox.askyesno,'Authorize optional visual detail suggestions',
+                    'Send matched reference/render previews to Athena and Gemini for tentative supported detail suggestions? '
+                    'Provider retention may apply. No Blender file or original image upload. Decline for local selection.') and valid():
+                    def compare():
+                        unchanged()
+                        return character_detail.analyse(original,fetch,active)
+                    work(compare,choose)
+                else:
+                    choose(None)
+
             def cycle(batch,index,prior=None):
                 if not valid(): return
                 show('Appearance cycle '+str(index)+' / '+str(appearance.MAX_CYCLES)+
@@ -5546,7 +5641,8 @@ def character_appearance_task():
                     work(execute,finished,'execute',daemon=False)
                 if prior is not None: propose(prior)
                 else: analyze(batch,'baseline',propose)
-            cycle(original,1)
+            if detail_mode: add_details()
+            else: cycle(original,1)
         work(baseline,ready,'execute',daemon=False)
     work(load,loaded)
 
@@ -6045,6 +6141,7 @@ def desktop_intent_task(intent):
             'blender_character_animation_edit':character_animation_edit_task,
             'blender_character_motion_review':character_motion_review_task,
             'blender_character_avatar':character_avatar_task,
+            'blender_character_detail':lambda:character_appearance_task(detail_mode=True),
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -6358,6 +6455,13 @@ def send(event=None):
             character_refine_task()
         else:
             show('Use the geometry refinement workflow without an evidence attachment.')
+        return
+
+    if key in ('construct character details','detail your character','build character details',
+               'desktop task construct character details'):
+        entry.delete(0,'end')
+        if image is None and not busy: character_appearance_task(detail_mode=True)
+        else: show('Use the detail workflow without an evidence attachment.')
         return
 
     if key in ('refine your appearance across references','refine appearance across references',

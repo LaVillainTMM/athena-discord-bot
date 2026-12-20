@@ -123,18 +123,19 @@ def refine(p,old):
     bpy.ops.object.mode_set(mode='OBJECT')
     bpy.context.view_layer.update()
 
-old=record()
-if mode=='inspect':
-    result=old
-elif mode.startswith('apply:'):
-    fail_if(old['rig']['manifest']!=req['manifest'] or Path(output).exists(),'Approved source differs or output exists')
-    p=checked_plan(json.loads(mode[6:]),meshes)
-    refine(p,old)
-    result=record()
-    verify_change(old,result,p)
-    bpy.context.preferences.filepaths.save_version=0
-    fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output),'Save failed')
-elif mode=='verify':
-    result=old
-else: raise ValueError('Unknown refinement operation')
-with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)
+if __name__=='__main__':
+    old=record()
+    if mode=='inspect':
+        result=old
+    elif mode.startswith('apply:'):
+        fail_if(old['rig']['manifest']!=req['manifest'] or Path(output).exists(),'Approved source differs or output exists')
+        p=checked_plan(json.loads(mode[6:]),meshes)
+        refine(p,old)
+        result=record()
+        verify_change(old,result,p)
+        bpy.context.preferences.filepaths.save_version=0
+        fail_if('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output),'Save failed')
+    elif mode=='verify':
+        result=old
+    else: raise ValueError('Unknown refinement operation')
+    with open(report,'x',encoding='utf-8') as f: json.dump(result,f,sort_keys=True)

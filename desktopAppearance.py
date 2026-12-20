@@ -20,7 +20,7 @@ DETAIL_VISIBLE={
     'left':('nose_depth',),'right':('nose_depth',),'back':()
 }
 FACTOR=re.compile(r'FACTOR ([a-z_]+)=(0\.\d{2}|1\.\d{2}); (.{1,400})')
-FACE=('Head','Nose','Mouth','Ear.','Eye.','Iris.','Pupil.','Brow.','HairCap')
+FACE=('Head','Nose','Mouth','Ear.','Eye.','Iris.','Pupil.','Brow.','HairCap','DetailHair.','DetailEarring.')
 
 def allowed(view,names):
     return tuple(k for k in VISIBLE[view]+DETAIL_VISIBLE[view]
@@ -51,7 +51,7 @@ def view_map(spec,paths,side_views,active):
     if not out: raise ValueError('At least one front, back, side or face reference needed')
     return out
 
-def capture(exe,source,spec,paths,views,active,baseline=None):
+def capture(exe,source,spec,paths,views,active,baseline=None,added=False):
     current(active)
     stamp,old=prepare_refinement(exe,source,spec,paths,active)
     if baseline is not None and len(views)!=len(baseline['rows']):
@@ -68,7 +68,9 @@ def capture(exe,source,spec,paths,views,active,baseline=None):
         cam=fixed[v['id']]['camera'] if baseline else camera_for(old['bounds'],v['view'])
         frame=scene['range'][0]
         if baseline and (fixed[v['id']]['view']!=v['view'] or fixed[v['id']]['frame']!=frame
-                         or fixed[v['id']]['ref']!=ref or fixed[v['id']]['scene']!=scene):
+                         or fixed[v['id']]['ref']!=ref or
+                         ({k:x for k,x in fixed[v['id']]['scene'].items() if not added or k not in ('parts','materials')}!=
+                          {k:x for k,x in scene.items() if not added or k not in ('parts','materials')})):
             raise ValueError('Baseline comparison scope changed')
         r=render_review(exe,source,stamp,scene,ref,raw,v['view'],frame,active,camera=cam)
         check_review(r,stamp,ref,raw,v['view'],frame)

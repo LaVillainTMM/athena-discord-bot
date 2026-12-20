@@ -3,6 +3,7 @@ import hashlib,json,math,tempfile,re
 from pathlib import Path
 from desktopCharacter import validate
 from desktopMesh import part_roles
+from desktopDetail import detail_roles,detail_targets,PARTS as DETAIL_PARTS
 from desktopEditing import current,fingerprint,run_stage
 from desktopRigging import blender_path
 from desktopWorkflows import selected
@@ -33,11 +34,12 @@ def spec_hash(spec):
 
 def expected_parts(names):
     style='long' if 'HairBack' in names else 'short' if 'HairCap' in names else 'none'
-    roles=part_roles({'hair_style':style})
+    roles=part_roles({'hair_style':style}) | detail_roles(names)
     if set(names)!=set(roles): raise ValueError('Not a supported Stage 2AH6D blockout')
     return roles
 
 def targets(name):
+    if name in DETAIL_PARTS: return detail_targets(name)
     if name=='Torso': return ('spine','chest')
     if name=='Pelvis': return ('pelvis',)
     if name=='Neck': return ('neck',)
@@ -89,7 +91,7 @@ def checked_result(r,m):
     for name,w in r['weights'].items():
         if (set(w)!={'vertices','mixed','groups','digest'} or w['vertices']!=m['parts'][name]['vertices'] or
             w['groups']!=list(targets(name)) or not HEX.fullmatch(w['digest']) or type(w['mixed']) is not int or
-            not 0<=w['mixed']<=w['vertices'] or (name=='Torso' and w['mixed']==0)):
+            not 0<=w['mixed']<=w['vertices'] or (name in ('Torso','DetailJacket') and w['mixed']==0)):
             raise ValueError('Invalid weight attachment')
     e=r['rest_error']
     if type(e) not in (float,int) or not math.isfinite(e) or not 0<=e<=.00005:

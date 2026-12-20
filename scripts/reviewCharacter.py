@@ -58,7 +58,7 @@ def render(m):
     require(view in DIMS and type(frame) is int and m['range'][0]<=frame<=m['range'][1],'Wrong view or frame')
     require(not Path(output).exists(),'Refusing overwrite')
     scene.frame_set(frame); deps=bpy.context.evaluated_depsgraph_get()
-    names=[n for n in meshes if view!='face' or n.startswith(('Head','Nose','Mouth','Ear.','Eye.','Iris.','Pupil.','Brow.','HairCap'))]
+    names=[n for n in meshes if view!='face' or n.startswith(('Head','Nose','Mouth','Ear.','Eye.','Iris.','Pupil.','Brow.','HairCap','DetailHair.','DetailEarring.'))]
     points=[]
     for n in names:
         ev=meshes[n].evaluated_get(deps)
