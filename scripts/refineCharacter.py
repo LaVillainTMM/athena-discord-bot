@@ -46,9 +46,10 @@ def face_scale(o,x,y):
     o.data.update()
 
 def eye_scale(o,pivot,f):
-    if f==1: return
+    if f==1 or f==(1,1,1): return
+    factors=(f,f,f) if isinstance(f,(int,float)) else f
     old=o.matrix_world.copy()
-    def transform(v): return pivot+(v-pivot)*f
+    def transform(v): return pivot+Vector(tuple((v[i]-pivot[i])*factors[i] for i in range(3)))
     new=old.copy(); new.translation=transform(old.translation)
     inv=new.inverted()
     for v in o.data.vertices: v.co=inv@transform(old@v.co)
@@ -82,7 +83,26 @@ def refine(p,old):
         for name in ('Eye.','Iris.','Pupil.'): eye_scale(meshes[name+s],pivot,p['eye_size'])
         scale_local(meshes['Ear.'+s],*(p['ear_size'],)*3)
     scale_local(meshes['Nose'],*(p['nose_size'],)*3)
-    scale_local(meshes['Mouth'],p['mouth_width'])
+    scale_local(meshes['Mouth'],p['mouth_width'],z=p.get('mouth_height',1))
+    scale_local(meshes['Nose'],p.get('nose_width',1),p.get('nose_depth',1))
+    bpy.context.view_layer.update()
+    for s in ('L','R'):
+        pivot=meshes['Eye.'+s].matrix_world.translation.copy()
+        for n in ('Eye.','Iris.','Pupil.'):
+            eye_scale(meshes[n+s],pivot,(p.get('eye_width',1),1,p.get('eye_height',1)))
+        scale_local(meshes['Brow.'+s],p.get('brow_width',1),z=p.get('brow_height',1))
+    o=meshes['Head']
+    jaw,cheek=p.get('jaw_width',1),p.get('cheek_width',1)
+    if jaw!=1 or cheek!=1:
+        lo=min(v.co.z for v in o.data.vertices)
+        hi=max(v.co.z for v in o.data.vertices)
+        fail_if(hi-lo<.0001,'Invalid head dimensions')
+        for v in o.data.vertices:
+            t=(v.co.z-lo)/(hi-lo)
+            j=max(0,1-t/.45)
+            c=max(0,1-abs(t-.48)/.28)
+            v.co.x*=1+(jaw-1)*j+(cheek-1)*c
+        o.data.update()
     for n in ('HairCap','HairBack'):
         if n in meshes: scale_local(meshes[n],p['hair_volume'],p['hair_volume'])
     if 'HairBack' in meshes and p['hair_length']!=1:

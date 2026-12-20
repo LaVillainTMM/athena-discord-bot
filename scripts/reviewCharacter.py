@@ -4,7 +4,7 @@ from pathlib import Path
 from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopCharacterRig import expected_parts,RIG
-from desktopCharacterReview import DIMS
+from desktopCharacterReview import DIMS,checked_camera
 from desktopCharacterMotion import CLIPS
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
@@ -69,6 +69,8 @@ def render(m):
     target=(lo+hi)/2; span=hi-lo
     if mode=='fixed':
         target=Vector((0,0,req['fixed_height']*.5))
+    elif mode=='matched':
+        target=Vector(checked_camera(req['camera'])['center'])
     axis={'front':(0,-1,0),'face':(0,-1,0),'back':(0,1,0),'left':(1,0,0),'right':(-1,0,0)}[view]
     cam=next(o for o in scene.objects if o.type=='CAMERA')
     cam.location=target+Vector(axis)*4
@@ -77,6 +79,7 @@ def render(m):
     w,h=DIMS[view]; horizontal=span.y if view in ('left','right') else span.x
     cam.data.ortho_scale=(req['fixed_height']*1.9 if mode=='fixed'
                           else max(span.z,horizontal*h/w)*1.18)
+    if mode=='matched': cam.data.ortho_scale=checked_camera(req['camera'])['scale']
     cam.data.clip_start=.01; cam.data.clip_end=30; scene.camera=cam
     # Lighting and camera edits exist only in this disposable Blender process.
     world=bpy.data.worlds.new('Athena review world'); scene.world=world
@@ -112,6 +115,10 @@ if mode=='inspect':
 elif mode=='render':
     require(set(req)=={'spec_hash','scene','view','frame'} and m==req['scene'],'Approved scene changed')
     result=render(m)
+elif mode=='matched':
+    require(set(req)=={'spec_hash','scene','view','frame','camera'} and m==req['scene'],'Approved matched scene changed')
+    result=render(m)
+    result['camera']=checked_camera(req['camera'])
 elif mode=='fixed':
     require(set(req)=={'spec_hash','scene','view','frame','fixed_height'} and m==req['scene'],
             'Approved fixed scene changed')

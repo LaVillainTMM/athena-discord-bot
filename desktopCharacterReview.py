@@ -57,6 +57,16 @@ def prepare_review(exe,source,spec,path,rid,active,runner=run_stage):
     current(active)
     return stamp,m,ref,raw
 
+def checked_camera(camera):
+    if not isinstance(camera,dict) or set(camera)!={'center','scale'}:
+        raise ValueError('Wrong matched camera fields')
+    c=camera['center']; s=camera['scale']
+    if (not isinstance(c,list) or len(c)!=3
+        or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>5 for v in c)
+        or type(s) not in (int,float) or not math.isfinite(s) or not .1<=s<=6):
+        raise ValueError('Invalid matched camera')
+    return dict(center=[float(v) for v in c],scale=float(s))
+
 def render_request(m,ref,raw,view,frame):
     if view not in VIEWS.get(ref['view'],()) or type(frame) is not int or not m['range'][0]<=frame<=m['range'][1]:
         raise ValueError('View or frame does not match the approved scope')
@@ -99,9 +109,10 @@ def create_sheet(refpath,currentpath,out,view,frame):
     draw.text((12,560),'View: '+view+' | Frame: '+str(frame)+' | No likeness score',fill='white')
     sheet.save(out,format='PNG')
 
-def render_review(exe,source,approved,m,ref,raw,view,frame,active,runner=run_stage):
+def render_review(exe,source,approved,m,ref,raw,view,frame,active,runner=run_stage,camera=None):
     exe=blender_path(exe); source=selected(source,False)
     req=render_request(m,ref,raw,view,frame)
+    if camera is not None: req['camera']=checked_camera(camera)
     if fingerprint(source,active)!=approved: raise ValueError('Approved project changed')
     folder=Path(tempfile.mkdtemp(prefix='Athena-visual-review-',dir=source.parent))
     request=folder/'request.json'; report=folder/'render.json'
@@ -110,9 +121,11 @@ def render_review(exe,source,approved,m,ref,raw,view,frame,active,runner=run_sta
     receipt=folder/'Review.json'; success=False
     try:
         request.write_text(json.dumps(req),encoding='utf-8')
-        runner(exe,source,adapter(),'render',request,render,report,active)
+        runner(exe,source,adapter(),'matched' if camera is not None else 'render',request,render,report,active)
         r=read_report(report)
-        if r!={'scene':m,'view':view,'frame':frame,'dimensions':list(DIMS[view])}:
+        expected=dict(scene=m,view=view,frame=frame,dimensions=list(DIMS[view]))
+        if camera is not None: expected['camera']=req['camera']
+        if r!=expected:
             raise ValueError('Render metadata mismatch')
         image,box,digest=render_pixels(render,view)
         original.write_bytes(raw)
@@ -127,6 +140,7 @@ def render_review(exe,source,approved,m,ref,raw,view,frame,active,runner=run_sta
             limitations='Still preview; no automatic likeness, motion-quality or hidden-geometry score.',
             reference=str(original),preview=str(preview),render=str(render),sheet=str(sheet),
             receipt=str(receipt))
+        if camera is not None: result['camera']=req['camera']
         receipt.write_text(json.dumps(result,indent=2),encoding='utf-8')
         current(active); success=True
         return result

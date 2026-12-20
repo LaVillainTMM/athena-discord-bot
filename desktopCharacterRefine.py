@@ -10,21 +10,24 @@ from desktopWorkflows import selected
 FIELDS=('shoulder_width','hip_width','torso_depth','face_width','face_depth',
         'eye_size','nose_size','mouth_width','ear_size','hair_volume','hair_length',
         'sleeve_width','leg_width')
+DETAIL_FIELDS=('eye_width','eye_height','nose_width','nose_depth','mouth_height',
+    'brow_width','brow_height','jaw_width','cheek_width')
 ARMS=('UpperArm.','Forearm.','Hand.')
 LEGS=('Thigh.','Shin.','Foot.')
 FACE=('Head','Nose','Mouth','Eye.','Iris.','Pupil.','Ear.','Brow.','HairCap','HairBack')
 
 def checked_plan(p,names):
-    if not isinstance(p,dict) or set(p)!=set(FIELDS): raise ValueError('Wrong geometry fields')
+    if not isinstance(p,dict) or set(p) not in (set(FIELDS),set(FIELDS+DETAIL_FIELDS)): raise ValueError('Wrong geometry fields')
     for k,v in p.items():
-        if type(v) not in (int,float) or not math.isfinite(v) or not .85<=v<=1.15:
-            raise ValueError('Use factors from 0.85 to 1.15: '+k)
+        lo,hi=(.90,1.10) if k in DETAIL_FIELDS else (.85,1.15)
+        if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:
+            raise ValueError(f'Use factors from {lo} to {hi}: '+k)
     if all(v==1 for v in p.values()): raise ValueError('Select at least one correction')
     if p['hair_volume']!=1 and 'HairCap' not in names:
         raise ValueError('No hair geometry to adjust')
     if p['hair_length']!=1 and 'HairBack' not in names:
         raise ValueError('Hair length requires the long-hair mesh')
-    return {k:float(p[k]) for k in FIELDS}
+    return {k:float(p[k]) for k in FIELDS+DETAIL_FIELDS if k in p}
 
 def parse_plan(text,names):
     p={}
@@ -41,6 +44,11 @@ def affected(p,names):
         'eye_size':('Eye.','Iris.','Pupil.'),'nose_size':('Nose',),'mouth_width':('Mouth',),
         'ear_size':('Ear.',),'hair_volume':('HairCap','HairBack'),'hair_length':('HairBack',),
         'sleeve_width':('UpperArm.',),'leg_width':('Thigh.','Shin.')}
+    groups.update(eye_width=('Eye.','Iris.','Pupil.'),
+        eye_height=('Eye.','Iris.','Pupil.'),nose_width=('Nose',),
+        nose_depth=('Nose',),mouth_height=('Mouth',),
+        brow_width=('Brow.',),brow_height=('Brow.',),
+        jaw_width=('Head',),cheek_width=('Head',))
     return {n for k,v in p.items() if v!=1 for n in names if n.startswith(groups[k])}
 
 def expected_bones(m,p):

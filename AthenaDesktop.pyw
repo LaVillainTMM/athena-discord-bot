@@ -52,6 +52,7 @@ from desktopCharacterReview import (VIEWS as review_views,prepare_review as revi
     render_review as review_render,comparison_payload as review_payload)
 from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
     prepare_refinement as refine_prepare,refine_copy as refine_build)
+import desktopAppearance as appearance
 from desktopCharacterIteration import (prepare_iteration as iteration_prepare,
     proposal_payload as iteration_payload,proposal_factors as iteration_factors,
     apply_iteration as iteration_apply)
@@ -5123,7 +5124,7 @@ def character_visual_task():
     work(load,loaded)
 
 
-def character_refine_dialog(names,parent,initial=None):
+def character_refine_dialog(names,parent,initial=None,advanced=False):
     class Refine(simpledialog.Dialog):
         def body(self,master):
             tk.Label(master,justify='left',wraplength=590,text=
@@ -5131,13 +5132,15 @@ def character_refine_dialog(names,parent,initial=None):
                 'Use 0.85 to 1.15. Shoulder and hip widths also move matching limb joints. '
                 'Face width/depth move the facial features together; eye size scales iris and pupil together. '
                 'Hair length requires HairBack. All changes are stylized geometry, not exact likeness.').pack(anchor='w')
+            if advanced: tk.Label(master,text='Advanced cycle: at most five changes; factors 0.90-1.10.',wraplength=590).pack(anchor='w')
             self.text=tk.Text(master,width=65,height=15)
             self.text.pack(fill='both',expand=True)
-            self.text.insert('1.0','\n'.join(k+'='+str((initial or {}).get(k,1.0)) for k in refine_fields))
+            self.text.insert('1.0','\n'.join(k+'='+str((initial or {}).get(k,1.0)) for k in (appearance.ALL_FIELDS if advanced else refine_fields)))
             return self.text
         def validate(self):
             try:
                 self.plan=refine_parse(self.text.get('1.0','end'),names)
+                if advanced: self.plan=appearance.exact_plan(self.plan,names)
                 return True
             except (ValueError,OverflowError) as e:
                 messagebox.showerror('Invalid refinement',str(e),parent=self)
@@ -5365,6 +5368,175 @@ def character_iteration_task():
     work(load,loaded)
 
 
+
+
+def character_appearance_task():
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authorize this device and activate Full System before appearance refinement.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and full.get()
+    def load():
+        owner=verify_owner(API,request,device,session)
+        return owner,character_store(API,owner,device).load()
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if not spec or not any(r['view'] in review_views for r in spec['references']):
+            show('Save character references and create a verified neutral rig first.')
+            return
+        def unchanged():
+            if not active() or load()!=(owner,spec) or not active():
+                raise PermissionError('Owner or reference specification changed')
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select trusted installed Blender',
+                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        source=resource_dialog(filedialog.askopenfilename,title='Select verified neutral Athena rig',
+            filetypes=[('Blender project','*.blend')])
+        if not source or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL exact original reference images',
+            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+        sides={}
+        for r in spec['references']:
+            if r['view']=='side':
+                i=resource_dialog(simpledialog.askinteger,'Reference '+r['id']+' camera',
+                    'Select the matching viewpoint: 1 = left (+X), 2 = right (-X)',
+                    minvalue=1,maxvalue=2)
+                if i is None or not valid(): return
+                sides[r['id']]=('left','right')[i-1]
+        if not resource_dialog(messagebox.askyesno,'Authorize multi-view baseline',
+            'Inspect '+source+' and render every saved front, back, side and face reference view. '
+            'Detail/other images are retained in the verified gallery but not automatically matched. '
+            'Up to six views, CPU renders; no source edits or uploads.'):
+            return
+        if not valid(): return
+        def baseline():
+            unchanged()
+            views=appearance.view_map(spec,paths,sides,active)
+            batch=appearance.capture(exe,source,spec,paths,views,active)
+            return views,batch
+        def ready(value):
+            if not valid(): return
+            views,original=value
+            def fetch(payload):
+                unchanged()
+                return fetch_plan(API,request,device,session,payload,active,verify_owner)
+            def report(analysis):
+                if analysis is None: return
+                show('Provisional multi-view appearance analysis:\n'+
+                     '\n'.join(rid+':\n'+format_plan(p) for rid,p in analysis['reports'].items())+
+                     '\nMerged factors: '+str({k:v for k,v in analysis['plan'].items() if v!=1})+
+                     '\nConflicting factors held: '+str(analysis['held'])+
+                     '\nDeferred factors: '+str(analysis['deferred'])+
+                     '\nFailed views: '+str(analysis['errors']))
+            def analyze(batch,label,done):
+                if not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Authorize '+label+' AI review',
+                    'Send '+str(len(batch['rows']))+' pairs of normalized reference/render previews '
+                    'to Athena and Gemini for provisional observations and bounded factors? '
+                    'Provider retention may apply. No .blend or original image upload. '
+                    'Decline to review locally without cloud analysis.'):
+                    done(None); return
+                if not valid(): return
+                def compare():
+                    unchanged()
+                    return appearance.analyse(batch,fetch,active)
+                work(compare,done)
+            def rebuild(batch):
+                if not valid(): return
+                choice=resource_dialog(simpledialog.askinteger,'Optional animation continuity',
+                    'Accepted geometry remains separate.\n1. Recreate six default clips.\n'
+                    '2. Preserve timings and key-pose strengths of six existing verified clips.\n'
+                    'Cancel = leave existing animations unchanged.',
+                    minvalue=1,maxvalue=2)
+                if choice is None or not valid(): return
+                existing={}
+                if choice==2:
+                    for name in motion_clips:
+                        path=resource_dialog(filedialog.askopenfilename,title='Select original '+name+' animation',
+                            filetypes=[('Blender project','*.blend')])
+                        if not path or not valid(): return
+                        existing[name]=path
+                if not resource_dialog(messagebox.askyesno,'Authorize six new animation copies',
+                    'Recreate and verify all six actions on the accepted neutral rig? '
+                    'Existing source clips remain unchanged. No avatar deployment.'):
+                    return
+                if not valid(): return
+                def build():
+                    unchanged()
+                    return appearance.rebuild_clips(exe,spec,paths,original,batch,existing,active)
+                def built(outputs):
+                    if valid(): show('Verified new animation projects:\n'+
+                        '\n'.join(n+': '+p for n,p in outputs.items())+
+                        '\nUse Build advanced desktop avatar with these six files to export the facial rig.')
+                work(build,built,'execute',daemon=False)
+            def cycle(batch,index,prior=None):
+                if not valid(): return
+                show('Appearance cycle '+str(index)+' / '+str(appearance.MAX_CYCLES)+
+                    '\n'+ '\n'.join(r['id']+': '+r['review']['sheet'] for r in batch['rows']))
+                def propose(analysis):
+                    if not valid(): return
+                    report(analysis)
+                    initial=analysis['plan'] if analysis else None
+                    plan=resource_dialog(character_refine_dialog,batch['old']['rig']['manifest']['parts'],
+                        initial=initial,advanced=True)
+                    if plan is None or not valid(): return
+                    details='\n'.join(k+' = '+str(v) for k,v in plan.items() if v!=1)
+                    if not resource_dialog(messagebox.askyesno,'Authorize exact appearance corrections',
+                        'Create a new verified neutral rig copy using only these factors?\n'+details+
+                        '\nRe-render all views using the same cameras. No original overwrite, '
+                        'downloads, uploads, or automatic deployment.'):
+                        return
+                    if not valid(): return
+                    def execute():
+                        unchanged()
+                        return appearance.apply(exe,batch['stamp'][0],spec,paths,views,batch,plan,active)
+                    def finished(result):
+                        if not valid(): return
+                        if result['status']!='awaiting_owner_review':
+                            show('Candidate retained, comparison incomplete: '+result['candidate']['path']+
+                                 ' | '+result['error'])
+                            return
+                        show('Verified candidate: '+result['candidate']['path']+
+                             '\n'+ '\n'.join(r['path'] for r in result['sheets']))
+                        for row in result['sheets']:
+                            if not valid(): return
+                            resource_dialog(character_review_preview,row['path'])
+                        def assessed(residual):
+                            if not valid(): return
+                            report(residual)
+                            more=index<appearance.MAX_CYCLES
+                            choice=resource_dialog(simpledialog.askinteger,'Appearance quality decision',
+                                '1. Accept this copy\n2. Reject this copy\n'+
+                                ('3. Continue with one further approved cycle\n' if more else '')+
+                                'Cancel = defer. No automatic likeness claim or activation.',
+                                minvalue=1,maxvalue=3 if more else 2)
+                            if not valid(): return
+                            decision={1:'accepted',2:'rejected',3:'continue',None:'deferred'}[choice]
+                            def save():
+                                unchanged()
+                                return appearance.finish(result,residual,decision,active,analysis)
+                            def saved(path):
+                                if not valid(): return
+                                show('Appearance review receipt: '+path)
+                                if decision=='continue': cycle(result['after'],index+1,residual)
+                                elif decision=='accepted': rebuild(result['after'])
+                            work(save,saved,'execute',daemon=False)
+                        analyze(result['after'],'post-edit',assessed)
+                    work(execute,finished,'execute',daemon=False)
+                if prior is not None: propose(prior)
+                else: analyze(batch,'baseline',propose)
+            cycle(original,1)
+        work(baseline,ready,'execute',daemon=False)
+    work(load,loaded)
 
 
 def character_animation_edit_dialog(revision,parent,initial=None):
@@ -5832,7 +6004,7 @@ def desktop_intent_task(intent):
             'blender_character_animation_edit':character_animation_edit_task,
             'blender_character_motion_review':character_motion_review_task,
             'blender_character_avatar':character_avatar_task,
-
+    
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
 
@@ -6145,6 +6317,13 @@ def send(event=None):
             character_refine_task()
         else:
             show('Use the geometry refinement workflow without an evidence attachment.')
+        return
+
+    if key in ('refine your appearance across references','refine appearance across references',
+               'autonomously refine your appearance','desktop task refine appearance across references'):
+        entry.delete(0,'end')
+        if image is None and not busy: character_appearance_task()
+        else: show('Use appearance review without an evidence attachment.')
         return
 
     if key in ('iterate your appearance','iterate character refinement','compare refinement',

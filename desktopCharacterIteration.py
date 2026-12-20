@@ -82,7 +82,7 @@ def proposal_factors(plan,before,old):
         raise ValueError('Too many model factors; use manual review')
     return {k:candidates.get(k,1.0) for k in FIELDS}
 
-def pair_sheet(before,after,out):
+def pair_sheet(before,after,out,fixed=False):
     from PIL import Image,ImageDraw
     sheet=Image.new('RGB',(1200,580),(30,34,41))
     draw=ImageDraw.Draw(sheet)
@@ -93,7 +93,7 @@ def pair_sheet(before,after,out):
             im.thumbnail((380,512),Image.Resampling.LANCZOS)
             sheet.paste(im,(10+i*400+(380-im.width)//2,38+(512-im.height)//2))
         draw.text((10+i*400,16),label,fill='white')
-    draw.text((12,560),'View: '+before['view']+' | Independent framing | Owner visual review required',fill='white')
+    draw.text((12,560),'View: '+before['view']+(' | Matched camera' if fixed else ' | Independent framing')+' | Owner visual review required',fill='white')
     with Path(out).open('xb') as f: sheet.save(f,format='PNG')
 
 def apply_iteration(exe,source,spec,refpath,prepared,before,plan,view,active):
