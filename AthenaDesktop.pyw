@@ -39,6 +39,10 @@ from desktopCharacter import (VIEWS as CHARACTER_VIEWS, FIELDS as CHARACTER_FIEL
     parse_analysis as character_analysis, report as character_report, character_store)
 from desktopMesh import (suggested_plan as mesh_suggest, plan_text as mesh_plan_text,
     parse_plan as mesh_parse, bind_references as mesh_bind, build_character as mesh_build)
+from desktopAvatar import (CLIP_NAMES as avatar_clips, prepare_avatar as avatar_prepare,
+    export_avatar as avatar_export,package_info as avatar_info,install_avatar as avatar_install,
+    avatar_root,deactivate_avatar as avatar_deactivate,active_avatar)
+from desktopCharacterRig import spec_hash as avatar_spec_hash
 from desktopCharacterRig import (prepare_rig as character_rig_prepare, rig_copy as character_rig_build)
 from desktopCharacterMotion import (CLIPS as motion_clips,clip_plan as motion_plan,
     prepare_motion as motion_prepare,motion_copy as motion_build)
@@ -359,7 +363,7 @@ def activate_visualizer(minimize=True):
             'It remains visible while Athena runs.'
         )
 
-        if not (
+        if active_avatar(avatar_root()) is None and not (
             path.parent / 'assets' / 'athena'
             / 'Athena_FullSystem.glb'
         ).is_file():
@@ -5599,6 +5603,152 @@ def character_motion_review_task():
 
 
 
+def character_avatar_task(mode='build'):
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Authenticate and activate Full System to manage the desktop avatar.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+
+    def valid(): return active() and full.get()
+
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+
+    def load():
+        owner=auth()
+        return owner,character_store(API,owner,device).load()
+
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+
+        def unchanged():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+
+        def restart():
+            if not valid(): return
+            hide_visualizer()
+            if activate_visualizer(False):
+                visual_state('appear','Desktop avatar updated')
+            else:
+                stop_control()
+
+        def approve_package(package):
+            if not valid(): return
+            if not spec or package['receipt']['spec_hash']!=avatar_spec_hash(spec):
+                show('Avatar does not match the current saved character specification.')
+                return
+            if not resource_dialog(messagebox.askyesno,'Activate local desktop avatar',
+                'Install the verified model and four animations in this Windows profile?\n'+package['folder']+
+                '\nThe visualizer will restart. Previous packages and the original icon are retained. '
+                'No cloud upload, system installation or administrator access.'):
+                return
+            if not valid(): return
+
+            def activate():
+                unchanged()
+                return avatar_install(package,avatar_root(),active)
+
+            def activated(path):
+                if not valid(): return
+                show('Verified local avatar activated: '+path)
+                restart()
+
+            work(activate,activated,'execute',daemon=False)
+
+        if mode=='restore':
+            if resource_dialog(messagebox.askyesno,'Restore original visualizer',
+                'Deactivate the local avatar and restart the original visualizer? '
+                'No exported package will be deleted.') and valid():
+
+                def restore():
+                    unchanged()
+                    avatar_deactivate(avatar_root(),active)
+
+                work(restore,lambda _:restart(),'execute',daemon=False)
+            return
+
+        if not spec:
+            show('Save your character references before building an avatar.')
+            return
+
+        if mode=='activate':
+            receipt=resource_dialog(filedialog.askopenfilename,title='Select verified Avatar.json',
+                filetypes=[('Avatar receipt','Avatar.json')])
+            if not receipt or not valid(): return
+            folder=Path(receipt).parent
+
+            def read_package():
+                unchanged()
+                return dict(folder=str(folder),receipt=avatar_info(folder))
+
+            work(read_package,approve_package)
+            return
+
+        exe=find_blender()
+        if not exe:
+            exe=resource_dialog(filedialog.askopenfilename,title='Select trusted installed Blender',
+                                filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+
+        sources={}
+        for name in avatar_clips:
+            source=resource_dialog(filedialog.askopenfilename,title='Select approved '+name+' animation project',
+                                    filetypes=[('Blender project','*.blend')])
+            if not source or not valid(): return
+            sources[name]=source
+
+        paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved character references',
+                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+
+        if not resource_dialog(messagebox.askyesno,'Authorize avatar inspection',
+            'Inspect four existing animations and confirm they use the exact same rig, geometry and reference specification? '
+            'A saved front reference is required. No original edits or uploads.'):
+            return
+        if not valid(): return
+
+        def prepare():
+            unchanged()
+            return avatar_prepare(exe,sources,spec,paths,active)
+
+        def prepared(data):
+            if not valid(): return
+            details='\n'.join(avatar_clips[n]+': '+str((r['revision']['frames'][-1]-1)/24)+'s'
+                               for n,(_,r) in data[0].items())
+            if not resource_dialog(messagebox.askyesno,'Export animated desktop avatar',
+                'Build a new standalone GLB with these verified actions?\n'+details+
+                '\nAlso render a transparent static fallback preview. Save a new package next to the idle project. '
+                'Original projects remain unchanged. Activation requires a separate approval.'):
+                return
+            if not valid(): return
+
+            def execute():
+                unchanged()
+                return avatar_export(exe,data,active)
+
+            def completed(package):
+                if not valid(): return
+                show('Verified avatar package: '+package['folder']+
+                     '\nFour exported actions: '+', '.join(package['receipt']['clips']))
+                approve_package(package)
+
+            work(execute,completed,'execute',daemon=False)
+
+        work(prepare,prepared,'execute',daemon=False)
+
+    work(load,loaded)
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -5665,6 +5815,7 @@ def desktop_intent_task(intent):
             'blender_character_iteration':character_iteration_task,
             'blender_character_animation_edit':character_animation_edit_task,
             'blender_character_motion_review':character_motion_review_task,
+            'blender_character_avatar':character_avatar_task,
 
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -6000,6 +6151,17 @@ def send(event=None):
             character_motion_review_task()
         else:
             show('Use the motion review workflow without an evidence attachment.')
+        return
+
+    avatar_actions={'build desktop avatar':'build',
+        'desktop task build desktop avatar':'build',
+        'activate desktop avatar':'activate','restore original visualizer':'restore'}
+    if key in avatar_actions:
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_avatar_task(avatar_actions[key])
+        else:
+            show('Use the desktop avatar task without an evidence attachment.')
         return
 
     character_actions={

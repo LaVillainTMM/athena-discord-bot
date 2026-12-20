@@ -38,12 +38,12 @@ def create(p):
         f.update()
     scene.frame_set(1)
 
-def inspect_clip(p):
+def inspect_clip(p,single_action=True):
     ad=rig.animation_data
     fail_if(not ad or not ad.action or len(ad.nla_tracks) or len(ad.drivers),
             'Missing action or unsupported animation layers')
     a=ad.action
-    fail_if(a.name!=p['action'] or not a.use_fake_user or len(bpy.data.actions)!=1 or
+    fail_if(a.name!=p['action'] or not a.use_fake_user or (single_action and len(bpy.data.actions)!=1) or
             scene.render.fps!=FPS or scene.render.fps_base!=1 or
             scene.frame_start!=1 or scene.frame_end!=p['frames'][-1],
             'Wrong animation timing or action')

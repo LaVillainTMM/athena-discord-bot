@@ -33,7 +33,8 @@ STEPS={
         ('blender_character_refine','Refine generated neutral rig geometry and verify affected joints'),
         ('blender_character_iteration','Run matched-view before/after refinement with optional AI suggestions'),
         ('blender_character_animation_edit','Edit and verify existing Athena animation timing and key-pose strengths'),
-        ('blender_character_motion_review','Review fixed-camera key poses and approve motion corrections')
+        ('blender_character_motion_review','Review fixed-camera key poses and approve motion corrections'),
+        ('blender_character_avatar','Export and activate verified animated desktop avatar')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -58,7 +59,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Whole-character generation to exact reference likeness, advanced deformation and motion-quality verification are not implemented yet.',
+    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Local four-action GLB export and approved desktop activation are supported. Whole-character generation to exact reference likeness, advanced deformation and motion-quality verification are not implemented yet.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
     'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',

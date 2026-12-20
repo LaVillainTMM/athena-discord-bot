@@ -9,6 +9,7 @@ import threading
 import time
 
 from pathlib import Path
+from desktopAvatar import active_avatar,avatar_root
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -173,6 +174,7 @@ canvas {
 
 <script>
 window.athenaState = (s,text,dir) => {
+    window.athenaPending = [s,text,dir];
     document.getElementById('message').textContent =
         'ATHENA - ' + (text || s);
 };
@@ -190,6 +192,7 @@ const msg = document.getElementById('message');
 const notice = document.getElementById('notice');
 
 let wanted = 'idle';
+let wantedDirection = 0;
 let mixer = null;
 let active = null;
 let clips = [];
@@ -208,17 +211,22 @@ const names = {
 };
 
 
+const alternates = {thinking:'Listen',observe:'Listen',execute:'Idle',appear:'Wave'};
+function selectClip(state,available) {
+    for (const name of [names[state],alternates[state],'Idle'].filter(Boolean)) {
+        const found = available.find(c => c.name.toLowerCase() === name.toLowerCase());
+        if (found) return found;
+    }
+    return null;
+}
+
 // ANIMATION STATE ENGINE
 
 function play() {
 
     if (!mixer) return;
 
-    const clip = clips.find(
-        c => c.name.toLowerCase() === names[wanted].toLowerCase()
-    ) || clips.find(
-        c => c.name.toLowerCase() === 'idle'
-    );
+    const clip = selectClip(wanted,clips);
 
     if (!clip) {
         notice.textContent = 'No matching animation clip';
@@ -230,7 +238,7 @@ function play() {
     if (next === active) return;
 
     const one = ['wave','appear'].includes(wanted)
-        && clip.name.toLowerCase() === names[wanted].toLowerCase();
+        && ['wave','appear'].includes(clip.name.toLowerCase());
 
     next.reset()
         .setEffectiveWeight(1)
@@ -257,18 +265,21 @@ window.athenaState = (s, text, dir) => {
     if (!Object.hasOwn(names, s)) return;
 
     wanted = s;
+    wantedDirection = Number.isFinite(dir) ? dir : 0;
 
     msg.textContent = text
         ? `ATHENA · ${text}`
         : `ATHENA · ${s}`;
 
     if (model) {
-        model.rotation.y = dir * .65;
+        model.rotation.y = wantedDirection * .65;
     }
 
     play();
 };
 
+
+if (window.athenaPending) window.athenaState(...window.athenaPending);
 
 // 3D LIGHTING AND MATERIALS
 
@@ -286,6 +297,11 @@ try {
     renderer.setSize(innerWidth, innerHeight);
 
     renderer.setClearColor(0, 0);
+    renderer.domElement.addEventListener('webglcontextlost', () => {
+        document.getElementById("presence").hidden = false;
+        notice.textContent = "Graphics unavailable - preview";
+        renderer.setAnimationLoop(null);
+    });
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -375,6 +391,7 @@ try {
             model = new THREE.Group();
 
             model.add(root);
+            model.rotation.y = wantedDirection * .65;
             document.getElementById("presence").hidden = true;
             scene.add(model);
 
@@ -460,6 +477,9 @@ def main():
         folder / "assets" / "athena"
         / "Athena_FullSystem.glb"
     )
+
+    managed = active_avatar(avatar_root())
+    if managed is not None: model = managed
 
     three = (
         Path(os.environ["LOCALAPPDATA"])
@@ -872,7 +892,7 @@ def main():
 
         fresh = icons is not None and now - sample_at <= 8
 
-        can_walk = desktop and fresh
+        can_walk = desktop and fresh and managed is None
 
         if not can_walk:
             target = None
