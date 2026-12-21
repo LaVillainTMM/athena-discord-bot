@@ -36,7 +36,8 @@ STEPS={
         ('blender_character_motion_review','Review fixed-camera key poses and approve motion corrections'),
         ('blender_character_avatar','Export and activate verified animated desktop avatar'),
         ('blender_character_detail','Construct and verify fitted character details in a new copy'),
-        ('blender_character_choreography','Compose verified animation clips with eased transitions and motion contact sheet')
+        ('blender_character_choreography','Compose verified animation clips with eased transitions and motion contact sheet'),
+        ('blender_production','Run resumable character production with appearance review, six clips and avatar export')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
@@ -68,7 +69,7 @@ STEPS={
 }
 
 LIMITS={
-    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Local four-action and six-action GLB export, an optional editable facial blend-shape rig, speech-session mouth movement, CPU-rendered body sprite fallback, and approved desktop activation are supported. Advanced facial morphs, multi-view matched-camera review, bounded detail refinement and verified template-revision recreation are supported. Construct Character Details adds approved skinned fitted jacket, collar, belt, forearm bands, boot trim, hair locks and earrings on a preserved neutral rig, followed by matched renders and the existing six-clip deployment workflow. Refine proportions on the pre-detail copy. Choreograph your animation combines verified matching clips into a separate editable Blender timeline with eased keys, fixed-camera contact sheet and motion diagnostics. Whole-character generation to exact likeness, arbitrary topology and physical cloth or hair simulation remain unimplemented. Use Refine appearance across references for the multi-view workflow, then Deploy prepared desktop avatar to resume the verified six-clip export. Restore previous desktop avatar can reactivate a verified prior package. Managed avatars adapt rendering under sustained low frame rate.',
+    'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Local four-action and six-action GLB export, an optional editable facial blend-shape rig, speech-session mouth movement, CPU-rendered body sprite fallback, and approved desktop activation are supported. Advanced facial morphs, multi-view matched-camera review, bounded detail refinement and verified template-revision recreation are supported. Construct Character Details adds approved skinned fitted jacket, collar, belt, forearm bands, boot trim, hair locks and earrings on a preserved neutral rig, followed by matched renders and the existing six-clip deployment workflow. Refine proportions on the pre-detail copy. Choreograph your animation combines verified matching clips into a separate editable Blender timeline with eased keys, fixed-camera contact sheet and motion diagnostics. Whole-character generation to exact likeness, arbitrary topology and physical cloth or hair simulation remain unimplemented. Use Refine appearance across references for the multi-view workflow, then Deploy prepared desktop avatar to resume the verified six-clip export. Restore previous desktop avatar can reactivate a verified prior package. Managed avatars adapt rendering under sustained low frame rate. Start character production connects approved compatible geometry, matched reference review, six verified clips and a separate avatar export in a resumable local workspace.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection and staging, bounded Frosty import, activation and deactivation through 1.0.6.3 UI Automation, with explicit approval and verified outcomes. Owner opens Install Mod dialog. Only fully exposed small lists, no automatic uninstall, no guaranteed game compatibility.',
     'player2':'Offline, permitted local use only. Configure local combat adds four calibrated states, owner-approved analog and button sequences, up to 90 seconds of local play and reviewed feedback. Controller mapping, actual gameplay and game compatibility still require owner verification.',
@@ -240,6 +241,13 @@ def interpret(text):
 
     return Intent('unsupported') if explicit else None
 
+
+def production_request(text):
+    intent=interpret(text)
+    if intent is None or intent.kind!='blender': return False
+    s=normalize(text)
+    return has(s,r'finish|complete') and (has(s,r'desktop animation') or
+        has(s,r'character') and has(s,r'animation|rig'))
 
 def options(intent):
     if not isinstance(intent,Intent) or intent.kind not in STEPS:

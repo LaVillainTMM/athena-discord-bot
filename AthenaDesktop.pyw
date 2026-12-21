@@ -61,6 +61,7 @@ from desktopCharacterReview import (VIEWS as review_views,prepare_review as revi
 from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
     prepare_refinement as refine_prepare,refine_copy as refine_build)
 import desktopAppearance as appearance
+import desktopProduction as production
 import desktopDeployment as deployment
 import desktopDetail as character_detail
 from desktopExperience import scope_key as deployment_scope
@@ -85,7 +86,7 @@ from desktopAccount import profile_call, enroll_device, FIELDS, PATTERN, history
 from desktopDmHistory import call as dm_history_call, format_page as format_dm_page
 from desktopRemember import (LoginStore, hardware_hash, grant as renewable_grant,
     remember as remember_login, restore as restore_login)
-from desktopIntent import (interpret as interpret_intent, preflight as intent_preflight,
+from desktopIntent import (production_request,interpret as interpret_intent, preflight as intent_preflight,
     report as intent_report, options as intent_options, select as intent_select)
 from desktopSchedule import (schedule_command, schedule_for, task_fields, due_time,
     ordered, due_reminders, reminder_key, task_line)
@@ -6473,6 +6474,211 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
+def character_production_task(resume=False):
+    if busy or approving or not full.get() or not oauth_token or not device_token:
+        show('Athena: Enter authenticated Full System before character production.')
+        return
+    if process is not None and process.poll() is None:
+        show('Another Blender operation is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return generation==epoch and session==oauth_token and device==device_token
+    def valid():
+        return active() and full.get()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if valid(): show(text)
+
+    def loaded(value):
+        if not valid(): return
+        owner,spec=value
+        if spec is None:
+            info('Athena: Save your approved character specification first using Character reference setup.')
+            return
+        if not any(r['view']=='front' for r in spec['references']):
+            info('Athena: A saved front reference is required for the avatar.')
+            return
+        scope=deployment_scope(API,owner,device)
+        exe=find_blender() or resource_dialog(filedialog.askopenfilename,
+            title='Select trusted installed Blender',filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid(): return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL original saved character references',
+            filetypes=[('PNG/JPEG reference','*.png *.jpg *.jpeg')])
+        if not paths or not valid(): return
+
+        def authorize():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+
+        def run_phase(folder,state,finish):
+            import queue
+            if not valid(): return
+            events=queue.Queue()
+            ended=threading.Event()
+            def pump():
+                if not valid(): return
+                while True:
+                    try: step=events.get_nowait()
+                    except queue.Empty: break
+                    show('Production: '+step+' | Checkpoint: '+str(folder))
+                    visual_state('execute',step.replace('_',' '))
+                if not ended.is_set(): root.after(300,pump)
+            def execute():
+                try:
+                    return production.run(folder,exe,spec,scope,paths,active,authorize,
+                        notify=events.put,finish=finish,expected=state)
+                finally: ended.set()
+            def completed(result):
+                if not valid(): return
+                info('Athena: Production '+result['status']+' | '+str(result['completed'])+'/'+
+                     str(result['total'])+' stages. Checkpoint: '+str(folder/production.CHECKPOINT))
+                if result['status']=='complete':
+                    info('Verified avatar receipt: '+result['avatar']+
+                        '\nActivate it separately with Activate desktop avatar. Current visualizer is unchanged.')
+                    for name,metrics in result.get('motion_diagnostics',{}).items():
+                        info(name+': '+str(metrics['duration_seconds'])+'s | maximum sampled Euler rate: '+
+                            str(metrics['max_euler_rate_deg_s'])+' deg/s. Not a physical or aesthetic score.')
+                    return
+                work(lambda:(authorize(),production.load(folder,spec,scope,active))[1],
+                    lambda latest: review_or_run(folder,latest))
+            info('Production workspace: '+str(folder)+
+                '\nUse Resume character production with Production.json if interrupted.')
+            work(execute,completed,'execute',daemon=False)
+            root.after(100,pump)
+
+        def review_or_run(folder,state):
+            if not valid(): return
+            summary=production.report(folder,state,spec)
+            if summary['status']=='complete':
+                info('Production already complete: '+summary['avatar']+
+                     '\nUse Activate desktop avatar for a separate activation approval.')
+                return
+            if summary['status']=='appearance_ready':
+                # Reuse the verified, exact comparison sheets, never infer likeness from hashes.
+                for sheet in summary['review']:
+                    if not valid(): return
+                    resource_dialog(character_review_preview,sheet)
+                if not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Approve appearance and animation batch',
+                    'Accept this geometry for SIX template animations and a separate desktop avatar export?\n'
+                    'Idle, greeting, attentive, speaking, walking, thinking. Every clip will be reopened and checked. '
+                    'The export also renders lightweight sprite frames; this can take a long time. '
+                    'The model is not guaranteed to match the references exactly. Choose No to keep the neutral rig '
+                    'and comparisons for further refinement. No existing avatar is activated automatically.\n'
+                    'Advanced face rig: '+str(state['plan']['advanced'])+
+                    '\nCompleted stages: '+str(summary['completed'])+'/'+str(summary['total'])+
+                    '\nWorkspace: '+str(folder)):
+                    info('Appearance review paused. Refine the neutral copy if needed, or resume this production later.')
+                    return
+                if valid(): run_phase(folder,state,True)
+            else:
+                if not resource_dialog(messagebox.askyesno,'Continue production through appearance review',
+                    'Run remaining local geometry, rig, selected details and reference comparisons?\n'
+                    'Workspace: '+str(folder)+'\nPlan: '+json.dumps(state['plan'],indent=2)+
+                    '\nOriginals are preserved. No cloud analysis, downloads or installation. Motion requires separate approval.'):
+                    return
+                if valid(): run_phase(folder,state,False)
+
+        if resume:
+            receipt=resource_dialog(filedialog.askopenfilename,title='Select Production.json checkpoint',
+                filetypes=[('Production checkpoint','Production.json')])
+            if not receipt or not valid(): return
+            if Path(receipt).name!=production.CHECKPOINT:
+                info('Select the exact Production.json checkpoint.'); return
+            folder=Path(receipt).parent.absolute()
+            def recover():
+                authorize()
+                mesh_bind(spec,paths,active)
+                return production.load(folder,spec,scope,active)
+            work(recover,lambda state:review_or_run(folder,state))
+            return
+
+        choice=resource_dialog(simpledialog.askinteger,'Choose production starting point',
+            '1. Build new stylized character from saved reference specification\n'
+            '2. Continue matching Athena-generated unrigged blockout\n'
+            '3. Continue matching Athena-generated neutral rig (no animation)\n\n'
+            'Existing unsupported legacy or arbitrary Blender models are not converted or overwritten.',
+            minvalue=1,maxvalue=3,initialvalue=3)
+        if choice is None or not valid(): return
+        mode=production.MODES[choice-1]
+        source=None
+        shape=None
+        if mode=='new':
+            shape=resource_dialog(mesh_plan_dialog,spec)
+            if shape is None or not valid(): return
+        else:
+            source=resource_dialog(filedialog.askopenfilename,title='Select trusted compatible '+mode+' project',
+                filetypes=[('Blender project','*.blend')])
+            if not source or not valid(): return
+
+        sides={}
+        for r in spec['references']:
+            if r['view']=='side':
+                side=resource_dialog(simpledialog.askinteger,'Match reference camera',
+                    r['id']+' side reference: 1 = left, 2 = right',minvalue=1,maxvalue=2)
+                if side is None or not valid(): return
+                sides[r['id']]=('left','right')[side-1]
+        if not resource_dialog(messagebox.askyesno,'Read-only preflight',
+            'Verify exact original references and inspect the selected compatible source, if any? '
+            'Background Blender runs with autoexec disabled. No file edits or uploads.'):
+            return
+        if not valid(): return
+
+        def preflight():
+            authorize(); mesh_bind(spec,paths,active); appearance.view_map(spec,paths,sides,active)
+            if mode=='new':
+                from desktopMesh import part_roles
+                return None,part_roles(shape)
+            try:
+                if mode=='blockout': return character_rig_prepare(exe,source,spec,active)
+                from desktopCharacterRefine import prepare_refinement
+                stamp,old=prepare_refinement(exe,source,spec,paths,active)
+                return stamp,old['rig']['manifest']
+            except (ValueError,RuntimeError,TimeoutError):
+                return None,None
+
+        def prepared(value):
+            if not valid(): return
+            stamp,manifest=value
+            if manifest is None:
+                info('Athena: Existing project could not be verified as the selected compatible source. '
+                     'No edits were made. Use the existing Inspect rig or Plan animation workflow on legacy files, '
+                     'or choose the correct packed-reference blockout or neutral rig.')
+                return
+            names=manifest if mode=='new' else manifest['parts']
+            details=None
+            if not set(names)&set(character_detail.PARTS) and resource_dialog(messagebox.askyesno,
+                'Optional fitted character details','Review and select supported fitted clothing, hair and accessories?'):
+                details=resource_dialog(character_detail_dialog,spec,names,character_detail.suggested(spec,names))
+                if details is None or not valid(): return
+            advanced=resource_dialog(messagebox.askyesnocancel,'Desktop facial rig',
+                'Include the advanced editable 50-binding facial rig in the six-clip export?\n'
+                'Yes: advanced facial rig and sprite fallback. No: six clips and sprite fallback without facial rig. Cancel: stop.')
+            if advanced is None or not valid(): return
+            plan=production.plan_for(spec,mode,shape,details,sides,advanced)
+            dest=resource_dialog(filedialog.askdirectory,title='Select parent folder for a separate production workspace')
+            if not dest or not valid(): return
+            if not resource_dialog(messagebox.askyesno,'Authorize production workspace',
+                'Create a unique workspace in '+dest+'?\n'+
+                'Source: '+str(source or 'new character')+'\nPlan: '+json.dumps(plan,indent=2)+
+                '\nNo existing Blender file is overwritten. Avatar activation is separate.'):
+                return
+            if not valid(): return
+            def create():
+                authorize()
+                folder=production.create(dest,exe,spec,scope,plan,source,active,source_stamp=stamp)
+                return folder,production.load(folder,spec,scope,active)
+            work(create,lambda value:review_or_run(*value),'execute',daemon=False)
+        work(preflight,prepared)
+
+    work(lambda:(lambda owner:(owner,character_store(API,owner,device).load()))(auth()),loaded)
+
+
 def desktop_intent_task(intent):
     if busy or approving or not full.get() or not oauth_token:
         return
@@ -6543,6 +6749,7 @@ def desktop_intent_task(intent):
             'blender_character_avatar':character_avatar_task,
             'blender_character_detail':lambda:character_appearance_task(detail_mode=True),
             'blender_character_choreography':character_choreography_task,
+            'blender_production':character_production_task,
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -6601,6 +6808,11 @@ def route_desktop_intent(text):
             '. Sign in and activate Full System, then repeat the request.'
         )
 
+        return True
+
+    if intent.kind=='blender' and production_request(text):
+        show('Athena: I understood your character production request. Let us prepare the reference-bound Blender workflow.')
+        owner_action('Prepare character production plan. No project edits until approval.',character_production_task)
         return True
 
     show('Athena: I understood your '+intent.kind+' request. Review the approval and choose the next workflow.')
@@ -6841,6 +7053,14 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in ('finish your desktop animation','start character production','resume character production'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_production_task(key=='resume character production')
+        else:
+            show('Use the production workflow when ready, without an evidence attachment.')
+        return
 
     if key in ('build character mesh','construct character mesh','create character blockout',
                'desktop task build character mesh'):
