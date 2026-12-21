@@ -1,4 +1,4 @@
-"""Private local-versus combat policy. No game hooks, network or driver installation."""
+"""Private local game policies. No game hooks, network or driver installation."""
 import copy,hashlib,json,os,re,subprocess,sys,tempfile,time
 from pathlib import Path
 from desktopExperience import scope_key,protect,unprotect,ExperienceStore
@@ -7,20 +7,49 @@ from desktopPlayer2 import Player2Error,check,target_path,next_slot
 from desktopTaskPolicy import safe_file
 
 STATES=('approach','attack','defend','halt')
+MODES=('versus','coop')
+
+def local_identity(mode,slot):
+    if mode not in MODES or type(slot) is not int or slot not in (2,3,4):
+        raise ValueError('Select versus or coop and XInput slot 2-4')
+    return mode,slot
+
+def local_states(names):
+    if (not isinstance(names,(list,tuple)) or not 2<=len(names)<=6
+        or any(not isinstance(s,str) or not re.fullmatch('[a-z][a-z0-9_]{0,23}',s)
+               or s=='halt' for s in names) or len(set(names))!=len(names)):
+        raise ValueError('Use 2-6 unique state names (letters/digits/underscore), excluding halt')
+    return tuple(names)+('halt',)
+
+def profile_states(p):
+    return local_states([s for s in p['states'] if s!='halt']) if p['version']==3 else STATES
+
 SIZE=(16,10); N=SIZE[0]*SIZE[1]*3
 LIMIT=65536; MAX_SECONDS=90; MAX_ACTIONS=48
 ZERO=(0,0,0,0,0,0,0)
 BUTTONS={'UP':1,'DOWN':2,'LEFT':4,'RIGHT':8,'LB':256,'RB':512,
          'A':4096,'B':8192,'X':16384,'Y':32768}
 STICKS={'LSLEFT':(-24000,0),'LSRIGHT':(24000,0),'LSUP':(0,24000),'LSDOWN':(0,-24000)}
-ALLOWED=set(BUTTONS)|set(STICKS)|{'LT','RT'}
+RSTICKS={'RS'+k[2:]:v for k,v in STICKS.items()}
+ALLOWED=set(BUTTONS)|set(STICKS)|set(RSTICKS)|{'LT','RT'}
 ENDINGS=('time_limit','action_limit','halt','unknown','policy_unavailable')
 
 def command(key):
     return {'configure local combat':'configure','configure player 2 combat':'configure',
             'play local match':'play','autonomous player 2':'play','join local match':'play',
             'join the game and play me as player 2':'play','join the game and play me as player two':'play',
-            'forget combat profile':'forget'}.get(key)
+            'forget combat profile':'forget',
+            'configure local multiplayer':'configure_versus','configure local versus':'configure_versus',
+            'configure local co op':'configure_coop','configure local coop':'configure_coop',
+            'play local multiplayer':'play_versus','play local versus':'play_versus',
+            'join local multiplayer':'play_versus','join local versus':'play_versus',
+            'play against me':'play_versus','join me in a local match':'play_versus',
+            'join local game':'play_choose','play as next available player':'play_choose',
+            'join as next available player':'play_choose','play with me':'play_choose',
+            'play local co op':'play_coop','play local coop':'play_coop',
+            'join local co op':'play_coop','join local coop':'play_coop',
+            'forget local versus profile':'forget_versus','forget local co op profile':'forget_coop',
+            'forget local coop profile':'forget_coop'}.get(key)
 
 def region(r):
     if (not isinstance(r,list) or len(r)!=4 or any(type(x) is not int for x in r)
@@ -41,7 +70,7 @@ def checked_actions(actions):
             keys=step['keys']; ms=step['ms']
             if (not isinstance(keys,list) or not 1<=len(keys)<=3 or
                 any(not isinstance(k,str) or k not in ALLOWED for k in keys) or len(set(keys))!=len(keys)
-                or len(set(keys)&set(STICKS))>1 or {'UP','DOWN'}<=set(keys) or {'LEFT','RIGHT'}<=set(keys)
+                or len(set(keys)&set(STICKS))>1 or len(set(keys)&set(RSTICKS))>1 or {'UP','DOWN'}<=set(keys) or {'LEFT','RIGHT'}<=set(keys)
                 or type(ms) is not int or not 80<=ms<=300):
                 raise ValueError('Invalid keys or duration (80-300 ms)')
     if len(actions)==2 and actions[0]==actions[1]: raise ValueError('Alternatives must differ')
@@ -65,7 +94,8 @@ def action_text(seq):
 def pad_state(step):
     keys=step['keys']; mask=sum(BUTTONS[k] for k in keys if k in BUTTONS)
     lx,ly=next((STICKS[k] for k in keys if k in STICKS),(0,0))
-    return (mask,lx,ly,0,0,255 if 'LT' in keys else 0,255 if 'RT' in keys else 0)
+    rx,ry=next((RSTICKS[k] for k in keys if k in RSTICKS),(0,0))
+    return (mask,lx,ly,rx,ry,255 if 'LT' in keys else 0,255 if 'RT' in keys else 0)
 
 def contrast(raw):
     return max(max(raw[i::3])-min(raw[i::3]) for i in range(3))
@@ -99,27 +129,33 @@ def checked_feature(f):
 def classify(frame,p,exclude=None):
     if frame is None: return None
     checked_feature(frame)
-    groups=p['states']; ref=groups['approach']['examples'][0]
+    states=profile_states(p); groups=p['states']; ref=groups[states[0]]['examples'][0]
     if not same_aspect(frame['size'],ref['size']): return None
     def best(field,labels):
         return min(score(frame[field],f[field])
                    for s in labels for i,f in enumerate(groups[s]['examples']) if exclude!=(s,i))
-    live=best('hud',STATES[:-1]); halt=best('hud',('halt',))
+    live=best('hud',states[:-1]); halt=best('hud',('halt',))
     if halt<=.10 and live-halt>=.025: return 'halt'
     if live>.10 or halt-live<.025: return None
-    ranked=sorted((best('cue',(s,)),s) for s in STATES)
+    ranked=sorted((best('cue',(s,)),s) for s in states)
     d,s=ranked[0]
     if d>.10 or ranked[1][0]-d<.025: return None
     return s
 
 def validate(p):
-    if not isinstance(p,dict) or set(p)!={'version','regions','states'} or type(p['version']) is not int or p['version']!=2:
+    if not isinstance(p,dict) or type(p.get('version')) is not int or p['version'] not in (2,3):
         raise ValueError('Invalid combat profile')
+    fields={'version','regions','states'}
+    if p['version']==3: fields|={'mode','slot'}
+    if set(p)!=fields: raise ValueError('Invalid combat profile fields')
+    if p['version']==3: local_identity(p['mode'],p['slot'])
     if not isinstance(p['regions'],dict) or set(p['regions'])!={'hud','cue'}: raise ValueError('Two regions required')
     for r in p['regions'].values(): region(r)
-    if not isinstance(p['states'],dict) or set(p['states'])!=set(STATES): raise ValueError('Four states required')
+    if not isinstance(p['states'],dict): raise ValueError('State map required')
+    states=profile_states(p)
+    if set(p['states'])!=set(states): raise ValueError('Missing or unexpected state')
     allrows=[]
-    for s in STATES:
+    for s in states:
         row=p['states'][s]
         if not isinstance(row,dict) or set(row)!={'examples','actions','ratings'}: raise ValueError('Invalid state')
         examples=row['examples']
@@ -134,15 +170,22 @@ def validate(p):
                 raise ValueError('Invalid ratings')
     if len({(f['hud'],f['cue']) for f in allrows})!=len(allrows): raise ValueError('Use distinct screenshots')
     if any(not same_aspect(f['size'],allrows[0]['size']) for f in allrows): raise ValueError('Aspect ratio mismatch')
-    for s in STATES:
+    for s in states:
         for i,f in enumerate(p['states'][s]['examples']):
             if classify(f,p,(s,i))!=s: raise ValueError('Calibration ambiguous for '+s+'; adjust regions or examples')
     return p
 
-def build_profile(paths,mappings,regions,active):
+def build_profile(paths,mappings,regions,active,identity=None):
     from PIL import Image
     result={'version':2,'regions':regions,'states':{}}
-    for s in STATES:
+    states=STATES
+    if identity is not None:
+        mode,slot=local_identity(*identity)
+        states=local_states([s for s in paths if s!='halt'])
+        result.update(version=3,mode=mode,slot=slot)
+    if set(paths)!=set(states) or set(mappings)!=set(states[:-1]):
+        raise ValueError('Calibration does not match states')
+    for s in states:
         check(active); examples=[]
         for path in paths[s]:
             check(active); p=safe_file(path,{'.png','.jpg','.jpeg'})
@@ -164,7 +207,7 @@ def choose(p,s):
 def feedback(p,reviews):
     result=copy.deepcopy(validate(p)); seen=set()
     for state,index,value in reviews:
-        if state not in STATES[:-1] or type(index) is not int or not 0<=index<len(p['states'][state]['actions']) or value not in ('good','bad') or (state,index) in seen:
+        if state not in profile_states(p)[:-1] or type(index) is not int or not 0<=index<len(p['states'][state]['actions']) or value not in ('good','bad') or (state,index) in seen:
             raise ValueError('Invalid reviewed action')
         seen.add((state,index)); r=result['states'][state]['ratings'][index]; j=int(value=='bad')
         r[j]=min(1000,r[j]+1)
@@ -172,11 +215,17 @@ def feedback(p,reviews):
 
 class CombatStore:
     safe_path=ExperienceStore.safe_path
-    def __init__(self,folder,scope,seal=protect,unseal=unprotect):
+    def __init__(self,folder,scope,seal=protect,unseal=unprotect,identity=None):
         if not re.fullmatch('[0-9a-f]{64}',scope): raise ValueError('Invalid scope')
         self.path=Path(folder)/('combat-profile-'+scope+'.dpapi')
         self.scope=('combat-profile:'+scope).encode()
         self.seal,self.unseal=seal,unseal
+        self.identity=local_identity(*identity) if identity is not None else None
+    def bound(self,p):
+        validate(p)
+        actual=(p['mode'],p['slot']) if p['version']==3 else None
+        if actual!=self.identity: raise ValueError('Profile belongs to another mode or controller slot')
+        return p
     def load(self):
         self.safe_path()
         if not self.path.exists(): return None
@@ -184,11 +233,11 @@ class CombatStore:
         if len(raw)>LIMIT: raise ValueError('Profile size limit')
         plain=self.unseal(raw,self.scope)
         if len(plain)>LIMIT: raise ValueError('Profile size limit')
-        return validate(json.loads(plain))
+        return self.bound(json.loads(plain))
     def save(self,p,expected,active):
         check(active)
         if self.load()!=expected: raise ValueError('Combat profile changed')
-        raw=self.seal(json.dumps(validate(p),separators=(',',':')).encode(),self.scope)
+        raw=self.seal(json.dumps(self.bound(p),separators=(',',':')).encode(),self.scope)
         if len(raw)>LIMIT: raise ValueError('Profile size limit')
         self.path.parent.mkdir(parents=True,exist_ok=True); self.safe_path()
         fd,name=tempfile.mkstemp(prefix='combat-',dir=self.path.parent)
@@ -200,9 +249,13 @@ class CombatStore:
     def forget(self,active):
         check(active); self.safe_path(); self.path.unlink(missing_ok=True)
 
-def combat_store(api,owner,device,game):
-    scope=hashlib.sha256((scope_key(api,owner,device)+'|'+target_path(game)).encode()).hexdigest()
-    return CombatStore(Path(os.environ['LOCALAPPDATA'])/'Athena',scope)
+def combat_store(api,owner,device,game,identity=None):
+    key=scope_key(api,owner,device)+'|'+target_path(game)
+    if identity is not None:
+        mode,slot=local_identity(*identity)
+        key+='|local-v3|'+mode+'|'+str(slot)
+    scope=hashlib.sha256(key.encode()).hexdigest()
+    return CombatStore(Path(os.environ['LOCALAPPDATA'])/'Athena',scope,identity=identity)
 
 def policy(p,target,guard,pulse,seconds,clock,sleep,capture=None):
     validate(p)
@@ -247,11 +300,12 @@ def verify_receipt(r,p):
         r['reason'] not in ENDINGS or type(r['observations']) is not int or not 0<=r['observations']<=1000
         or not isinstance(r['decisions'],list) or len(r['decisions'])>MAX_ACTIONS):
         raise Player2Error('Invalid combat receipt')
+    if p['version']==3 and r['slot']!=p['slot']: raise Player2Error('Wrong calibrated slot')
     pulses=1
     for row in r['decisions']:
         if not isinstance(row,dict) or set(row)!={'state','action'}: raise Player2Error('Invalid decision')
         s,i=row['state'],row['action']
-        if s not in STATES[:-1] or type(i) is not int or not 0<=i<len(p['states'][s]['actions']): raise Player2Error('Unapproved action')
+        if s not in profile_states(p)[:-1] or type(i) is not int or not 0<=i<len(p['states'][s]['actions']): raise Player2Error('Unapproved action')
         pulses+=len(p['states'][s]['actions'][i])
     if len(r['decisions'])*2>r['observations'] or type(r['verified_pulses']) is not int or r['verified_pulses']!=pulses:
         raise Player2Error('Wrong pulse count')
@@ -314,6 +368,8 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
         if foreground()!=target: raise Player2Error('Game focus or process identity changed')
     focus(); before=set(read())
     expected=next_slot(before)
+    if p['version']==3 and expected!=p['slot']:
+        raise Player2Error('Controller count changed; select calibration for next available slot')
     focus(); pad=make(); new=None
     try:
         pad.neutral(); until=clock()+5
@@ -364,7 +420,7 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
             if not pressed: released=True
             elif released: confirmed=True; break
             pause()
-        if not confirmed: raise Player2Error('Owner did not confirm Player 2 mapping and local arena')
+        if not confirmed: raise Player2Error('Owner did not confirm assigned player mapping and local arena')
         deadline=clock()+seconds
         result=policy(p,target,guard,pulse,seconds,clock,sleep,capture)
         result.update(status='completed',slot=new,verified_pulses=pulses)

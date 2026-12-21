@@ -142,12 +142,14 @@ class VirtualPad:
 
     def apply_state(self,state):
         mask,lx,ly,rx,ry,lt,rt=state
-        if rx or ry: raise Player2Error('Unapproved right-stick input')
+        if (rx,ry) not in ((0,0),(-24000,0),(24000,0),(0,24000),(0,-24000)):
+            raise Player2Error('Unapproved right-stick input')
         self.pad.reset()
         for bit in (1,2,4,8,0x100,0x200,0x1000,0x2000,0x4000,0x8000):
             if mask&bit:
                 self.pad.press_button(button=self.vg.XUSB_BUTTON(bit))
         self.pad.left_joystick(x_value=lx,y_value=ly)
+        if rx or ry: self.pad.right_joystick(x_value=rx,y_value=ry)
         self.pad.left_trigger(value=lt)
         self.pad.right_trigger(value=rt)
         self.pad.update()

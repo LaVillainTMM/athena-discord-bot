@@ -97,3 +97,25 @@ Athena is not a chatbot.
 She is a **system authority**.
 
 Structure first. Intelligence second.
+
+## Stage 2AH12 — Local multiplayer profiles
+
+With Athena Desktop authenticated and in Full System mode, select the running
+game's executable. Use **Configure local versus** or **Configure local co-op**.
+Select the expected XInput slot (2–4), name 2–6 visually identifiable states,
+choose two or three distinct client screenshots of each state and halt, and
+approve the exact input bindings. Use game HUD/cue regions specific to that
+player. For co-op, useful candidate labels include follow, assist, revive and
+avoid; they are examples, not automatically learned abilities.
+
+Use **Play local versus**, **Play local co-op**, or **Join local game**. Athena
+detects the next XInput slot and loads only the matching game/mode/slot profile.
+The game must support permitted offline local controller play. Confirm the
+calibration A pulse affects only Athena's player, then confirm the local arena
+with Ctrl+Alt+Shift+F9. Ctrl+Alt+Shift+F10 or exiting Full System stops the session.
+Existing combat and practice commands and profiles are retained. Profiles are
+private Windows DPAPI data keyed by authenticated owner, device, game, mode and
+slot. Only bounded, approved local inputs are sent; uncertain scenes stop the
+session and reviewed ratings influence future selection. No game memory access,
+network automation or driver installation. XInput slots do not guarantee
+in-game player numbers, and each game/mode/slot requires owner verification.

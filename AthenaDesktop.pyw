@@ -16,13 +16,13 @@ from desktopPerception import PerceptionSession
 from desktopSession import single_instance, restore_requested, discord_login, verify_owner, exit_requested
 from desktopTaskPolicy import project_inventory, animation_request, asset_query
 from desktopWorkflows import workflow_command, inspect_project, inspect_zip, game_report
-from desktopPlayer2 import player2_command, run_player2
+from desktopPlayer2 import player2_command, run_player2, next_slot, xinput_reader
 from desktopHandoff import (handoff_command, call as handoff_call, KINDS as HANDOFF_KINDS,
     PLANS as HANDOFF_PLANS, current_device as handoff_current_device, new_request as new_handoff_request,
     summary as handoff_summary, execute_claim as execute_handoff_claim)
 from desktopCombat import (STATES as combat_states,command as combat_command,parse_region as combat_region,
     parse_actions as combat_parse,action_text as combat_text,combat_store,
-    build_profile as combat_build,feedback as combat_feedback,run_combat)
+    build_profile as combat_build,feedback as combat_feedback,run_combat,local_states,profile_states)
 from desktopGameAI import (game_ai_command, game_store, parse_buttons as parse_game_buttons,
     build_profile as build_game_profile, reviewed as review_game_feedback)
 from desktopFrosty import (frosty_command, bridge as frosty_bridge,
@@ -4546,18 +4546,47 @@ def combat_task(action):
     game=resource_dialog(filedialog.askopenfilename,title='Select installed local game executable',
                          filetypes=[('Game executable','*.exe')])
     if not game or not valid(): return
+    action,_,mode=action.partition('_')
+    if mode=='choose':
+        value=resource_dialog(simpledialog.askstring,'Local game mode',
+            'Type versus or coop for the permitted offline game.',initialvalue='versus')
+        if value is None or not valid(): return
+        mode=value.strip().lower()
+        if mode not in ('versus','coop'): info('Choose versus or coop.'); return
+    identity=None; states=combat_states
+    if mode:
+        if action=='play':
+            try: slot=next_slot(xinput_reader()())
+            except Exception as e: info(str(e)); return
+        else:
+            slot=resource_dialog(simpledialog.askinteger,'Calibrated controller slot',
+                'XInput slot Athena will occupy (2, 3 or 4). Match the game HUD to that player.',
+                minvalue=2,maxvalue=4,initialvalue=2)
+        if slot is None or not valid(): return
+        identity=(mode,slot)
+    label=(mode+' / slot '+str(identity[1])) if identity else 'legacy combat'
+    def profile_store():
+        return combat_store(API,auth(),device,game,identity)
     if action=='forget':
-        if not resource_dialog(messagebox.askyesno,'Forget combat profile','Delete only the combat profile for '+game+'?'): return
+        if not resource_dialog(messagebox.askyesno,'Forget combat profile','Delete only the '+label+' profile for '+game+'?'): return
         def forget():
-            combat_store(API,auth(),device,game).forget(active)
+            profile_store().forget(active)
             return 'Combat profile deleted; legacy practice profile unchanged.'
         if valid(): work(forget,info)
         return
     if action=='configure':
         paths={}; mappings={}; regions={}
+        if identity:
+            examples='follow,assist,revive,avoid' if mode=='coop' else 'approach,attack,defend'
+            value=resource_dialog(simpledialog.askstring,'Game-specific tactical states',
+                'Enter 2-6 comma-separated recognizable visual states for slot '+str(slot)+
+                '. Use lowercase names and underscores. Halt is automatic.',initialvalue=examples)
+            if value is None or not valid(): return
+            try: states=local_states([v.strip().lower() for v in value.split(',')])
+            except ValueError as e: info(str(e)); return
         for name,prompt,default in (
             ('hud','Area showing the match-only HUD, not menus/results','0,0,100,22'),
-            ('cue','Area showing the combat situation','10,22,90,95')):
+            ('cue','Area showing the calibrated player and tactical situation','10,22,90,95')):
             value=resource_dialog(simpledialog.askstring,'Calibrate '+name,
                 prompt+'. Enter left,top,right,bottom as percentages of full game client.',initialvalue=default)
             if value is None or not valid(): return
@@ -4565,49 +4594,49 @@ def combat_task(action):
             except ValueError as e: info(str(e)); return
         labels={'approach':'distant opponent / approach opportunity','attack':'attack opportunity',
                 'defend':'defensive situation / opponent threat','halt':'menus, round end or no active match'}
-        for state in combat_states:
+        for state in states:
             examples=resource_dialog(filedialog.askopenfilenames,
-                title='Select 2-3 distinct game-client screenshots: '+labels[state],
+                title='Select 2-3 distinct game-client screenshots: '+(state if identity and state!='halt' else labels[state]),
                 filetypes=[('Screenshot','*.png *.jpg *.jpeg')])
             if not examples or not valid(): return
             if not 2<=len(examples)<=3: info('Select 2-3 screenshots for '+state); return
             paths[state]=list(examples)
             if state=='halt': continue
             value=resource_dialog(simpledialog.askstring,'Approved '+state+' sequences',
-                'Use your actual bindings for Athena’s assigned game slot. A/B/X/Y/LB/RB/LT/RT/UP/DOWN/LEFT/RIGHT/LSUP/LSDOWN/LSLEFT/LSRIGHT. '
+                'Use actual bindings for Athena’s assigned slot. A/B/X/Y/LB/RB/LT/RT/UP/DOWN/LEFT/RIGHT/LSUP/LSDOWN/LSLEFT/LSRIGHT/RSUP/RSDOWN/RSLEFT/RSRIGHT. '
                 'Syntax X@160, A+RB@120; B@100. + = simultaneous, comma = next step (max 3), '
                 'semicolon = alternative (max 2). Durations 80-300 ms. Syntax example only.')
             if not value or not valid(): return
             try: mappings[state]=combat_parse(value)
             except ValueError as e: info(str(e)); return
-        settings='\n'.join(s+': '+' OR '.join(combat_text(a) for a in mappings[s]) for s in combat_states[:-1])
+        settings='\n'.join(s+': '+' OR '.join(combat_text(a) for a in mappings[s]) for s in states[:-1])
         if not resource_dialog(messagebox.askyesno,'Approve private combat calibration',
-            'Create/replace only the combat profile for '+game+'?\n'+settings+
+            'Create/replace only the '+label+' profile for '+game+'?\n'+settings+
             '\nHUD/cue regions: '+str(regions)+'\nHalt never sends input. '
             'Every example must pass a held-out classification check. '
             'Only reduced visual features, bindings and ratings are saved in owner/device-scoped Windows encrypted storage. '
             'No screenshot upload, installation or game modification.'): return
         if not valid(): return
         def configure():
-            store=combat_store(API,auth(),device,game); old=store.load()
-            p=combat_build(paths,mappings,regions,active)
+            store=profile_store(); old=store.load()
+            p=combat_build(paths,mappings,regions,active,identity)
             store.save(p,old,active)
-            return 'Combat calibration passed. Say Athena, play local match.'
+            return 'Calibration passed. Say Athena, '+('play local '+('co op' if mode=='coop' else 'versus') if identity else 'play local match')+'.'
         work(configure,info)
         return
     def load():
-        return combat_store(API,auth(),device,game).load()
+        return profile_store().load()
     def prepared(p):
         if not valid(): return
         if p is None:
-            info('No local combat profile. Say Athena, configure local combat first.'); return
+            info('No '+label+' profile. Say Athena, configure '+('local co op' if mode=='coop' else 'local versus' if identity else 'local combat')+' first.'); return
         seconds=resource_dialog(simpledialog.askinteger,'Local match duration',
             'Maximum seconds after controller confirmation (15-90):',minvalue=15,maxvalue=90,initialvalue=60)
         if seconds is None or not valid(): return
         mappings='\n'.join(s+': '+' OR '.join(combat_text(a) for a in p['states'][s]['actions'])
-                           for s in combat_states[:-1])
-        if not resource_dialog(messagebox.askyesno,'Authorize independent local Player 2',
-            'Target: '+game+'\n'+mappings+'\n\nUse ONLY permitted, offline, local versus/training. '
+                           for s in profile_states(p)[:-1])
+        if not resource_dialog(messagebox.askyesno,'Authorize local gameplay',
+            'Target: '+game+' | '+label+'\n'+mappings+'\n\nUse ONLY permitted, offline, local '+('co-op' if mode=='coop' else 'versus/training')+'. '
             'One to three existing XInput controllers in contiguous slots; existing virtual adapter only. '
             'Keep the game visible on the primary display without private overlays. '
             'Switch to the game; Athena sends one A calibration pulse. Check that it affects ONLY the next available game player (not any human). '
@@ -4617,7 +4646,7 @@ def combat_task(action):
             'No online play, installs, uploads or modifications. Confirm the exact scope?'): return
         if not valid(): return
         def execute():
-            if combat_store(API,auth(),device,game).load()!=p: raise ValueError('Combat profile changed')
+            if profile_store().load()!=p: raise ValueError('Combat profile changed')
             return run_combat(game,active,p,seconds)
         def completed(r):
             if not valid(): return
@@ -4630,7 +4659,7 @@ def combat_task(action):
                               for (s,i),n in counts.items())
             show('Local session ended: '+r['reason']+' | decisions '+str(len(r['decisions']))+
                  ' | verified controller states '+str(r['verified_pulses'])+
-                 ' | observations '+str(r['observations'])+' | virtual slot released.\n'+summary)
+                 ' | observations '+str(r['observations'])+' | controlled XInput slot '+str(r['slot'])+' released.\n'+summary)
             if not counts: info('No confident combat decisions; recalibrate if needed.'); return
             reviews=[]
             for (s,i),n in counts.items():
@@ -4642,7 +4671,7 @@ def combat_task(action):
             if reviews and valid() and resource_dialog(messagebox.askyesno,'Save reviewed combat feedback',
                 'Retain only these approved action ratings privately for future sessions?'):
                 def retain():
-                    store=combat_store(API,auth(),device,game)
+                    store=profile_store()
                     store.save(combat_feedback(p,reviews),p,active)
                     return 'Reviewed combat feedback saved.'
                 if valid(): work(retain,info)
@@ -6768,6 +6797,10 @@ def desktop_intent_task(intent):
             'game_adaptive':lambda:game_ai_task('play'),
             'game_combat_configure':lambda:combat_task('configure'),
             'game_combat_play':lambda:combat_task('play'),
+            'game_local_versus_configure':lambda:combat_task('configure_versus'),
+            'game_local_versus_play':lambda:combat_task('play_versus'),
+            'game_local_coop_configure':lambda:combat_task('configure_coop'),
+            'game_local_coop_play':lambda:combat_task('play_coop'),
 
             'window_inspect':lambda:window_task('inspect'),
 
@@ -6796,7 +6829,7 @@ def route_desktop_intent(text):
         show(
             'Desktop task not executed. Specify one supported goal: '
             'Blender project, application diagnosis, ZIP mod staging, '
-            'local Player 2, window inspection, or named application launch. '
+            'local multiplayer, window inspection, or named application launch. '
             'No system changes requested.'
         )
 
