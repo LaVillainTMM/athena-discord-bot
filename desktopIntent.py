@@ -50,7 +50,9 @@ STEPS={
         ('game_inventory','Check installed game and controllers'),
         ('game_calibrate','Run approved local Player 2 calibration and drill'),
         ('game_configure','Configure two visual states and button mappings'),
-        ('game_adaptive','Run bounded adaptive Player 2 practice')
+        ('game_adaptive','Run bounded adaptive Player 2 practice'),
+        ('game_combat_configure','Calibrate multi-example local combat and controller sequences'),
+        ('game_combat_play','Run approved independent local-versus Player 2 session')
     ),
     'window':(
         ('window_inspect','Inspect selected foreground application controls'),
@@ -64,7 +66,7 @@ LIMITS={
     'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Local four-action and six-action GLB export, an optional editable facial blend-shape rig, speech-session mouth movement, CPU-rendered body sprite fallback, and approved desktop activation are supported. Advanced facial morphs, multi-view matched-camera review, bounded detail refinement and verified template-revision recreation are supported. Construct Character Details adds approved skinned fitted jacket, collar, belt, forearm bands, boot trim, hair locks and earrings on a preserved neutral rig, followed by matched renders and the existing six-clip deployment workflow. Refine proportions on the pre-detail copy. Choreograph your animation combines verified matching clips into a separate editable Blender timeline with eased keys, fixed-camera contact sheet and motion diagnostics. Whole-character generation to exact likeness, arbitrary topology and physical cloth or hair simulation remain unimplemented. Use Refine appearance across references for the multi-view workflow, then Deploy prepared desktop avatar to resume the verified six-clip export. Restore previous desktop avatar can reactivate a verified prior package. Managed avatars adapt rendering under sustained low frame rate.',
     'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
     'mods':'ZIP inspection/staging only; Frosty import, activation and game-specific deployment are not implemented.',
-    'player2':'Offline, permitted local use only. Controller mapping, actual gameplay and game compatibility require verification.',
+    'player2':'Offline, permitted local use only. Configure local combat adds four calibrated states, owner-approved analog and button sequences, up to 90 seconds of local play and reviewed feedback. Controller mapping, actual gameplay and game compatibility still require owner verification.',
     'window':'Read-only control inspection; not general arbitrary clicking.',
     'launch':'Launching is not proof of readiness; separate exact-target confirmation required.'
 }

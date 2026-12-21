@@ -87,7 +87,7 @@ def foreground_target():
         k.CloseHandle(h)
 
 
-def xinput_reader():
+def xinput_reader(detailed=False):
     if sys.platform!='win32':
         raise Player2Error('Windows XInput required')
     import ctypes as c
@@ -108,7 +108,8 @@ def xinput_reader():
             state=State()
             code=get(i,c.byref(state))
             if code==0:
-                result[i+1]=state.pad.buttons
+                result[i+1]=(state.pad.buttons,state.pad.lx,state.pad.ly,
+                             state.pad.rx,state.pad.ry,state.pad.lt,state.pad.rt) if detailed else state.pad.buttons
             elif code!=1167:
                 raise Player2Error('XInput state unavailable')
         return result
@@ -137,6 +138,18 @@ class VirtualPad:
     def press(self,button):
         self.pad.reset()
         self.pad.press_button(button=self.vg.XUSB_BUTTON(BUTTONS[button]))
+        self.pad.update()
+
+    def apply_state(self,state):
+        mask,lx,ly,rx,ry,lt,rt=state
+        if rx or ry: raise Player2Error('Unapproved right-stick input')
+        self.pad.reset()
+        for bit in (1,2,4,8,0x100,0x200,0x1000,0x2000,0x4000,0x8000):
+            if mask&bit:
+                self.pad.press_button(button=self.vg.XUSB_BUTTON(bit))
+        self.pad.left_joystick(x_value=lx,y_value=ly)
+        self.pad.left_trigger(value=lt)
+        self.pad.right_trigger(value=rt)
         self.pad.update()
 
     def neutral(self):

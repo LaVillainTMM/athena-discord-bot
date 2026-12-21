@@ -206,7 +206,7 @@ def prepare_capture():
     ctypes.windll.user32.SetProcessDPIAware()
 
 
-def capture_client(target):
+def capture_client(target,extract=feature):
     import ctypes as c
     from ctypes import wintypes as w
     from PIL import ImageGrab
@@ -232,7 +232,7 @@ def capture_client(target):
         if image.size!=(width,height):
             raise Player2Error('Capture size mismatch')
         try:
-            return feature(image)
+            return extract(image)
         except ValueError:
             return None
     finally:
