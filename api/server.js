@@ -15,6 +15,8 @@ import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.j
 import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { registerTaskHandoff } from "./taskHandoff.js";
+import {registerSharedSpeech} from "./sharedSpeech.js";
+import {renderAssistantSpeech} from "../audioMessage.js";
 import { registerDirectDmHistory } from "./directDmHistory.js";
 import { registerDeviceSessions } from "./rememberedDevice.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -1030,6 +1032,7 @@ export function startAthenaAPI() {
   app.disable("x-powered-by");
   const clientAuth=registerClientRoutes(app);
   registerTaskHandoff(app,clientAuth,express.json,firestore);
+  registerSharedSpeech(app,clientAuth,express.json,renderAssistantSpeech);
   registerDirectDmHistory(app,clientAuth,express.json,arguments[0]);
   registerDeviceSessions(app,clientAuth,express.json,firestore);
 

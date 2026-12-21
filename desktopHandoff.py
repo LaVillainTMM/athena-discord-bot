@@ -6,6 +6,7 @@ from desktopWorkflows import controller_slots
 
 KINDS={
     'application_readiness':'Check installed application',
+    'application_launch':'Launch exact installed application',
     'controller_readiness':'Inspect connected controllers',
     'blender_plan':'Prepare Blender workflow',
     'repair_plan':'Prepare application repair',
@@ -45,7 +46,7 @@ def task_row(row):
         row.get('status') not in STATES):
         raise ValueError('Invalid task row')
     name=row.get('app')
-    if row['kind']=='application_readiness':
+    if row['kind'] in ('application_readiness','application_launch'):
         if not isinstance(name,str) or not name.isprintable() or not 1<=len(name)<=100:
             raise ValueError('Invalid application label')
     elif name is not None:
@@ -84,7 +85,7 @@ def call(api,request,oauth,body):
 def new_request(target,kind,app):
     if not ident(target) or kind not in KINDS:
         raise ValueError('Invalid task target or kind')
-    if kind=='application_readiness':
+    if kind in ('application_readiness','application_launch'):
         if not isinstance(app,str) or not app.strip() or len(app)>100 or not app.isprintable():
             raise ValueError('Invalid application label')
         app=app.strip()
@@ -104,7 +105,7 @@ def summary(row):
     outcome=row.get('outcome')
     if isinstance(outcome,dict):
         status=outcome.get('status')
-        if status in ('found','not_verified','handoff_ready','failed'):
+        if status in ('found','not_verified','handoff_ready','failed','launch_requested'):
             text+=' | '+status
         elif status=='observed':
             count=outcome.get('count')
@@ -127,7 +128,7 @@ def readiness(row,discovery,active,slots=controller_slots):
     return outcome
 
 
-def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller_slots):
+def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller_slots,launch=None):
     check(active)
     if current_device(device)!=row['target'] or row['status']!='queued':
         raise PermissionError('Task not addressed to this device')
@@ -137,7 +138,18 @@ def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller
     if any(claimed[k]!=row[k] for k in ('id','target','kind','app')):
         raise ValueError('Claimed task changed')
     try:
-        outcome=readiness(claimed,discovery,active,slots)
+        if claimed['kind']=='application_launch':
+            if launch is None:
+                raise PermissionError('Launch not authorized')
+            result=discovery(claimed['app'])
+            check(active)
+            if result[0] in ('exe','steam','app'):
+                launch(result)
+                outcome={'status':'launch_requested'}
+            else:
+                outcome={'status':'not_verified'}
+        else:
+            outcome=readiness(claimed,discovery,active,slots)
     except PermissionError:
         raise
     except Exception:

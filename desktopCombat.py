@@ -3,7 +3,7 @@ import copy,hashlib,json,os,re,subprocess,sys,tempfile,time
 from pathlib import Path
 from desktopExperience import scope_key,protect,unprotect,ExperienceStore
 from desktopGameAI import capture_client,same_aspect
-from desktopPlayer2 import Player2Error,check,target_path
+from desktopPlayer2 import Player2Error,check,target_path,next_slot
 from desktopTaskPolicy import safe_file
 
 STATES=('approach','attack','defend','halt')
@@ -313,7 +313,7 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
         allowed()
         if foreground()!=target: raise Player2Error('Game focus or process identity changed')
     focus(); before=set(read())
-    if len(before)!=1: raise Player2Error('Connect exactly one existing Player 1 XInput controller')
+    expected=next_slot(before)
     focus(); pad=make(); new=None
     try:
         pad.neutral(); until=clock()+5
@@ -322,6 +322,7 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
             if not before<=keys or len(keys-before)>1: raise Player2Error('Controller topology changed')
             if len(keys-before)==1:
                 new=next(iter(keys-before))
+                if new!=expected: raise Player2Error('Virtual controller is not in the next available slot')
                 if states[new]!=ZERO: raise Player2Error('New controller is not neutral')
                 break
             pause()

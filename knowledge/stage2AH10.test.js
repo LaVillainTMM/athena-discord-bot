@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deviceCommand,matchDevice,handleDeviceDM} from '../api/deviceCommands.js';
+import {parse,transition} from '../api/taskHandoff.js';
+import {speechText,registerSharedSpeech} from '../api/sharedSpeech.js';
+const target='a'.repeat(24), owner='1'.repeat(18), nonce='c'.repeat(64);
+const env={ATHENA_DESKTOP_OWNER_ID:owner,ATHENA_TASK_HANDOFF_ENABLED:'true',ATHENA_DEVICE_REGISTRY:'true',ATHENA_TASK_HANDOFF_KEY:'f'.repeat(64)};
+test('DM commands use exact app and registered target',()=>{
+  assert.deepEqual(deviceCommand('Athena Start Dragon Ball Legends on my phone'),{action:'launch',app:'Dragon Ball Legends',label:'my phone'});
+  assert.ok(matchDevice([{id:target,label:'PC'}],'my phone').error);
+  assert.ok(matchDevice([{id:target,label:'PC'},{id:'b'.repeat(24),label:'PC'}],'PC').error);
+  assert.equal(matchDevice([{id:target,label:'Athena-PC'}],'Athena-PC').target,target);
+  assert.equal(deviceCommand('Athena start cmd.exe & whoami; on my desktop').action,'invalid');
+});
+test('owner-bound launch creation is deduplicated',async()=>{
+  const calls=[];
+  const task=async(db,a,b)=>{calls.push([a,b]);return b.action==='devices'?{devices:[{id:target,label:'PC'}]}:{task:{id:b.requestId,status:'queued'}};};
+  const cmd=deviceCommand('Athena open Blender on my desktop');
+  const run=user=>handleDeviceDM({},user,'123',cmd,async()=> 'identity',env,task);
+  assert.match(await run('2'.repeat(18)),/not authorized/);
+  assert.equal(calls.length,0);
+  assert.match(await run(owner),/queued/);
+  await run(owner);
+  assert.equal(calls[1][0].owner,owner);
+  assert.equal(calls[1][1].target,target);
+  assert.equal(calls[1][1].requestId,calls[3][1].requestId);
+});
+test('launch leases are target-specific and expire in ten minutes',()=>{
+  const b=parse({action:'create',requestId:'b'.repeat(24),target,kind:'application_launch',app:'Blender',consent:true});
+  const queued=transition([],b,null,1000,nonce);
+  assert.equal(queued.result.task.expiresAt,601000);
+  assert.throws(()=>transition(queued.rows,{action:'claim',id:b.requestId},'d'.repeat(24),2000,nonce));
+  const c=transition(queued.rows,{action:'claim',id:b.requestId},target,2000,nonce);
+  assert.throws(()=>transition(c.rows,{action:'finish',id:b.requestId,claim:nonce,outcome:{status:'opened'}},target,3000,nonce));
+  const f=transition(c.rows,{action:'finish',id:b.requestId,claim:nonce,outcome:{status:'launch_requested'}},target,3000,nonce);
+  assert.equal(f.result.task.status,'completed');
+});
+test('speech payload bounded and registered scope enforced',async()=>{
+  assert.equal(speechText({text:' hello '}),'hello');
+  assert.equal(speechText({text:'x'.repeat(601)}),null);
+  let route,rendered=0;
+  registerSharedSpeech({post:(path,auth,json,handler)=>{route=handler;}},null,()=>null,async()=>{rendered++;return {voice:'test'};});
+  const res={code:0,set(){},sendStatus(s){this.code=s;},json(v){this.v=v;}};
+  await route({body:{text:'Hello'},athenaClient:{owner,device:{scopes:[]}}},res);
+  assert.equal(res.code,403);
+  await route({body:{text:'Hello'},athenaClient:{owner,device:{scopes:['owner_chat']}}},res);
+  assert.equal(rendered,1);
+  assert.equal(res.v.voice,'test');
+  await route({body:{text:'Hello'},athenaClient:{owner,device:{scopes:['owner_chat']}}},res);
+  assert.equal(res.code,429);
+});

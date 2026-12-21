@@ -4,7 +4,7 @@ import {deviceView} from './desktopProfilePolicy.js';
 
 export const TASKS='athena_device_task_handoffs';
 export const KINDS=['application_readiness','controller_readiness','blender_plan',
-  'repair_plan','mods_plan','player2_plan','adaptive_gameplay'];
+  'repair_plan','mods_plan','player2_plan','adaptive_gameplay','application_launch'];
 const ID=/^[a-f0-9]{24}$/;
 const KEY=/^[a-f0-9]{64}$/;
 const DAY=86400000;
@@ -28,7 +28,7 @@ export function parse(body){
   if(exact(b,['action'])&&['devices','list'].includes(b.action)) return b;
   if(exact(b,['action','requestId','target','kind','app','consent'])&&b.action==='create'&&
       id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.consent===true&&
-      (b.kind==='application_readiness'?appName(b.app):b.app===null)) return b;
+      (['application_readiness','application_launch'].includes(b.kind)?appName(b.app):b.app===null)) return b;
   if(exact(b,['action','id','consent'])&&b.action==='cancel'&&id(b.id)&&b.consent===true) return b;
   if(exact(b,['action','id','deviceToken','consent'])&&['claim','decline'].includes(b.action)&&
       id(b.id)&&parseDeviceToken(b.deviceToken)&&b.consent===true) return b;
@@ -72,6 +72,7 @@ function outcome(kind,o){
   if(exact(o,['status'])&&o.status==='failed') return o;
   if(kind==='application_readiness'&&exact(o,['status'])&&
       ['found','not_verified'].includes(o.status)) return o;
+  if(kind==='application_launch'&&exact(o,['status'])&&['launch_requested','not_verified'].includes(o.status)) return o;
   if(kind==='controller_readiness'&&exact(o,['status','count'])&&o.status==='observed'&&
       (o.count===null||Number.isInteger(o.count)&&o.count>=0&&o.count<=4)) return o;
   if(kind.endsWith('_plan')||kind==='adaptive_gameplay'){
@@ -109,7 +110,7 @@ export function transition(previous,b,device,now,nonce){
     }
     if(rows.length>=MAX) reject(409);
     const r={id:b.requestId,target:b.target,kind:b.kind,app:b.app,status:'queued',
-      createdAt:now,updatedAt:now,expiresAt:now+DAY};
+      createdAt:now,updatedAt:now,expiresAt:now+(b.kind==='application_launch'?600000:DAY)};
     rows.push(r);
     return {rows,result:{task:view(r)},write:true};
   }

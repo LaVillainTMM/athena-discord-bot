@@ -1,4 +1,5 @@
 import base64
+from desktopRuntime import launch_discovered, remote_launch_enabled
 import hashlib
 import json
 import os
@@ -629,8 +630,9 @@ def visual_local_command(text):
 
 def stop_control():
 
-    global epoch,last_task,task_reminder_state
+    global epoch,last_task,task_reminder_state,remote_launch
 
+    remote_launch=False
     epoch += 1
     last_task=None
     task_reminder_state=None
@@ -661,6 +663,13 @@ def emergency_control_tick():
             0x11, 0x12, 0x10, 0x79
         )):
             stop_control()
+
+        if all(pressed(key) & 0x8000 for key in (
+            0x11, 0x12, 0x10, 0x77
+        )) and full.get() and not approving:
+            root.deiconify()
+            root.lift()
+            entry.focus_set()
 
     root.after(80, emergency_control_tick)
 
@@ -914,6 +923,8 @@ def mode():
             'Voice is not identity verification. Each local operation needs approval. '
             'No installation or administrative authority is granted. '
             'Say Athena, Exit the System or reopen Athena. '
+            'Open the command console with Ctrl+Alt+Shift+F8. '
+            'Spoken replies use the configured Discord speech provider; reply text is sent to that service. '
             'Emergency: Ctrl+Alt+Shift+F10.'
         ):
             return
@@ -936,6 +947,7 @@ def mode():
         root.title('Athena AI - FULL SYSTEM ACTIVE')
 
         root.withdraw() if sys.platform == 'win32' else root.iconify()
+        show('Athena: Full System active. Say Athena followed by your instruction.')
 
     work(
         lambda: verify_owner(API,request,device_token,oauth_token),
@@ -959,7 +971,7 @@ def owner_action(text,action):
     voice_cancel()
 
     try:
-        allowed=messagebox.askyesno(
+        allowed=resource_dialog(messagebox.askyesno,
             'Authorize local task',
             'Execute this requested local operation?\n\n'+text[:500]+
             '\n\nNo downloads, installs or administrative changes are authorized.'
@@ -1405,7 +1417,7 @@ def start_application(result):
     generation = epoch
 
     if kind != 'error':
-        if not messagebox.askyesno(
+        if not resource_dialog(messagebox.askyesno,
             'Confirm application',
             'Launch '+str(name)+'?\nTarget: '+str(value)+
             '\nNo elevation or installer execution is authorized.'
@@ -1422,35 +1434,7 @@ def start_application(result):
             show('Athena: ' + name)
             return
 
-        if kind == 'steam':
-
-            if not value.isdecimal():
-
-                return
-
-            os.startfile(
-                'steam://rungameid/' + value
-            )
-
-        elif kind == 'exe':
-
-            subprocess.Popen([value])
-
-        elif kind == 'app':
-
-            subprocess.Popen([
-
-                str(
-                    Path(os.environ['SystemRoot'])
-                    / 'explorer.exe'
-                ),
-
-                'shell:AppsFolder\\' + value
-            ])
-
-        else:
-
-            return
+        launch_discovered(result)
 
         show(
             'Athena: Launch requested for ' + name
@@ -2253,15 +2237,22 @@ def edit_animation(project=None, stamp=None):
 def resource_dialog(fn,*args,**kwargs):
 
     global approving
-
+    previous=approving
+    hidden=full.get() and root.state() in ('withdrawn','iconic')
     approving=True
     voice_cancel()
 
     try:
+        if hidden:
+            root.deiconify()
+            root.lift()
+            root.update_idletasks()
         return fn(*args,parent=root,**kwargs)
 
     finally:
-        approving=False
+        approving=previous
+        if hidden and full.get():
+            root.withdraw() if sys.platform=='win32' else root.iconify()
 
 
 def account_task(action):
@@ -4355,12 +4346,12 @@ def player2_task():
     if not resource_dialog(messagebox.askyesno,'Authorize local Player 2 practice',
         'Target: '+game+
         '\n\nOnly an offline, local multiplayer/training session is permitted.'
-        '\nConnect exactly one existing XInput controller for yourself.'
+        '\nConnect one to three existing XInput controllers in slots 1 through N.'
         '\nAthena will use an already-installed virtual controller adapter only.'
         '\nNo downloads, installs or admin changes.'
         '\n\nAfter approving, switch to the game and keep it foreground.'
         '\nAthena sends one A pulse for controller mapping.'
-        '\nVerify that it affects ONLY Player 2, enter a local practice arena, '
+        '\nVerify that it affects ONLY the next available game player (not any human), enter a local practice arena, '
         'then press Ctrl+Alt+Shift+F9 to approve the six-button drill.'
         '\nIf mapping is wrong, do not confirm. '
         'Emergency: Ctrl+Alt+Shift+F10 or exit Full System.'
@@ -4428,7 +4419,7 @@ def game_ai_task(action):
             if not path or not valid(): return
             buttons=resource_dialog(simpledialog.askstring,'Approved '+label+' inputs',
                 'Enter one or two distinct game-mapped buttons from A B X Y LEFT RIGHT DOWN. '
-                'Use actual local Player 2 bindings, separated by spaces.')
+                'Use actual local bindings for Athena’s assigned game slot, separated by spaces.')
             if not buttons or not valid(): return
             try:
                 mapping[state]=' '.join(parse_game_buttons(buttons))
@@ -4480,12 +4471,12 @@ def game_ai_task(action):
         if not resource_dialog(messagebox.askyesno,'Approve adaptive local practice',
             'Target: '+game+'\n'+settings+
             '\n\nUse ONLY supported offline local training/versus. '
-            'Connect exactly one existing XInput controller for yourself. '
+            'Connect one to three existing XInput controllers in slots 1 through N. '
             'Keep the game fully visible on the primary display, windowed or borderless, '
             'without overlays, notifications or private content. '
             'Athena samples the game client locally; no capture saved or uploaded.'
             '\nSwitch to game after approval. One A calibration pulse will be sent. '
-            'Confirm it affects ONLY Player 2, then press Ctrl+Alt+Shift+F9.'
+            'Confirm it affects ONLY the next available game player (not any human), then press Ctrl+Alt+Shift+F9.'
             '\nUp to four matched-state actions within eight seconds. '
             'Uncertain scenes receive no input. Ctrl+Alt+Shift+F10 exits.'
             '\nConfirm offline mode, permitted virtual input and these exact mappings?'):
@@ -4582,7 +4573,7 @@ def combat_task(action):
             paths[state]=list(examples)
             if state=='halt': continue
             value=resource_dialog(simpledialog.askstring,'Approved '+state+' sequences',
-                'Use your actual Player 2 bindings. A/B/X/Y/LB/RB/LT/RT/UP/DOWN/LEFT/RIGHT/LSUP/LSDOWN/LSLEFT/LSRIGHT. '
+                'Use your actual bindings for Athena’s assigned game slot. A/B/X/Y/LB/RB/LT/RT/UP/DOWN/LEFT/RIGHT/LSUP/LSDOWN/LSLEFT/LSRIGHT. '
                 'Syntax X@160, A+RB@120; B@100. + = simultaneous, comma = next step (max 3), '
                 'semicolon = alternative (max 2). Durations 80-300 ms. Syntax example only.')
             if not value or not valid(): return
@@ -4616,9 +4607,9 @@ def combat_task(action):
                            for s in combat_states[:-1])
         if not resource_dialog(messagebox.askyesno,'Authorize independent local Player 2',
             'Target: '+game+'\n'+mappings+'\n\nUse ONLY permitted, offline, local versus/training. '
-            'One physical XInput controller for Player 1; existing virtual adapter only. '
+            'One to three existing XInput controllers in contiguous slots; existing virtual adapter only. '
             'Keep the game visible on the primary display without private overlays. '
-            'Switch to the game; Athena sends one A calibration pulse. Check that it affects ONLY Player 2. '
+            'Switch to the game; Athena sends one A calibration pulse. Check that it affects ONLY the next available game player (not any human). '
             'Enter the local arena and press Ctrl+Alt+Shift+F9 to confirm. '
             'Up to '+str(seconds)+' seconds / 48 matched decisions, each at most 3 steps. '
             'Unknown scenes wait then stop; halt stops. Emergency Ctrl+Alt+Shift+F10 or exit Full System. '
@@ -4718,7 +4709,7 @@ def handoff_task(action):
         if selected is None: return
         kind=selected['kind']
         app=None
-        if kind=='application_readiness':
+        if kind in ('application_readiness','application_launch'):
             app=resource_dialog(simpledialog.askstring,'Application readiness',
                 'Exact installed application or Steam game name:')
             if not app or not valid(): return
@@ -4773,7 +4764,8 @@ def handoff_task(action):
         if selected is None: return
         approval=resource_dialog(messagebox.askyesnocancel,'Approve local handoff',
             handoff_summary(selected)+'\nYes = approve this exact readiness check or handoff. '
-            'No = decline. Cancel = leave queued. No remote command, download, install or elevation.')
+            'For an app launch, Yes approves launching the exact installed application shown. '
+            'No = decline. Cancel = leave queued. No scripts, download, install or elevation.')
         if approval is None or not valid(): return
         if not approval:
             def decline():
@@ -4786,7 +4778,7 @@ def handoff_task(action):
         def execute():
             auth()
             return execute_handoff_claim(API,request,session,device,selected,
-                                         discover_application,active)
+                                         discover_application,active,launch=launch_discovered)
 
         def done(row):
             if not valid(): return
@@ -6511,6 +6503,7 @@ def desktop_intent_task(intent):
         detail=intent_report(intent,status)
 
         show(detail)
+        visual_state('reply','Select a workflow in the command console')
 
         if intent.kind=='launch' and status!='found':
             resource_dialog(
@@ -6604,12 +6597,13 @@ def route_desktop_intent(text):
 
     if not full.get() or not oauth_token:
         show(
-            'Desktop goal recognized: '+intent.kind+
+            'Athena: Desktop goal recognized: '+intent.kind+
             '. Sign in and activate Full System, then repeat the request.'
         )
 
         return True
 
+    show('Athena: I understood your '+intent.kind+' request. Review the approval and choose the next workflow.')
     owner_action(
         'Check readiness for '+intent.kind+
         ' | '+(intent.target or 'application to be selected')+
@@ -6755,7 +6749,7 @@ def device_command(text):
 
 def send(event=None):
 
-    global image
+    global image,oauth_token,token,remembered_login,pending_grant,remote_launch
 
     if voice_kind == "listen":
         voice_cancel()
@@ -6772,13 +6766,30 @@ def send(event=None):
     if key.startswith('hey athena '): key=key[4:]
     if key.startswith('athena '): key=key[7:]
 
+    if key=='hide full system console' and full.get():
+        entry.delete(0,'end')
+        root.withdraw() if sys.platform=='win32' else root.iconify()
+        return
+
+    if key in ('enable remote app launch','disable remote app launch'):
+        entry.delete(0,'end')
+        if key.startswith('disable'):
+            remote_launch=False
+            show('Athena: Remote app launch disabled.')
+        elif full.get() and oauth_token and device_token and not voice_dispatching and not busy:
+            remote_launch=resource_dialog(messagebox.askyesno,'Remote app launching',
+                'For this Full System session, permit authenticated owner requests to launch exact installed applications on this PC? No scripts, installers, elevation or arbitrary commands. Use disable remote app launch or exit Full System to revoke.')
+            show('Athena: Remote app launch '+('enabled.' if remote_launch else 'not enabled.'))
+        else:
+            show('Type enable remote app launch in your authenticated Full System console when idle.')
+        return
+
     if key == 'lip sync status':
         entry.delete(0,'end')
         show(speech_stream.status() if speech_stream is not None else speech_status)
         return
 
     if key == 'logout':
-        global oauth_token,token,remembered_login,pending_grant
         if busy:
             show('Wait for the active request to finish before logging out. Full System exit remains available.')
             return
@@ -7011,6 +7022,7 @@ def send(event=None):
         return
 
     if busy:
+        show('Another request is active; please retry after it finishes.')
         return
 
     if not text:
@@ -7166,6 +7178,8 @@ voice_discard = False
 voice_deadline = 0
 voice_next = 0
 voice_pending = None
+voice_audio_path=None
+remote_launch=False
 voice_dispatching = False
 speech_stream = None
 speech_status = 'No local spoken reply measured yet.'
@@ -7197,7 +7211,7 @@ try {
         [TimeSpan]::FromSeconds(12)
     )
 
-    if ($s -and $s.Confidence -ge 0.8) {
+    if ($s -and $s.Confidence -ge 0.65) {
 
         [Console]::WriteLine(
             [Convert]::ToBase64String(
@@ -7245,6 +7259,48 @@ try {
     $s.Dispose()
 }
 '''
+
+
+SHARED_SPEAK_SCRIPT = r"""
+$ErrorActionPreference='Stop'
+$payload=[Console]::In.ReadToEnd() | ConvertFrom-Json
+if ($payload.url -notmatch '^https://') { throw 'HTTPS required' }
+if ($payload.token -notmatch '^athena_registered_[a-f0-9]{24}\.[a-f0-9]{64}$') { throw 'Registered device required' }
+$body=@{text=$payload.text} | ConvertTo-Json -Compress
+$reply=Invoke-RestMethod -Method Post -Uri $payload.url -Headers @{Authorization=('Bearer '+$payload.token)} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -MaximumRedirection 0 -TimeoutSec 35
+$audio=[Convert]::FromBase64String($reply.audio)
+if ($audio.Length -lt 100 -or $audio.Length -gt 1000000) { throw 'Invalid audio' }
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class AthenaMedia {
+  [DllImport("winmm.dll", CharSet=CharSet.Unicode)]
+  public static extern int mciSendString(string command, StringBuilder result, int length, IntPtr callback);
+}
+'@
+function Send-Mci([string]$command) {
+    $result=New-Object Text.StringBuilder 128
+    $code=[AthenaMedia]::mciSendString($command,$result,$result.Capacity,[IntPtr]::Zero)
+    if ($code -ne 0) { throw "Media playback error $code" }
+    return $result.ToString()
+}
+$file=$env:ATHENA_AUDIO_FILE
+if (-not $file) { throw 'Audio path missing' }
+try {
+    [IO.File]::WriteAllBytes($file,$audio)
+    Send-Mci ('open "'+$file+'" type mpegvideo alias athena_speech') | Out-Null
+    Send-Mci 'set athena_speech time format milliseconds' | Out-Null
+    $ms=[int](Send-Mci 'status athena_speech length')
+    if ($ms -le 0 -or $ms -gt 60000) { throw 'Audio duration out of range' }
+    [Console]::WriteLine('F')
+    [Console]::Out.Flush()
+    Send-Mci 'play athena_speech wait' | Out-Null
+} finally {
+    try { Send-Mci 'close athena_speech' | Out-Null } catch {}
+    Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+}
+"""
 
 
 def voice_cancel():
@@ -7300,6 +7356,7 @@ def voice_toggle():
         'Say Athena followed by your instruction. Recognized chat may '
         'be sent to the existing cloud backend, and replies may be spoken aloud. '
         'Anyone near the microphone could trigger commands. '
+        'Spoken replies use the configured Discord speech provider; reply text is sent to that service. '
         'Turn off Hands-free voice or use STOP CONTROL to disable it.'
 
     ):
@@ -7332,17 +7389,18 @@ def voice_say(text):
 def voice_start(kind, text=''):
 
     global voice_job, voice_kind
-    global voice_discard, voice_deadline, speech_stream
+    global voice_discard, voice_deadline, speech_stream, voice_audio_path
 
-    script = WAKE_SCRIPT if kind == 'listen' else SPEAK_SCRIPT
+    script = WAKE_SCRIPT if kind == 'listen' else SHARED_SPEAK_SCRIPT
 
     encoded = base64.b64encode(
         script.encode('utf-16-le')
     ).decode('ascii')
 
+    voice_audio_path=str(Path(tempfile.gettempdir())/('Athena-speech-'+secrets.token_hex(16)+'.mp3')) if kind=='speak' else None
     env = dict(
         os.environ,
-        ATHENA_SPEECH_TEXT=text,
+        ATHENA_AUDIO_FILE=voice_audio_path or '',
         ATHENA_VISEME_HELPER=str(Path(__file__).resolve().parent / 'scripts' / 'AthenaSpeechVisemes.cs')
     )
 
@@ -7360,11 +7418,12 @@ def voice_start(kind, text=''):
             str(exe),
             '-NoProfile',
             '-NonInteractive',
+            '-STA',
             '-EncodedCommand',
             encoded
         ],
 
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if kind=='speak' else subprocess.DEVNULL,
 
         stdout=subprocess.PIPE,
 
@@ -7374,13 +7433,19 @@ def voice_start(kind, text=''):
 
         creationflags=subprocess.CREATE_NO_WINDOW
     )
+    if kind=='speak':
+        try:
+            voice_job.stdin.write(json.dumps({'url':API+'/api/client/speech','token':device_token,'text':text},ensure_ascii=True).encode('ascii'))
+            voice_job.stdin.close()
+        except OSError:
+            voice_job.terminate()
 
     voice_kind = kind
 
     voice_discard = False
 
     voice_deadline = time.monotonic() + (
-        25 if kind == 'listen' else 65
+        25 if kind == 'listen' else 110
     )
 
     if kind == 'speak':
@@ -7405,10 +7470,7 @@ def voice_dispatch(text):
 
     if (
         not voice_enabled.get()
-        or busy
         or voice_pending
-        or image is not None
-        or entry.get().strip()
     ):
 
         return
@@ -7418,11 +7480,17 @@ def voice_dispatch(text):
 
         return
 
+    if busy or image is not None or entry.get().strip():
+        visual_state('reply','Command not run: task or draft in progress')
+        show('Athena: I heard you. Please retry after the active task or draft is finished.')
+        return
+
     voice_dispatching = True
 
     try:
 
         show('Heard: ' + text)
+        visual_state('reply','Heard: '+text[:150])
 
         if key in (
             'athena stop control',
@@ -7468,7 +7536,7 @@ def voice_dispatch(text):
 def voice_tick():
 
     global voice_job, voice_kind
-    global voice_pending, voice_next, speech_stream, speech_status
+    global voice_pending, voice_next, speech_stream, speech_status, voice_audio_path
 
     try:
 
@@ -7489,12 +7557,10 @@ def voice_tick():
 
                     voice_cancel()
 
-                    voice_stop()
-
-                    show(
-                        'Voice operation timed out; '
-                        'hands-free voice disabled.'
-                    )
+                    if voice_kind=='listen':
+                        visual_state('reply','Microphone recognition timed out; restarting')
+                    else:
+                        show('Shared voice timed out; microphone remains enabled.')
 
                 elif voice_kind == 'listen' and (
 
@@ -7525,6 +7591,10 @@ def voice_tick():
                 data = voice_job.communicate()[0]
 
             voice_job = voice_kind = None
+            if voice_audio_path:
+                try: Path(voice_audio_path).unlink(missing_ok=True)
+                except OSError: pass
+                voice_audio_path=None
 
             voice_next = now + .7
 
@@ -7533,14 +7603,13 @@ def voice_tick():
                 return
 
             if code != 0:
-
-                voice_stop()
-
-                show(
-                    'Windows speech engine unavailable. '
-                    'Check microphone and installed speech language.'
-                )
-
+                if kind=='listen':
+                    voice_stop()
+                    visual_state('reply','Microphone unavailable. Open console (F8).')
+                    show('Windows recognition unavailable. Check microphone and installed speech language; re-enable hands-free voice.')
+                else:
+                    visual_state('reply','Shared Discord voice unavailable')
+                    show('Shared Discord voice unavailable. Verify the deployed speech endpoint and device credentials. Microphone remains enabled.')
                 return
 
             if (
@@ -7738,6 +7807,32 @@ tk.Button(
 ).pack(side='right')
 
 
+def remote_launch_tick():
+    try:
+        if (full.get() and remote_launch and oauth_token and device_token
+                and not busy and not approving and not root.grab_current()
+                and not voice_dispatching):
+            generation,session,device=epoch,oauth_token,device_token
+            def active():
+                return remote_launch_enabled(remote_launch,generation,epoch,session,oauth_token,device,device_token)
+            def execute():
+                verify_owner(API,request,device,session)
+                if not active(): return None
+                items=handoff_call(API,request,session,{'action':'list'})['tasks']
+                target=handoff_current_device(device)
+                for row in items:
+                    if row['target']==target and row['kind']=='application_launch' and row['status']=='queued':
+                        return execute_handoff_claim(API,request,session,device,row,
+                            discover_application,active,launch=launch_discovered)
+                return None
+            def complete(row):
+                if row:
+                    show('Athena: Remote task '+handoff_summary(row))
+            work(execute,complete,daemon=False)
+    finally:
+        root.after(30000,remote_launch_tick)
+
+
 def instance_tick():
     if restore_requested(instance_handles):
         stop_control()
@@ -7747,6 +7842,7 @@ def instance_tick():
 
 
 root.after(250,instance_tick)
+root.after(30000,remote_launch_tick)
 root.after(350,auto_login)
 root.after(60000,schedule_tick)
 root.after(200, voice_tick)
@@ -7759,6 +7855,12 @@ entry.bind("<Return>", send)
 def close():
 
     stop_control()
+    if voice_job is not None:
+        try: voice_job.wait(timeout=2)
+        except subprocess.TimeoutExpired: voice_job.kill()
+    if voice_audio_path:
+        try: Path(voice_audio_path).unlink(missing_ok=True)
+        except OSError: pass
 
     hide_visualizer()
 

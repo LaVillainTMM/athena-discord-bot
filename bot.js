@@ -70,6 +70,7 @@ import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBui
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
 import { admin, firestore } from "./firebase.js";
+import {deviceCommand,handleDeviceDM} from "./api/deviceCommands.js";
 import {
   getOrCreateAthenaUser,
   getAthenaUserIdForDiscordId,
@@ -2602,6 +2603,22 @@ client.on(Events.MessageCreate, async message => {
   if (message.author.bot) return;
 
   const trimmed = message.content.trim();
+
+  const deviceRequest=deviceCommand(trimmed);
+  if(deviceRequest){
+    const reply=text=>message.reply({content:text,allowedMentions:{parse:[],repliedUser:false}});
+    if(message.channel.type!==ChannelType.DM||message.channel.recipientId!==message.author.id){
+      await reply('Use device commands in a private one-to-one DM with Athena.').catch(()=>{});
+      return;
+    }
+    try{
+      const result=await handleDeviceDM(firestore,message.author.id,message.id,deviceRequest,getAthenaUserIdForDiscordId);
+      await reply(result);
+    }catch{
+      await reply('Device request unavailable. Check Athena device tasks before retrying.').catch(()=>{});
+    }
+    return;
+  }
 
   // Intercept private tasks before general chat logging or voice-session capture.
   if (/^!task(?:\s|$)/i.test(trimmed)) {

@@ -126,6 +126,8 @@ def interpret(text):
         )
 
     if not lead:
+        lead=re.match(r'^\s*(?:hey\s+)?athena\b[\s,:-]+',text,re.I)
+    if not lead:
         return None
 
     goal=text[lead.end():].strip()
@@ -149,8 +151,8 @@ def interpret(text):
             s,
             r'blender|desktop animation|character reference|'
             r'program|application|app|software|mod manager|'
-            r'source|mods|mod packs?|frosty|player 2|player two|'
-            r'join the game|play me|play against me|window controls|'
+            r'source|mods|mod packs?|frosty|player [234]|player two|player three|player four|next available player|local co op|local multiplayer|'
+            r'join the game|join me|play with me|play me|play against me|window controls|'
             r'application controls|app controls|foreground window'
         )
     ):
@@ -190,7 +192,7 @@ def interpret(text):
         kinds.append('mods')
 
     if has(
-        s,r'player 2|player two|join the game|play me|play against me'
+        s,r'player [234]|player two|player three|player four|next available player|local co op|local multiplayer|join the game|join me|play with me|play me|play against me'
     ):
         kinds.append('player2')
 

@@ -162,6 +162,13 @@ class VirtualPad:
         finally:
             self.pad=None
 
+def next_slot(before):
+    before=set(before)
+    if not 1<=len(before)<=3 or before!=set(range(1,len(before)+1)):
+        raise Player2Error('Require 1-3 existing controllers in contiguous XInput slots starting at 1')
+    return len(before)+1
+
+
 def practice(game,active,foreground,read,make,confirm,
              clock=time.monotonic,sleep=time.sleep,adaptive=None):
     def pause():
@@ -186,8 +193,7 @@ def practice(game,active,foreground,read,make,confirm,
 
     focus()
     before=set(read())
-    if len(before)!=1:
-        raise Player2Error('Connect exactly one existing XInput controller for Player 1')
+    expected=next_slot(before)
     focus()
     pad=make()
     new=None
@@ -203,6 +209,8 @@ def practice(game,active,foreground,read,make,confirm,
                 raise Player2Error('Controller topology changed unexpectedly')
             if len(keys-before)==1:
                 new=next(iter(keys-before))
+                if new!=expected:
+                    raise Player2Error('Virtual controller is not in the next available slot')
                 if state[new]!=0:
                     raise Player2Error('New controller was not neutral')
                 break

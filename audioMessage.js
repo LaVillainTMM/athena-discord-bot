@@ -1,4 +1,7 @@
-import { writeFile, unlink } from "fs/promises";
+import { writeFile, unlink, readFile } from "fs/promises";
+import {randomBytes} from "node:crypto";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import { AttachmentBuilder } from "discord.js";
 import {synthesizeSpeech,localTtsEnabled} from './core/serviceContinuity.js';
 
@@ -95,6 +98,26 @@ async function generateWithGtts(text, filepath) {
     fileStream.on("error", reject);
     writeNext();
   });
+}
+
+// Same provider order and prosody used by the Discord voice path.
+export async function renderAssistantSpeech(text) {
+  const filepath=join(tmpdir(),'athena_shared_'+randomBytes(16).toString('hex')+'.mp3');
+  try {
+    let engine='gtts';
+    if(process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
+      engine=await synthesizeSpeech(text,filepath,{
+        cloud:process.env.AZURE_SPEECH_KEY?generateWithAzure:undefined
+      });
+    } else {
+      await generateWithGtts(text,filepath);
+    }
+    const audio=await readFile(filepath);
+    if(audio.length<100||audio.length>1000000) throw Error('Invalid speech size');
+    return {engine,voice:engine==='cloud'?AZURE_VOICE:engine==='gtts'?'gtts-en':'configured-local',audio:audio.toString('base64')};
+  } finally {
+    await unlink(filepath).catch(()=>{});
+  }
 }
 
 /* ── Clean up temp file silently ── */

@@ -243,5 +243,5 @@ class IntentTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            calls,['show','show','approval']
+            calls,['show','show','show','approval']
         )
