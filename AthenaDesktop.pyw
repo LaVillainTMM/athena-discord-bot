@@ -24,6 +24,10 @@ from desktopCombat import (STATES as combat_states,command as combat_command,par
     build_profile as combat_build,feedback as combat_feedback,run_combat)
 from desktopGameAI import (game_ai_command, game_store, parse_buttons as parse_game_buttons,
     build_profile as build_game_profile, reviewed as review_game_feedback)
+from desktopFrosty import (frosty_command, bridge as frosty_bridge,
+    import_plan as frosty_import_plan, import_mod as frosty_import_mod,
+    pack_expected as frosty_pack_expected, pack_change as frosty_pack_change,
+    audit_text as frosty_audit_text)
 from desktopMods import (mod_command, stage_plan as prepare_mod_stage, stage_pack as extract_mod_stage,
     install_plan as prepare_mod_install, install_or_rollback as apply_mod_install,
     describe_mod as describe_mod_operation)
@@ -3771,6 +3775,197 @@ def repair_source_task(action):
     work(prepare, prepared)
 
 
+# Previous verified pack change, scoped to the current authenticated session.
+_frosty_receipt = None
+
+
+def frosty_task(action):
+    global _frosty_receipt
+    if busy or approving or not full.get() or not oauth_token:
+        return
+
+    generation, session, device = epoch, oauth_token, device_token
+    scope = (generation, session, device)
+
+    def active():
+        return scope == (epoch, oauth_token, device_token)
+
+    def valid():
+        return active() and full.get()
+
+    def auth():
+        if not active():
+            raise PermissionError('Canceled')
+        verify_owner(API, request, device, session)
+        if not active():
+            raise PermissionError('Canceled')
+
+    exe = resource_dialog(filedialog.askopenfilename,
+        title='Select your existing FrostyModManager.exe',
+        filetypes=[('Frosty Mod Manager', 'FrostyModManager.exe')])
+    if not exe or not valid():
+        return
+
+    if not resource_dialog(messagebox.askyesno, 'Frosty inspection',
+        'Close the game. Open Frosty 1.0.6.3 with the desired game profile '
+        'and pack, clear list filters, and display all mod rows. '
+        'After Yes, bring Frosty to the foreground within 8 seconds. '
+        'Read-only inspection?'):
+        return
+    if not valid():
+        return
+
+    def report(snapshot):
+        if valid():
+            show(frosty_audit_text(snapshot))
+
+    def failure(e):
+        if valid():
+            show('Frosty result not verified: ' + str(e)[:300] +
+                 '. Inspect the pack/library before retrying. No automatic retry.')
+
+    def inspected(before):
+        global _frosty_receipt
+        if not valid():
+            return
+        report(before)
+        if action == 'audit':
+            return
+        if action == 'import':
+            stage = resource_dialog(filedialog.askdirectory,
+                title='Select verified Athena staged mod folder', mustexist=True)
+            if not stage or not valid():
+                return
+            library = resource_dialog(filedialog.askdirectory,
+                title='Select the EXACT Frosty Mods folder for this game profile',
+                mustexist=True)
+            if not library or not valid():
+                return
+            if not resource_dialog(messagebox.askyesno, 'Approve library audit',
+                'Confirm this is the actual game-profile mod directory Frosty is '
+                'currently using (including any Custom Mods Directory setting). '
+                'Back up the library first. Audit staged file and library for '
+                'duplicates and filename conflicts?'):
+                return
+            if not valid():
+                return
+
+            def prepare():
+                auth()
+                return frosty_import_plan(stage, library, active)
+
+            def prepared(plan):
+                global _frosty_receipt
+                if not valid():
+                    return
+                prompt = (
+                    before['title'] + '\nPack: ' + before['pack'] +
+                    '\nStaged game label: ' + plan['game'] +
+                    '\nSource: ' + plan['source'] +
+                    '\nLibrary: ' + plan['library'] +
+                    '\nSHA256: ' + plan['sha'] +
+                    '\n\nImport this exact standalone file without replacing existing '
+                    'files? Frosty can reject incompatible files. After Yes, '
+                    'bring Frosty forward and open its Install Mod dialog '
+                    'within 8 seconds. Athena will enter the approved filename '
+                    'and submit it. No activation, launch, or warning bypass.')
+                if not resource_dialog(messagebox.askyesno, 'Approve exact Frosty import', prompt):
+                    return
+                if not valid():
+                    return
+                _frosty_receipt = None
+
+                def execute():
+                    auth()
+                    try:
+                        return (True, frosty_import_mod(exe, before, plan, active))
+                    except Exception as e:
+                        return (False, e)
+
+                def done(result):
+                    if result[0] and valid():
+                        show('Frosty import verified: exact file and new available mod. '
+                             'Activation requires separate approval.')
+                        report(result[1])
+                    elif not result[0]:
+                        failure(result[1])
+                work(execute, done, 'execute', daemon=False)
+            work(prepare, prepared)
+            return
+
+        receipt = _frosty_receipt
+        if action == 'undo':
+            if not receipt or receipt[0] != generation or receipt[1] != before:
+                show('No matching verified pack change in this session. Audit and review manually.')
+                return
+            operation, name = receipt[2:]
+        else:
+            operation = action
+            name = resource_dialog(simpledialog.askstring,
+                'Exact Frosty mod title',
+                'Enter the exact title shown in the Frosty audit. Case-sensitive.')
+            if not name or not valid():
+                return
+
+        try:
+            expected = frosty_pack_expected(before, operation, name)
+        except ValueError as e:
+            failure(e)
+            return
+
+        if not resource_dialog(messagebox.askyesno, 'Approve exact Frosty pack change',
+            before['title'] + '\nPack: ' + before['pack'] +
+            '\nAction: ' + operation + '\nMod: ' + name +
+            '\n\nChange only this pack entry? No uninstall, game launch, '
+            'or compatibility guarantee. After Yes, bring Frosty to the '
+            'foreground within 8 seconds.'):
+            return
+        if not valid():
+            return
+        _frosty_receipt = None
+
+        def execute():
+            auth()
+            try:
+                return (True, frosty_pack_change(exe, before, operation, name, active))
+            except Exception as e:
+                return (False, e)
+
+        def done(result):
+            global _frosty_receipt
+            if not valid():
+                return
+            if not result[0]:
+                failure(result[1])
+                return
+            after = result[1]
+            if after != expected:
+                failure(ValueError('Unexpected pack result'))
+                return
+            if action != 'undo':
+                old = [r for r in before['applied'] if r['name'] == name]
+                reverse = ('activate' if old and old[0]['enabled'] else
+                           'deactivate' if old else 'remove')
+                _frosty_receipt = (generation, after, reverse, name)
+            show('Verified Frosty pack change: ' + operation + ' ' + name)
+            report(after)
+        work(execute, done, 'execute', daemon=False)
+
+    def inspect():
+        auth()
+        try:
+            return (True, frosty_bridge(exe, active))
+        except Exception as e:
+            return (False, e)
+
+    def inspected_result(result):
+        if result[0]:
+            inspected(result[1])
+        else:
+            failure(result[1])
+    work(inspect, inspected_result)
+
+
 def mod_management_task(action):
 
     if busy or approving or not full.get() or not oauth_token:
@@ -6361,6 +6556,11 @@ def desktop_intent_task(intent):
 
             'mods_inventory':lambda:task_plan_ui('mods'),
             'mods_stage':lambda:mod_management_task('stage'),
+            'mods_frosty_audit':lambda:frosty_task('audit'),
+            'mods_frosty_import':lambda:frosty_task('import'),
+            'mods_frosty_activate':lambda:frosty_task('activate'),
+            'mods_frosty_deactivate':lambda:frosty_task('deactivate'),
+            'mods_frosty_undo':lambda:frosty_task('undo'),
 
             'game_inventory':lambda:task_plan_ui('player2'),
             'game_calibrate':player2_task,
@@ -6448,6 +6648,8 @@ def device_command(text):
         action = lambda: research_resources(resource_query(text))
     elif asset_query(text):
         action = lambda: search_assets(text)
+    elif frosty_command(s):
+        action = lambda: frosty_task(frosty_command(s))
     elif mod_command(s):
         action = lambda: mod_management_task(mod_command(s))
     elif repair_command(s):
