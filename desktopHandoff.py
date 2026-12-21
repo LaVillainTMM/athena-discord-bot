@@ -164,3 +164,17 @@ def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller
         raise ValueError('Unexpected task receipt')
     check(active)
     return receipt
+def mobile_launch_intent(text):
+    m=re.fullmatch(r"(?:hey +)?(?:athena[, ]+)?(?:open|start|launch) (.{1,100}?) on (?:my )?(phone|mobile|android|tablet)[.!]?",text.strip(),re.I)
+    if not m:
+        return None
+    app=m.group(1).strip()
+    if not re.fullmatch(r"[\w][\w ._:+()!&'-]{0,99}",app):
+        return ''
+    return app
+
+def mobile_target(rows):
+    found=[r for r in rows if r.get('platform')=='android' and r.get('profile')=='mobile']
+    if len(found)!=1:
+        raise ValueError('No unique Android phone. Use Send device task to select a device.')
+    return found[0]

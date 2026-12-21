@@ -38,9 +38,12 @@ export function parse(body){
   reject(400);
 }
 
-export function eligible(d,owner,target,now){
-  return d?.id===target&&d.owner===owner&&d.platform==='windows'&&
-    d.profile==='desktop'&&deviceView(d,now)?.authorized===true;
+const MOBILE_KINDS=['application_readiness','application_launch'];
+const mobile=d=>d?.platform==='android'&&d.profile==='mobile';
+const desktop=d=>d?.platform==='windows'&&d.profile==='desktop';
+export function eligible(d,owner,target,now,kind=null,androidEnabled=false){
+  return d?.id===target&&d.owner===owner&&deviceView(d,now)?.authorized===true&&
+    (desktop(d)||(androidEnabled&&mobile(d)&&(!kind||MOBILE_KINDS.includes(kind))));
 }
 
 export const ledgerId=a=>hash(JSON.stringify([a.owner,a.identity]));
@@ -138,15 +141,15 @@ export function transition(previous,b,device,now,nonce){
   return {rows,result:{task:view(r),...(b.action==='claim'?{claim:nonce}:{})},write:true};
 }
 
-export async function handleTask(db,account,body,secret,now){
+export async function handleTask(db,account,body,secret,now,androidEnabled=process.env.ATHENA_ANDROID_ENABLED==='true'){
   if(account?.authKind!=='discord'||!/^[0-9]{17,20}$/.test(account.owner||'')||
       typeof account.identity!=='string'||!account.identity||!key(secret)) reject(403);
   const b=parse(body);
   const devices=db.collection(COLLECTION);
   if(b.action==='devices'){
     const page=await devices.where('owner','==',account.owner).limit(50).get();
-    return {devices:page.docs.map(x=>x.data()).filter(d=>eligible(d,account.owner,d.id,now??Date.now()))
-      .map(d=>({id:d.id,label:deviceView(d,now).label||'Desktop'}))};
+    return {devices:page.docs.map(x=>x.data()).filter(d=>eligible(d,account.owner,d.id,now??Date.now(),null,androidEnabled))
+      .map(d=>({id:d.id,label:deviceView(d,now).label||'Device',platform:d.platform,profile:d.profile}))};
   }
   const scope=ledgerId(account);
   const ref=db.collection(TASKS).doc(scope);
@@ -158,7 +161,7 @@ export async function handleTask(db,account,body,secret,now){
     let device=null;
     if(b.action==='create'){
       const d=(await tx.get(devices.doc(b.target))).data();
-      if(!eligible(d,account.owner,b.target,at)) reject(403);
+      if(!eligible(d,account.owner,b.target,at,b.kind,androidEnabled)) reject(403);
     }else if(['claim','decline','finish'].includes(b.action)){
       const parsed=parseDeviceToken(b.deviceToken);
       const d=(await tx.get(devices.doc(parsed.id))).data();
@@ -173,14 +176,60 @@ export async function handleTask(db,account,body,secret,now){
   });
 }
 
+// A registered Android device cannot create, cancel, or read another device's jobs.
+// The registered bearer is verified by the existing auth middleware; recheck
+// owner, scope and current enrollment inside the transaction before each use.
+export function parseAndroidTask(b){
+  if(exact(b,['action'])&&b.action==='list') return b;
+  if(exact(b,['action','id','consent'])&&['claim','decline'].includes(b.action)&&
+      id(b.id)&&b.consent===true) return b;
+  if(exact(b,['action','id','claim','outcome'])&&b.action==='finish'&&id(b.id)&&key(b.claim)&&
+      b.outcome&&typeof b.outcome==='object') return b;
+  reject(400);
+}
+export async function handleAndroidTask(db,account,body,secret,now){
+  const d=account?.device;
+  if(!/^[0-9]{17,20}$/.test(account?.owner||'')||!account.identity||!key(secret)||
+      !mobile(d)||!id(d.id)||!d.scopes?.includes('android_actions')) reject(403);
+  const b=parseAndroidTask(body),scope=ledgerId(account),ref=db.collection(TASKS).doc(scope);
+  const devRef=db.collection(COLLECTION).doc(d.id),nonce=hex(32);
+  return db.runTransaction(async tx=>{
+    const at=now??Date.now();
+    const current=(await tx.get(devRef)).data();
+    if(!mobile(current)||!eligible(current,account.owner,d.id,at,null,true)) reject(403);
+    const doc=await tx.get(ref);
+    const rows=unseal(doc.exists?doc.data():null,secret,scope);
+    if(b.action==='list'){
+      const own=timeRows(rows,at).filter(r=>r.target===d.id&&MOBILE_KINDS.includes(r.kind));
+      return {tasks:own.map(view)};
+    }
+    const target=rows.find(r=>r.id===b.id);
+    if(!target||target.target!==d.id||!MOBILE_KINDS.includes(target.kind)) reject(403);
+    const next=transition(rows,b,d.id,at,nonce);
+    if(next.write) tx.set(ref,seal(next.rows,secret,scope));
+    return next.result;
+  });
+}
+
 export function registerTaskHandoff(app,auth,json,db,env=process.env){
   app.post('/api/client/tasks',auth,json({limit:'4kb',inflate:false}),async(req,res)=>{
     if(env.ATHENA_TASK_HANDOFF_ENABLED!=='true'||env.ATHENA_DEVICE_REGISTRY!=='true'||
        !key(env.ATHENA_TASK_HANDOFF_KEY)) return res.sendStatus(403);
     try{
-      return res.json(await handleTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY));
+      return res.json(await handleTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY,undefined,env.ATHENA_ANDROID_ENABLED==='true'));
     }catch(e){
       return res.sendStatus(e instanceof Fault?e.code:503);
     }
   });
+  app.post('/api/client/android/tasks',auth,json({limit:'4kb',inflate:false}),async(req,res)=>{
+    if(env.ATHENA_ANDROID_ENABLED!=='true'||env.ATHENA_TASK_HANDOFF_ENABLED!=='true'||
+       env.ATHENA_DEVICE_REGISTRY!=='true'||!key(env.ATHENA_TASK_HANDOFF_KEY))
+      return res.sendStatus(403);
+    try{
+      return res.json(await handleAndroidTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY));
+    }catch(e){
+      return res.sendStatus(e instanceof Fault?e.code:503);
+    }
+  });
+
 }

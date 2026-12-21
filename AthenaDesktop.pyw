@@ -19,7 +19,8 @@ from desktopWorkflows import workflow_command, inspect_project, inspect_zip, gam
 from desktopPlayer2 import player2_command, run_player2, next_slot, xinput_reader
 from desktopHandoff import (handoff_command, call as handoff_call, KINDS as HANDOFF_KINDS,
     PLANS as HANDOFF_PLANS, current_device as handoff_current_device, new_request as new_handoff_request,
-    summary as handoff_summary, execute_claim as execute_handoff_claim)
+    summary as handoff_summary, execute_claim as execute_handoff_claim,
+    mobile_launch_intent, mobile_target)
 from desktopCombat import (STATES as combat_states,command as combat_command,parse_region as combat_region,
     parse_actions as combat_parse,action_text as combat_text,combat_store,
     build_profile as combat_build,feedback as combat_feedback,run_combat,local_states,profile_states)
@@ -4702,6 +4703,31 @@ def combat_task(action):
     work(load,prepared)
 
 
+def mobile_launch_task(app):
+    if not app or busy or approving or not device_ready() or not oauth_token:
+        show('Athena: Verify this desktop and enter an exact phone app name when ready.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def valid():
+        return (generation,session,device)==(epoch,oauth_token,device_token) and device_ready()
+    def prepare():
+        verify_owner(API,request,device,session)
+        return mobile_target(handoff_call(API,request,session,{'action':'devices'})['devices'])
+    def prepared(target):
+        if not valid(): return
+        if not resource_dialog(messagebox.askyesno,'Queue phone launch',
+            'Request '+app+' on '+target['label']+'? Open Athena on the phone and approve there within 10 minutes.'):
+            return
+        if not valid(): return
+        body=new_handoff_request(target['id'],'application_launch',app)
+        def submit():
+            verify_owner(API,request,device,session)
+            if not valid(): raise PermissionError('Canceled')
+            return handoff_call(API,request,session,body)
+        work(submit,lambda v:show('Athena: Phone task '+handoff_summary(v['task'])) if valid() else None)
+    work(prepare,prepared)
+
+
 def handoff_task(action):
     if busy or approving or not oauth_token:
         show('Sign in with Discord to use device tasks.')
@@ -4747,24 +4773,24 @@ def handoff_task(action):
         return rows[i-1] if i is not None and valid() else None
 
     def device_label(row):
-        return row['label']+' | '+row['id']
+        return row['label']+' | '+row.get('platform','windows')+' | '+row['id']
 
     def devices_ready(value):
         if not valid(): return
         rows=value['devices']
         if action=='devices':
-            info('\n'.join(map(device_label,rows)) or 'No eligible Windows desktops.')
+            info('\n'.join(map(device_label,rows)) or 'No eligible devices.')
             return
-        target=select(rows,device_label,'Choose target desktop')
+        target=select(rows,device_label,'Choose target device')
         if target is None: return
-        kinds=[{'kind':k,'name':v} for k,v in HANDOFF_KINDS.items()]
+        kinds=[{'kind':k,'name':v} for k,v in HANDOFF_KINDS.items() if target.get('platform')!='android' or k in ('application_launch','application_readiness')]
         selected=select(kinds,lambda r:r['name'],'Choose task type')
         if selected is None: return
         kind=selected['kind']
         app=None
         if kind in ('application_readiness','application_launch'):
             app=resource_dialog(simpledialog.askstring,'Application readiness',
-                'Exact installed application or Steam game name:')
+                'Exact installed application name or Android package name:')
             if not app or not valid(): return
         try:
             body=new_handoff_request(target['id'],kind,app)
@@ -4774,7 +4800,7 @@ def handoff_task(action):
         if not resource_dialog(messagebox.askyesno,'Queue inert device task',
             'Send '+selected['name']+(' - '+app if app else '')+
             ' to '+device_label(target)+'?\nThis does not authorize execution. '
-            'The target owner must approve locally. Task expires in 24 hours.'):
+            'The target owner must approve locally. Launch tasks expire in 10 minutes; other tasks in 24 hours.'):
             return
         if not valid(): return
         work(lambda:api(body),lambda v:info('Task: '+handoff_summary(v['task'])))
@@ -7040,6 +7066,12 @@ def send(event=None):
 
     if key.startswith('hey athena '): key=key[4:]
     if key.startswith('athena '): key=key[7:]
+
+    phone_app=mobile_launch_intent(text)
+    if phone_app is not None:
+        entry.delete(0,'end')
+        mobile_launch_task(phone_app)
+        return
 
     if key=='hide full system console' and full.get():
         entry.delete(0,'end')

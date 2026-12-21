@@ -116,10 +116,12 @@ test('repository route checks real token, owner separation and encrypted records
 
 test('feature route stays disabled until explicitly enabled',async()=>{
   const {registerTaskHandoff}=await import('../api/taskHandoff.js');
-  let route;
-  const app={post:(path,auth,json,fn)=>{assert.equal(path,'/api/client/tasks');route=fn;}};
+  const routes={};
+  const app={post:(path,auth,json,fn)=>{routes[path]=fn;}};
   registerTaskHandoff(app,()=>{},()=>{},null,{ATHENA_DEVICE_REGISTRY:'true'});
   let status;
-  await route({},{sendStatus:(n)=>{status=n;}});
-  assert.equal(status,403);
+  for(const path of ['/api/client/tasks','/api/client/android/tasks']){
+    await routes[path]({},{sendStatus:(n)=>{status=n;}});
+    assert.equal(status,403);
+  }
 });

@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.athena.companion'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.athena.companion'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '2AH13'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

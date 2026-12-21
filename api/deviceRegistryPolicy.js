@@ -47,6 +47,8 @@ export function deviceScopes(platform,profile) {
     ];
   }
 
+  if(profile==='mobile'&&platform==='android') return ['owner_chat','android_actions'];
+
   throw Error('Invalid platform/profile combination');
 }
 

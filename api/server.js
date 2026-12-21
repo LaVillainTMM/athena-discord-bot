@@ -104,6 +104,8 @@ function registerClientRoutes(app) {
         if (!parsed) return res.sendStatus(403);
         const stored=(await firestore.collection(COLLECTION).doc(parsed[1]).get()).data();
         if (!accountAllowed(stored?.owner)) return res.sendStatus(403);
+        if (stored.platform==='android'&&process.env.ATHENA_ANDROID_ENABLED!=='true')
+          return res.sendStatus(403);
         const registeredOwner=stored.owner;
         const device = await authenticateRegisteredDevice(token,registeredOwner,async()=>stored);
 
