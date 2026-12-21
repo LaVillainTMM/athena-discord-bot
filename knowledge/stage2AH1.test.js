@@ -192,7 +192,7 @@ function fixture(
 
     key,
 
-    request:async(path,t=token)=>{
+    request:async(path,t=token,fullSystem=true)=>{
 
       const req={
 
@@ -200,7 +200,7 @@ function fixture(
 
         body:{
           text:'open blender',
-          fullSystem:true
+          fullSystem
         }
       };
 
@@ -284,6 +284,14 @@ test('chat profile cannot issue desktop actions; desktop profile can',async()=>{
   assert.equal(
     (await fixture('desktop').request('chat')).data.action,
     'open_blender'
+  );
+  assert.equal(
+    (await fixture('desktop').request('chat',token,false)).data.action,
+    'open_blender'
+  );
+  assert.equal(
+    (await fixture('chat').request('chat',token,false)).code,
+    403
   );
 });
 

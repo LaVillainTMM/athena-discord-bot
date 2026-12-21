@@ -399,7 +399,11 @@ def activate_visualizer(minimize=True):
                     'Visualizer exited. See local log: ' + str(log_path)
                 )
                 if full.get():
-                    stop_control()
+                    full.set(False)
+                    status.set('Assistant mode - local ready')
+                    root.title('Athena AI')
+                    root.deiconify()
+                    show('Visualizer stopped. Authorized device operations remain available.')
 
             elif visual_process is p:
 
@@ -456,7 +460,7 @@ def wallpaper_watch():
 
     try:
 
-        if full.get():
+        if full.get() and not busy and not approving:
 
             p = wallpaper_path()
 
@@ -469,7 +473,7 @@ def wallpaper_watch():
                     'Would you like me to look at it?'
                 )
 
-                show('Athena: ' + text)
+                show(text)
 
                 if not busy:
 
@@ -488,7 +492,7 @@ def analyze_wallpaper():
         show('Cloud analysis requires the one-time device credential.')
         return
 
-    if not full.get() or busy:
+    if not device_ready() or busy:
         return
 
     p = wallpaper_path()
@@ -512,7 +516,7 @@ def analyze_wallpaper():
 
     if (
         generation != epoch
-        or not full.get()
+        or not device_ready()
         or token != auth
         or wallpaper_path() != p
     ):
@@ -653,21 +657,27 @@ def stop_control():
 
 
 
+emergency_pressed=False
+
 def emergency_control_tick():
+    global emergency_pressed
     # Check only the designated emergency shortcut.
     # No general keyboard logging or recording.
-    if (full.get() or perception.active) and sys.platform == "win32":
+    if sys.platform == "win32":
         import ctypes
         pressed = ctypes.windll.user32.GetAsyncKeyState
 
-        if all(pressed(key) & 0x8000 for key in (
+        down=all(pressed(key) & 0x8000 for key in (
             0x11, 0x12, 0x10, 0x79
-        )):
+        ))
+        if down and not emergency_pressed:
             stop_control()
+            show('Control stopped. New tasks require fresh approval.')
+        emergency_pressed=down
 
         if all(pressed(key) & 0x8000 for key in (
             0x11, 0x12, 0x10, 0x77
-        )) and full.get() and not approving:
+        )) and not approving:
             root.deiconify()
             root.lift()
             entry.focus_set()
@@ -757,8 +767,8 @@ def history_task(reset=False):
 def dm_history_task(reset=False):
     global dm_history_cursor
 
-    if busy or approving or full.get() or not oauth_token:
-        show('Sign in and use normal desktop chat for direct DM history.')
+    if busy or approving or not oauth_token:
+        show('Sign in and use desktop chat for direct DM history.')
         return
 
     if not reset and dm_history_cursor is None:
@@ -779,7 +789,7 @@ def dm_history_task(reset=False):
     def received(page):
         global dm_history_cursor
 
-        if generation!=epoch or session!=oauth_token or full.get():
+        if generation!=epoch or session!=oauth_token:
             return
 
         dm_history_cursor=page['nextCursor']
@@ -815,7 +825,7 @@ def remember_now(after=None):
         'Keep your Discord sign-in encrypted for this registered Windows account? '
         'Store a device-specific fingerprint of the BIOS serial (if available) '
         'and last authentication time in your private registered device record. '
-        'No raw serial is uploaded. Full System approvals remain separate.'):
+        'No raw serial is uploaded. Device-operation approvals remain separate.'):
         return False
     key=device_token
 
@@ -920,8 +930,8 @@ def mode():
     def ready(_):
         if not messagebox.askyesno(
             'Full System',
-            'Enable local microphone commands and owner-approved device tasks? '
-            'Voice is not identity verification. Each local operation needs approval. '
+            'Enable optional immersive display and local microphone commands? '
+            'Device operations also work in Assistant mode; each still needs owner approval. Voice is not identity verification. '
             'No installation or administrative authority is granted. '
             'Say Athena, Exit the System or reopen Athena. '
             'Open the command console with Ctrl+Alt+Shift+F8. '
@@ -935,20 +945,23 @@ def mode():
         if generation != epoch or not oauth_token:
             return
 
-        if not activate_visualizer(False):
-            show('Full System not activated: visualizer unavailable.')
-            return
+        visualizer_ready=activate_visualizer(False)
+        if not visualizer_ready:
+            show('Visualizer unavailable; console and device operations remain usable.')
         epoch += 1
         full.set(True)
         voice_enabled.set(True)
+        voice_button_text.set('Disable voice')
+        voice_status.set('Microphone enabled — say Athena')
         last_wallpaper = None
 
         status.set('Full System active')
         visual_state('wave','Full System active')
         root.title('Athena AI - FULL SYSTEM ACTIVE')
 
-        root.withdraw() if sys.platform == 'win32' else root.iconify()
-        show('Athena: Full System active. Say Athena followed by your instruction.')
+        if visualizer_ready:
+            root.withdraw() if sys.platform == 'win32' else root.iconify()
+        show('Full System active. Say Athena followed by your instruction.')
 
     work(
         lambda: verify_owner(API,request,device_token,oauth_token),
@@ -956,47 +969,47 @@ def mode():
     )
 
 
+def device_ready():
+    # Local admission only; each operation still uses verify_owner and its approvals.
+    if (sys.platform!='win32' or not oauth_token
+            or not device_token or not re.fullmatch(PATTERN,device_token)):
+        return False
+    import ctypes
+    return not bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
 def owner_action(text,action):
-    if not full.get() or not oauth_token:
-        show('Sign in and enter Full System before device operations.')
-        return
-
-    generation = epoch
-
     global approving
-
-    if approving:
+    if not device_ready():
+        show('Athena: Sign in, authorize this Windows device, and run Athena without administrator elevation before device operations.')
         return
-
+    if busy or approving:
+        show('Athena: Another request or approval is active. Please retry when ready.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active():
+        return device_ready() and (generation,session,device)==(epoch,oauth_token,device_token)
     approving=True
     voice_cancel()
-
     try:
         allowed=resource_dialog(messagebox.askyesno,
             'Authorize local task',
             'Execute this requested local operation?\n\n'+text[:500]+
-            '\n\nNo downloads, installs or administrative changes are authorized.'
-        )
+            '\n\nNo downloads, installs or administrative changes are authorized.')
     finally:
         approving=False
-
     if not allowed:
+        show('Athena: Local task not approved. No operation performed.')
         return
-
-    if not full.get() or generation != epoch:
+    if not active():
         return
-
     def ready(_):
-        if full.get() and generation == epoch:
+        if active():
             try:
                 action()
             except Exception as e:
-                show('Local operation failed: '+type(e).__name__)
-
-    work(
-        lambda: verify_owner(API,request,device_token,oauth_token),
-        ready
-    )
+                show('Athena: Local operation failed: '+type(e).__name__)
+    work(lambda: verify_owner(API,request,device,session),ready)
 
 
 # NONBLOCKING NETWORK REQUESTS
@@ -1043,12 +1056,12 @@ def work(fn, done, activity="thinking", daemon=True):
 
         visual_state("idle")
         if ok:
-            done(value)
-
+            try:
+                done(value)
+            except Exception as e:
+                show('Athena: Could not finish the desktop request: '+type(e).__name__)
         else:
-            show(
-                "Request failed: " + value
-            )
+            show("Athena: Request failed: " + value)
 
     threading.Thread(
         target=runner,
@@ -1411,7 +1424,7 @@ def discover_application(name):
 
 def start_application(result):
 
-    if not full.get():
+    if not device_ready():
         return
 
     kind, value, name = result
@@ -1425,7 +1438,7 @@ def start_application(result):
         ):
             return
 
-        if generation != epoch or not full.get():
+        if generation != epoch or not device_ready():
             return
 
     try:
@@ -1522,7 +1535,7 @@ def close_user_windows():
 
     if (
         generation != epoch
-        or not full.get()
+        or not device_ready()
     ):
 
         return
@@ -1580,7 +1593,7 @@ def take_picture(camera=None):
 
     if (
         generation != epoch
-        or not full.get()
+        or not device_ready()
     ):
 
         return
@@ -1772,7 +1785,7 @@ def create_blender_project(kind):
 
         if (
             generation != epoch
-            or not full.get()
+            or not device_ready()
         ):
 
             return
@@ -1832,7 +1845,7 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
     if (
         busy or approving
         or generation != epoch
-        or not full.get()
+        or not device_ready()
         or not oauth_token
     ):
         show('Visual planning unavailable in the current session.')
@@ -1855,7 +1868,7 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
         if (
             not current
             or generation != epoch
-            or not full.get()
+            or not device_ready()
         ):
             return
 
@@ -1897,7 +1910,7 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
 
     if (
         generation != epoch
-        or not full.get()
+        or not device_ready()
         or not oauth_token
     ):
         return
@@ -1928,11 +1941,11 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
             'Start a separate manual material-edit selection for this saved project? '
             'No model-generated instructions will be executed. '
             'You must identify the object, slot, color and roughness yourself.',parent=root):
-            if current_task() and full.get():
+            if current_task() and device_ready():
                 edit_animation(project,stamp)
                 return
 
-        if current_task() and full.get() and resource_dialog(
+        if current_task() and device_ready() and resource_dialog(
             messagebox.askyesno,
 
             'Research an editing technique',
@@ -1940,7 +1953,7 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
             'Search public resources for a possible built-in technique or suitable asset before editing?'
         ):
 
-            if not current_task() or not full.get(): return
+            if not current_task() or not device_ready(): return
 
             query=resource_dialog(
                 simpledialog.askstring,
@@ -1952,7 +1965,7 @@ def reference_plan(project, reference, scene, goal, generation, stamp):
                 initialvalue=suggested_topic(plan)
             )
 
-            if query and current_task() and full.get():
+            if query and current_task() and device_ready():
                 research_resources(query)
                 return
 
@@ -1989,7 +2002,7 @@ def inspect_animation(goal='inspect animation'):
         filetypes=[('Blender','*.blend')]
     )
 
-    if not project or generation!=epoch or not full.get():
+    if not project or generation!=epoch or not device_ready():
         return
 
     reference=filedialog.askopenfilename(
@@ -1997,7 +2010,7 @@ def inspect_animation(goal='inspect animation'):
         filetypes=[('Images','*.png *.jpg *.jpeg *.webp')]
     )
 
-    if not reference or generation!=epoch or not full.get():
+    if not reference or generation!=epoch or not device_ready():
         return
 
     inventory=project_inventory(project,reference)
@@ -2017,7 +2030,7 @@ def inspect_animation(goal='inspect animation'):
     ):
         return
 
-    if generation!=epoch or not full.get():
+    if generation!=epoch or not device_ready():
         return
 
     folder=tempfile.TemporaryDirectory(prefix='Athena-inspect-')
@@ -2053,7 +2066,7 @@ def inspect_animation(goal='inspect animation'):
     def check():
         if (
             generation!=epoch
-            or not full.get()
+            or not device_ready()
             or time.monotonic()>=deadline
         ):
             if p.poll() is None:
@@ -2125,7 +2138,8 @@ def inspect_animation(goal='inspect animation'):
 
 def edit_animation(project=None, stamp=None):
     global approving,last_task
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -2172,7 +2186,7 @@ def edit_animation(project=None, stamp=None):
     def prepared(preflight):
         global approving,last_task
         approved,lesson_note=preflight
-        if not active() or not full.get(): return
+        if not active() or not device_ready(): return
         if stamp is not None and tuple(approved[:4])!=stamp:
             show('Project changed. Inspect and plan again.')
             return
@@ -2191,7 +2205,7 @@ def edit_animation(project=None, stamp=None):
                 'External assets may still be needed. Use trusted files only.',parent=root)
         finally:
             approving=False
-        if not allowed or not active() or not full.get(): return
+        if not allowed or not active() or not device_ready(): return
 
         last_task=None
 
@@ -2218,9 +2232,9 @@ def edit_animation(project=None, stamp=None):
             show('Working copy saved and reopened; requested shader values verified.\n'+
                  result['path']+'\nMaterial: '+result['material']+
                  '\nSHA-256: '+result['sha256']+
-                 '\nRender and review visually before further editing. Say Review last task to retain a private lesson before exiting Full System.')
+                 '\nRender and review visually before further editing. Say Review last task to retain a private lesson before stopping control.')
             resource_dialog(messagebox.showinfo,'Material operation verified',
-                'Working copy: '+result['path']+'\nVisually inspect it yourself, then say Athena, Review last task before exiting Full System.')
+                'Working copy: '+result['path']+'\nVisually inspect it yourself, then say Athena, Review last task before stopping control.')
         work(execute,completed,'execute',daemon=False)
 
     def preflight():
@@ -2277,7 +2291,7 @@ def account_task(action):
                  json.dumps(p,ensure_ascii=False,indent=2))
 
             if not p.get('currentDevice'):
-                show('Current device is not authorized. Enter Authorize this device for Full System and scheduling.')
+                show('Current device is not authorized. Enter Authorize this device for device operations and scheduling.')
 
     if action=='my profile':
 
@@ -2335,7 +2349,7 @@ def account_task(action):
     if not resource_dialog(
         messagebox.askyesno,
         'Authorize this Windows device',
-        'Register this PC for owner chat, evidence and Full System actions for 90 days? '
+        'Register this PC for owner chat, evidence and desktop actions for 90 days? '
         'The credential stays encrypted locally. Each sensitive operation still needs approval. '
         'No administrator authority granted.'
     ):
@@ -2349,7 +2363,7 @@ def account_task(action):
 
         device_token=key
 
-        show('Device registered and authenticated. Full System and scheduling can now be requested.')
+        show('Device registered and authenticated. device operations and scheduling can now be requested.')
 
         if not remember_now(lambda: account_task('my profile')):
             account_task('my profile')
@@ -2411,7 +2425,7 @@ def schedule_task(action):
             if resource_dialog(messagebox.askyesno,'Enable private reminders',
                 'Show due task titles in local dialogs while Athena is running and signed in? '
                 'No messages, OS scheduled jobs or external calendar writes. '
-                'Reminders stop on logout, Full System exit, restart or failed authentication. '
+                'Reminders stop on logout, Stop Control, restart or failed authentication. '
                 'Overdue tasks may alert again in a new session.') and active():
                 task_reminder_state=dict(generation=generation,session=session,owner=owner,data=data,seen=set())
                 show('Private reminders enabled for this session.')
@@ -2547,7 +2561,7 @@ def schedule_tick():
 
 
 def experience_task(action):
-    if busy or approving or not full.get() or not oauth_token: return
+    if busy or approving or not device_ready() or not oauth_token: return
     generation,session=epoch,oauth_token
     pending_task=last_task
 
@@ -2555,7 +2569,7 @@ def experience_task(action):
         return generation==epoch and oauth_token==session
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
         return verify_owner(API,request,device_token,session)
@@ -2567,7 +2581,7 @@ def experience_task(action):
     if action=='review last task':
 
         if not pending_task or pending_task[:2]!=(generation,session):
-            show_info('No completed material operation in this Full System session.')
+            show_info('No completed material operation in this session.')
             return
 
         _,_,owner,r=pending_task
@@ -2685,7 +2699,8 @@ def experience_task(action):
 
 def research_resources(query):
 
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     try:
@@ -2710,7 +2725,7 @@ def research_resources(query):
     ):
         return
 
-    if not active() or not full.get():
+    if not active() or not device_ready():
         return
 
     def received(result):
@@ -2728,10 +2743,10 @@ def research_resources(query):
 
                 '\nNo eligible leads. Try the existing research asset command or retry when the search allowance is available.'
             )
-            if result['status']=='completed' and software_candidate(query) and active() and full.get() and resource_dialog(
+            if result['status']=='completed' and software_candidate(query) and active() and device_ready() and resource_dialog(
                 messagebox.askyesno,'Alternative creation tools',
                 'No eligible catalog results. Review a candidate texture-creation tool and existing Blender alternatives? No download.'):
-                if active() and full.get(): software_task('research',query)
+                if active() and device_ready(): software_task('research',query)
             return
 
         options='\n'.join(
@@ -2749,7 +2764,7 @@ def research_resources(query):
             maxvalue=len(leads)
         )
 
-        if not n or not active() or not full.get():
+        if not n or not active() or not device_ready():
             return
 
         row=leads[n-1]
@@ -2757,7 +2772,7 @@ def research_resources(query):
 
         def open_page():
 
-            if not active() or not full.get() or not allowed_url(url,row['kind']):
+            if not active() or not device_ready() or not allowed_url(url,row['kind']):
                 return
 
             if not resource_dialog(
@@ -2770,12 +2785,12 @@ def research_resources(query):
             ):
                 return
 
-            if not active() or not full.get():
+            if not active() or not device_ready():
                 return
 
             def ready(_):
 
-                if active() and full.get():
+                if active() and device_ready():
 
                     if not webbrowser.open(url):
                         show('Default browser unavailable.')
@@ -2794,7 +2809,7 @@ def research_resources(query):
             'Fetch a bounded text excerpt from this page via Athena?\n'+url
         ):
 
-            if not active() or not full.get():
+            if not active() or not device_ready():
                 return
 
             def read_done(report):
@@ -2837,7 +2852,8 @@ def research_resources(query):
 
 
 def software_task(action,goal):
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
     generation,session=epoch,oauth_token
 
@@ -2845,7 +2861,7 @@ def software_task(action,goal):
         return generation==epoch and oauth_token==session
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
         return verify_owner(API,request,device_token,session)
@@ -2967,7 +2983,7 @@ def search_assets(text):
     ):
         return
 
-    if full.get():
+    if device_ready():
         if not webbrowser.open(
             'https://www.google.com/search?'+urlencode({'q':query})
         ):
@@ -2986,7 +3002,7 @@ def local_workflow(kind):
             and device_token == device
         )
 
-    if not active() or not full.get():
+    if not active() or not device_ready():
         return
 
     if kind == 'repair':
@@ -3090,7 +3106,7 @@ def local_workflow(kind):
 
     if (
         not active()
-        or not full.get()
+        or not device_ready()
         or not resource_dialog(
             messagebox.askyesno,
             'Approve local inspection',
@@ -3099,7 +3115,7 @@ def local_workflow(kind):
     ):
         return
 
-    if not active() or not full.get():
+    if not active() or not device_ready():
         return
 
     def run():
@@ -3118,7 +3134,7 @@ def local_workflow(kind):
 
     def done(report):
 
-        if active() and full.get():
+        if active() and device_ready():
 
             show(report)
 
@@ -3159,7 +3175,7 @@ def window_task(kind):
         if not active():
             raise PermissionError('Canceled')
 
-    if not full.get() or not active():
+    if not device_ready() or not active():
         return
 
     name = (
@@ -3207,7 +3223,7 @@ def window_task(kind):
 
     def received(snapshot):
 
-        if not active() or not full.get():
+        if not active() or not device_ready():
             return
 
         show(window_report(snapshot))
@@ -3250,7 +3266,7 @@ def window_task(kind):
         if (
             index is None
             or not active()
-            or not full.get()
+            or not device_ready()
         ):
             return
 
@@ -3266,7 +3282,7 @@ def window_task(kind):
         ):
             return
 
-        if not active() or not full.get():
+        if not active() or not device_ready():
             return
 
         def execute():
@@ -3281,7 +3297,7 @@ def window_task(kind):
 
         def completed(result):
 
-            if active() and full.get():
+            if active() and device_ready():
 
                 show(result)
                 voice_say(result)
@@ -3292,14 +3308,15 @@ def window_task(kind):
             'execute'
         )
 
-    if active() and full.get():
+    if active() and device_ready():
 
         work(scan, received)
 
 
 def task_plan_ui(action):
 
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     generation, session, device = (
@@ -3318,7 +3335,7 @@ def task_plan_ui(action):
 
     def valid():
 
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
 
@@ -3602,7 +3619,8 @@ def task_plan_ui(action):
 
 def repair_source_task(action):
 
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     generation, session, device = (
@@ -3620,7 +3638,7 @@ def repair_source_task(action):
         )
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
 
@@ -3773,7 +3791,8 @@ _frosty_receipt = None
 
 def frosty_task(action):
     global _frosty_receipt
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     generation, session, device = epoch, oauth_token, device_token
@@ -3783,7 +3802,7 @@ def frosty_task(action):
         return scope == (epoch, oauth_token, device_token)
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
         if not active():
@@ -3960,7 +3979,8 @@ def frosty_task(action):
 
 def mod_management_task(action):
 
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     generation, session, device = (
@@ -3979,7 +3999,7 @@ def mod_management_task(action):
 
     def valid():
 
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
 
@@ -4181,7 +4201,8 @@ def mod_management_task(action):
 
 
 def rig_animation_task(action):
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -4193,7 +4214,7 @@ def rig_animation_task(action):
                 and device==device_token)
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
         current_owner=verify_owner(API,request,device,session)
@@ -4323,7 +4344,8 @@ def rig_animation_task(action):
 
 
 def player2_task():
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
     generation,session,device=epoch,oauth_token,device_token
 
@@ -4332,7 +4354,7 @@ def player2_task():
                 and device==device_token)
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def info(text):
         if valid():
@@ -4355,7 +4377,7 @@ def player2_task():
         '\nVerify that it affects ONLY the next available game player (not any human), enter a local practice arena, '
         'then press Ctrl+Alt+Shift+F9 to approve the six-button drill.'
         '\nIf mapping is wrong, do not confirm. '
-        'Emergency: Ctrl+Alt+Shift+F10 or exit Full System.'
+        'Emergency: Ctrl+Alt+Shift+F10 or Stop Control.'
         '\n\nConfirm that you are offline, the game permits this input, '
         'and you accept the exact calibration and drill [LEFT RIGHT DOWN X Y B]?'):
         return
@@ -4384,7 +4406,8 @@ def player2_task():
 
 
 def game_ai_task(action):
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
     generation,session,device=epoch,oauth_token,device_token
 
@@ -4392,7 +4415,7 @@ def game_ai_task(action):
         return generation==epoch and session==oauth_token and device==device_token
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def auth():
         owner=verify_owner(API,request,device,session)
@@ -4529,13 +4552,13 @@ def game_ai_task(action):
 
 
 def combat_task(action):
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System for local combat.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device for local combat.')
         return
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         owner=verify_owner(API,request,device,session)
         if not active(): raise PermissionError('Canceled')
@@ -4642,7 +4665,7 @@ def combat_task(action):
             'Switch to the game; Athena sends one A calibration pulse. Check that it affects ONLY the next available game player (not any human). '
             'Enter the local arena and press Ctrl+Alt+Shift+F9 to confirm. '
             'Up to '+str(seconds)+' seconds / 48 matched decisions, each at most 3 steps. '
-            'Unknown scenes wait then stop; halt stops. Emergency Ctrl+Alt+Shift+F10 or exit Full System. '
+            'Unknown scenes wait then stop; halt stops. Emergency Ctrl+Alt+Shift+F10 or Stop Control. '
             'No online play, installs, uploads or modifications. Confirm the exact scope?'): return
         if not valid(): return
         def execute():
@@ -4683,8 +4706,8 @@ def handoff_task(action):
     if busy or approving or not oauth_token:
         show('Sign in with Discord to use device tasks.')
         return
-    if action=='receive' and not full.get():
-        show('Enter authenticated Full System on the target device first.')
+    if action=='receive' and not device_ready():
+        show('Authorize and sign in on the target Windows device first.')
         return
     generation,session,device=epoch,oauth_token,device_token
 
@@ -4692,7 +4715,7 @@ def handoff_task(action):
         return generation==epoch and session==oauth_token and device==device_token
 
     def valid():
-        return active() and (action!='receive' or full.get())
+        return active() and (action!='receive' or device_ready())
 
     def info(text):
         if valid():
@@ -4867,7 +4890,7 @@ def character_dialog(spec, edit=False, parent=None):
 
 
 def character_task(action):
-    if busy or approving or not oauth_token or not device_token:
+    if busy or approving or not device_ready():
         show('Use your authenticated and registered desktop for character references.')
         return
 
@@ -5036,8 +5059,8 @@ def mesh_plan_dialog(spec,parent=None):
 
 
 def character_mesh_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System before building the character.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device before building the character.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5048,7 +5071,7 @@ def character_mesh_task():
     def active():
         return generation==epoch and session==oauth_token and device==device_token
 
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
 
     def auth():
         if not active(): raise PermissionError('Canceled')
@@ -5155,8 +5178,8 @@ def character_mesh_task():
 
 
 def character_rig_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and enter Full System before building a character rig.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device before building a character rig.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5164,7 +5187,7 @@ def character_rig_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -5236,8 +5259,8 @@ def character_rig_task():
 
 
 def character_motion_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authorize this device and enter Full System to animate your character.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to animate your character.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5245,7 +5268,7 @@ def character_motion_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -5337,8 +5360,8 @@ def character_review_preview(path,parent):
 
 
 def character_visual_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and enter Full System to review character renders.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to review character renders.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5346,7 +5369,7 @@ def character_visual_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -5498,8 +5521,8 @@ def character_refine_dialog(names,parent,initial=None,advanced=False):
 
 
 def character_refine_task(source_hint=None):
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System before geometry refinement.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device before geometry refinement.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5507,7 +5530,7 @@ def character_refine_task(source_hint=None):
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -5586,8 +5609,8 @@ def character_refine_task(source_hint=None):
 
 
 def character_iteration_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and enter Full System to start a refinement cycle.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to start a refinement cycle.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5595,7 +5618,7 @@ def character_iteration_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -5754,8 +5777,8 @@ def character_detail_dialog(spec,names,initial,parent):
 
 
 def character_appearance_task(detail_mode=False):
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authorize this device and activate Full System before appearance refinement.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device before appearance refinement.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -5763,7 +5786,7 @@ def character_appearance_task(detail_mode=False):
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def load():
         owner=verify_owner(API,request,device,session)
         return owner,character_store(API,owner,device).load()
@@ -6017,8 +6040,8 @@ def character_animation_edit_dialog(revision,parent,initial=None):
 
 
 def character_animation_edit_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System to edit an existing character animation.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to edit an existing character animation.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -6026,7 +6049,7 @@ def character_animation_edit_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -6099,15 +6122,15 @@ def character_animation_edit_task():
 
 
 def character_choreography_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System to choreograph Athena animation.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to choreograph Athena animation.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.'); return
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -6184,8 +6207,8 @@ def character_choreography_task():
 
 
 def character_motion_review_task():
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System before motion review.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device before motion review.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -6193,7 +6216,7 @@ def character_motion_review_task():
     generation,session,device=epoch,oauth_token,device_token
     def active():
         return generation==epoch and session==oauth_token and device==device_token
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -6315,8 +6338,8 @@ def character_motion_review_task():
 
 
 def character_avatar_task(mode='build'):
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Authenticate and activate Full System to manage the desktop avatar.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Sign in and authorize this Windows device to manage the desktop avatar.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -6326,7 +6349,7 @@ def character_avatar_task(mode='build'):
     def active():
         return generation==epoch and session==oauth_token and device==device_token
 
-    def valid(): return active() and full.get()
+    def valid(): return active() and device_ready()
 
     def auth():
         if not active(): raise PermissionError('Canceled')
@@ -6504,8 +6527,8 @@ def character_avatar_task(mode='build'):
     work(load,loaded)
 
 def character_production_task(resume=False):
-    if busy or approving or not full.get() or not oauth_token or not device_token:
-        show('Athena: Enter authenticated Full System before character production.')
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Sign in and authorize this Windows device before character production.')
         return
     if process is not None and process.poll() is None:
         show('Another Blender operation is active.')
@@ -6514,7 +6537,7 @@ def character_production_task(resume=False):
     def active():
         return generation==epoch and session==oauth_token and device==device_token
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
     def auth():
         if not active(): raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
@@ -6709,7 +6732,8 @@ def character_production_task(resume=False):
 
 
 def desktop_intent_task(intent):
-    if busy or approving or not full.get() or not oauth_token:
+    if busy or approving or not device_ready():
+        show('Athena: Use an authenticated registered Windows device when no task or approval is active.')
         return
 
     generation,session,device=epoch,oauth_token,device_token
@@ -6722,7 +6746,7 @@ def desktop_intent_task(intent):
         )
 
     def valid():
-        return active() and full.get()
+        return active() and device_ready()
 
     def inspect():
         verify_owner(API,request,device,session)
@@ -6835,10 +6859,10 @@ def route_desktop_intent(text):
 
         return True
 
-    if not full.get() or not oauth_token:
+    if not device_ready() or not oauth_token:
         show(
             'Athena: Desktop goal recognized: '+intent.kind+
-            '. Sign in and activate Full System, then repeat the request.'
+            '. Sign in and authorize this Windows device, then repeat the request.'
         )
 
         return True
@@ -6978,10 +7002,10 @@ def device_command(text):
 
         return False
 
-    if not full.get():
+    if not device_ready():
 
         show(
-            'Athena: Activate Full System before operating Windows.'
+            'Athena: Sign in and authorize this Windows device before operating Windows.'
         )
 
         return True
@@ -6996,10 +7020,13 @@ def send(event=None):
 
     global image,oauth_token,token,remembered_login,pending_grant,remote_launch
 
-    if voice_kind == "listen":
-        voice_cancel()
-
+    global voice_pending
     text = entry.get().strip()
+    if text and not voice_dispatching:
+        voice_pending=None
+        voice_cancel()
+    elif voice_kind == "listen":
+        voice_cancel()
 
     if exit_requested(text):
         entry.delete(0,'end')
@@ -7007,6 +7034,9 @@ def send(event=None):
         return
 
     key=command_key(text)
+    if text and not voice_dispatching:
+        show('You: '+text)
+        visual_state('thinking','Command received')
 
     if key.startswith('hey athena '): key=key[4:]
     if key.startswith('athena '): key=key[7:]
@@ -7021,14 +7051,27 @@ def send(event=None):
         if key.startswith('disable'):
             remote_launch=False
             show('Athena: Remote app launch disabled.')
-        elif full.get() and oauth_token and device_token and not voice_dispatching and not busy:
-            remote_launch=resource_dialog(messagebox.askyesno,'Remote app launching',
-                'For this Full System session, permit authenticated owner requests to launch exact installed applications on this PC? No scripts, installers, elevation or arbitrary commands. Use disable remote app launch or exit Full System to revoke.')
-            show('Athena: Remote app launch '+('enabled.' if remote_launch else 'not enabled.'))
+        elif device_ready() and not voice_dispatching and not busy:
+            generation,session,device=epoch,oauth_token,device_token
+            allowed=resource_dialog(messagebox.askyesno,'Remote app launching',
+                'For this authenticated desktop session, permit authenticated owner requests to launch exact installed applications on this PC? No scripts, installers, elevation or arbitrary commands. Use disable remote app launch or Stop Control to revoke.')
+            if allowed and device_ready() and (generation,session,device)==(epoch,oauth_token,device_token):
+                def enabled(_):
+                    global remote_launch
+                    if device_ready() and (generation,session,device)==(epoch,oauth_token,device_token):
+                        remote_launch=True
+                        show('Athena: Remote app launch enabled.')
+                work(lambda:verify_owner(API,request,device,session),enabled)
+            else:
+                show('Athena: Remote app launch not enabled.')
         else:
-            show('Type enable remote app launch in your authenticated Full System console when idle.')
+            show('Type enable remote app launch in your authenticated desktop console when idle.')
         return
 
+    if key=='voice status':
+        entry.delete(0,'end')
+        show(voice_status.get()+' | Shared speech: '+speech_status)
+        return
     if key == 'lip sync status':
         entry.delete(0,'end')
         show(speech_stream.status() if speech_stream is not None else speech_status)
@@ -7036,7 +7079,7 @@ def send(event=None):
 
     if key == 'logout':
         if busy:
-            show('Wait for the active request to finish before logging out. Full System exit remains available.')
+            show('Wait for the active request to finish before logging out. Stop Control remains available.')
             return
         oauth_token=token=remembered_login=pending_grant=None
         stop_control()
@@ -7074,7 +7117,7 @@ def send(event=None):
             'hide visualizer':hide_visualizer,
             'summon athena':summon_visualizer,
             'analyze wallpaper':lambda: owner_action(text,analyze_wallpaper),
-            'desktop perception':start_perception,
+            'desktop perception':lambda: owner_action(text,start_perception),
             'stop perception':stop_perception,
             'enable hands free voice':lambda: (voice_enabled.set(True),voice_toggle()),
             'disable hands free voice':voice_stop,
@@ -7280,6 +7323,10 @@ def send(event=None):
 
     if not text:
         return
+    if not image and combat_command(key):
+        entry.delete(0,'end')
+        device_command(text)
+        return
     if not image and route_desktop_intent(text):
         entry.delete(0,'end')
         return
@@ -7397,8 +7444,6 @@ def send(event=None):
     image = None
 
     entry.delete(0, "end")
-    show("You: " + text)
-
     def received(result):
 
         if evidence_request:
@@ -7424,6 +7469,8 @@ def send(event=None):
 # HANDS-FREE WINDOWS VOICE
 
 voice_enabled = tk.BooleanVar(value=False)
+voice_status = tk.StringVar(value='Microphone off — select Enable voice')
+voice_button_text = tk.StringVar(value='Enable voice')
 
 voice_job = None
 voice_kind = None
@@ -7447,16 +7494,23 @@ $r = New-Object System.Speech.Recognition.SpeechRecognitionEngine
 
 try {
 
-    $g = New-Object System.Speech.Recognition.GrammarBuilder
+    try {
+        $g = New-Object System.Speech.Recognition.GrammarBuilder
+        $g.Culture = $r.RecognizerInfo.Culture
+        $g.Append((New-Object System.Speech.Recognition.Choices -ArgumentList (,[string[]]@('Athena','Hey Athena'))))
+        $g.AppendDictation()
 
-    $g.Culture = $r.RecognizerInfo.Culture
-
-    $g.Append((New-Object System.Speech.Recognition.Choices -ArgumentList (,[string[]]@('Athena','Hey Athena'))))
-    $g.AppendDictation()
-
-    $r.LoadGrammar(
-        (New-Object System.Speech.Recognition.Grammar -ArgumentList $g)
-    )
+        $r.LoadGrammar(
+            (New-Object System.Speech.Recognition.Grammar -ArgumentList $g)
+        )
+        $wake = New-Object System.Speech.Recognition.GrammarBuilder
+        $wake.Culture = $r.RecognizerInfo.Culture
+        $wake.Append((New-Object System.Speech.Recognition.Choices -ArgumentList (,[string[]]@('Athena','Hey Athena'))))
+        $r.LoadGrammar((New-Object System.Speech.Recognition.Grammar -ArgumentList $wake))
+    } catch {
+        $r.UnloadAllGrammars()
+        $r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+    }
 
     $r.SetInputToDefaultAudioDevice()
 
@@ -7583,6 +7637,8 @@ def voice_stop():
     global voice_pending
 
     voice_enabled.set(False)
+    voice_status.set('Microphone off')
+    voice_button_text.set('Enable voice')
 
     voice_pending = None
 
@@ -7600,8 +7656,11 @@ def voice_toggle():
     # Prevent recognition during the consent dialog.
 
     voice_enabled.set(False)
+    voice_status.set('Microphone off — awaiting permission')
+    voice_button_text.set('Enable voice')
+    generation=epoch
 
-    if messagebox.askyesno(
+    if resource_dialog(messagebox.askyesno,
 
         'Hands-free voice',
 
@@ -7612,9 +7671,11 @@ def voice_toggle():
         'Spoken replies use the configured Discord speech provider; reply text is sent to that service. '
         'Turn off Hands-free voice or use STOP CONTROL to disable it.'
 
-    ):
+    ) and generation==epoch:
 
         voice_enabled.set(True)
+        voice_status.set('Microphone enabled — say Athena')
+        voice_button_text.set('Disable voice')
 
         show(
             'Hands-free voice enabled. '
@@ -7628,7 +7689,7 @@ def voice_say(text):
 
     global voice_pending
 
-    if voice_enabled.get():
+    if voice_enabled.get() and device_token and re.fullmatch(PATTERN,device_token):
 
         voice_pending = text[:600]
 
@@ -7694,11 +7755,13 @@ def voice_start(kind, text=''):
             voice_job.terminate()
 
     voice_kind = kind
+    voice_status.set('Microphone listening — say Athena' if kind=='listen' else
+                     'Athena speaking — microphone resumes afterward')
 
     voice_discard = False
 
     voice_deadline = time.monotonic() + (
-        25 if kind == 'listen' else 110
+        25 if kind == 'listen' else 90
     )
 
     if kind == 'speak':
@@ -7712,7 +7775,7 @@ def voice_start(kind, text=''):
 
 def voice_dispatch(text):
 
-    global voice_dispatching
+    global voice_dispatching,voice_pending
 
     key = command_key(text)
 
@@ -7721,18 +7784,19 @@ def voice_dispatch(text):
         entry.delete(0,'end')
         return
 
-    if (
-        not voice_enabled.get()
-        or voice_pending
-    ):
-
+    if not voice_enabled.get():
         return
 
+    if key in ('athena','hey athena'):
+        voice_status.set('Wake phrase heard — say Athena followed by the request')
+        show('Wake phrase heard. Say Athena followed by your request.')
+        return
     if key.startswith('hey athena '): key=key[4:]
     if not key.startswith('athena ') or len(key) <= 7:
-
         return
 
+    voice_pending=None
+    voice_status.set('Wake phrase heard — processing')
     if busy or image is not None or entry.get().strip():
         visual_state('reply','Command not run: task or draft in progress')
         show('Athena: I heard you. Please retry after the active task or draft is finished.')
@@ -7817,8 +7881,7 @@ def voice_tick():
 
                 elif voice_kind == 'listen' and (
 
-                    (busy and not full.get())
-                    or approving
+                    approving
                     or voice_dispatching
                     or voice_pending
                     or not voice_enabled.get()
@@ -7852,12 +7915,13 @@ def voice_tick():
             voice_next = now + .7
 
             if discard or not voice_enabled.get():
-
+                if voice_enabled.get(): voice_status.set('Microphone waiting')
                 return
 
             if code != 0:
                 if kind=='listen':
                     voice_stop()
+                    voice_status.set('Microphone error — check Windows audio input and speech language')
                     visual_state('reply','Microphone unavailable. Open console (F8).')
                     show('Windows recognition unavailable. Check microphone and installed speech language; re-enable hands-free voice.')
                 else:
@@ -7879,15 +7943,17 @@ def voice_tick():
                 voice_dispatch(text[:1000])
 
             elif kind == 'speak' and not busy:
-
                 visual_state('idle')
+            if kind == 'listen' and not data.strip():
+                voice_status.set('No clear wake phrase heard — listening retries')
+            elif voice_enabled.get():
+                voice_status.set('Microphone waiting')
 
             return
 
         if (
 
             not voice_enabled.get()
-            or (busy and not full.get())
             or approving
             or voice_dispatching
             or root.grab_current()
@@ -7903,18 +7969,15 @@ def voice_tick():
 
             voice_start('speak', text)
 
-        elif full.get() or (image is None and not entry.get().strip()):
+        elif image is None and not entry.get().strip():
 
             voice_start('listen')
 
     except (OSError, ValueError, RuntimeError):
 
         voice_stop()
-
-        show(
-            'Hands-free voice stopped because '
-            'the local speech engine failed.'
-        )
+        voice_status.set('Microphone error — enable voice to retry')
+        show('Hands-free voice stopped because the local speech engine failed.')
 
     finally:
 
@@ -8047,6 +8110,22 @@ def start_perception():
 
 # APPLICATION CONTROLS
 
+def toggle_voice_button():
+    if voice_enabled.get():
+        voice_stop()
+    else:
+        voice_enabled.set(True)
+        voice_toggle()
+
+def report_ui_error(exc_type, exc, tb):
+    show('Athena: Local interface error: '+exc_type.__name__+'. Retry or use Stop Control.')
+
+root.report_callback_exception=report_ui_error
+tk.Button(controls,text='Send',command=send).pack(side='right')
+tk.Button(controls,textvariable=voice_button_text,command=toggle_voice_button).pack(side='left')
+tk.Button(controls,text='Stop Control',command=stop_control).pack(side='left')
+tk.Label(root,textvariable=voice_status,fg='white',bg='#101827').pack(pady=(0,5))
+
 tk.Button(
     bar,
     text='Login with Discord',
@@ -8062,7 +8141,7 @@ tk.Button(
 
 def remote_launch_tick():
     try:
-        if (full.get() and remote_launch and oauth_token and device_token
+        if (device_ready() and remote_launch
                 and not busy and not approving and not root.grab_current()
                 and not voice_dispatching):
             generation,session,device=epoch,oauth_token,device_token
@@ -8088,7 +8167,10 @@ def remote_launch_tick():
 
 def instance_tick():
     if restore_requested(instance_handles):
-        stop_control()
+        if full.get():
+            stop_control()
+        else:
+            root.deiconify()
         root.lift()
 
     root.after(250,instance_tick)

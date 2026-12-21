@@ -715,8 +715,7 @@ function registerClientRoutes(app) {
 
       const {
         text,
-        image,
-        fullSystem
+        image
       } = req.body || {};
 
       if (
@@ -747,16 +746,12 @@ function registerClientRoutes(app) {
           !device.scopes.includes("desktop_actions")
         ) return res.sendStatus(403);
 
-        return res.json(
-          fullSystem === true
-            ? {
-                action,
-                reply: "Device action requested."
-              }
-            : {
-                reply: "Activate Full System mode to run this action."
-              }
-        );
+        // Presentation mode is not authorization. The desktop still verifies
+        // the signed-in owner, registered device and local task approval.
+        return res.json({
+          action,
+          reply: "Device action requested. Confirm the operation on your authenticated desktop."
+        });
       }
 
       if (active) return res.sendStatus(429);

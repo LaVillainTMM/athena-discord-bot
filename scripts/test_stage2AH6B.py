@@ -208,6 +208,7 @@ class IntentTests(unittest.TestCase):
         ns={
             'interpret_intent':interpret,
             'full':mode,
+            'device_ready':mode.get,
             'oauth_token':'verified',
             'show':lambda s:calls.append('show'),
             'owner_action':lambda *a:calls.append('approval')
