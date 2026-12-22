@@ -46,7 +46,8 @@ STEPS={
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),
-        ('repair_diagnose','Diagnose Python and JSON source')
+        ('repair_diagnose','Diagnose Python and JSON source'),
+        ('repair_candidate','Prepare reviewed exact Python, JavaScript or JSON source repair copies')
     ),
     'mods':(
         ('mods_inventory','Inspect selected ZIP packages'),
@@ -75,6 +76,8 @@ STEPS={
     'window':(
         ('window_inspect','Inspect selected foreground application controls'),
         ('window_navigate','Select visible tabs or expand/collapse combo boxes with verified state'),
+        ('window_app_task','Plan and execute verified local application view operations'),
+        ('window_app_inspect','Inspect eligible local application workspace controls'),
     ),
     'launch':(
         ('launch','Request launch of the discovered exact application'),
@@ -83,10 +86,10 @@ STEPS={
 
 LIMITS={
     'blender':'Character specification and a new stylized humanoid blockout can start without a project. Generated blockouts now support verified FK character rigs and reusable template motion clips. Matched-view still rendering, provisional visual comparison and bounded relative geometry refinement of neutral generated rigs are supported. Owner-approved visual refinement cycles support paired before/after stills. Verified template animations now support timing and key-pose strength revisions. Fixed-camera sampled-pose review, Euler-rate diagnostics and approved motion corrections are supported. Local four-action and six-action GLB export, an optional editable facial blend-shape rig, speech-session mouth movement, CPU-rendered body sprite fallback, and approved desktop activation are supported. Advanced facial morphs, multi-view matched-camera review, bounded detail refinement and verified template-revision recreation are supported. Construct Character Details adds approved skinned fitted jacket, collar, belt, forearm bands, boot trim, hair locks and earrings on a preserved neutral rig, followed by matched renders and the existing six-clip deployment workflow. Refine proportions on the pre-detail copy. Choreograph your animation combines verified matching clips into a separate editable Blender timeline with eased keys, fixed-camera contact sheet and motion diagnostics. Whole-character generation to exact likeness, arbitrary topology and physical cloth or hair simulation remain unimplemented. Use Refine appearance across references for the multi-view workflow, then Deploy prepared desktop avatar to resume the verified six-clip export. Restore previous desktop avatar can reactivate a verified prior package. Managed avatars adapt rendering under sustained low frame rate. Start character production connects approved compatible geometry, matched reference review, six verified clips and a separate avatar export in a resumable local workspace. Simple local unanimated mesh scenes also support approved declarative modeling plans, per-step verification, resume and optional isolated preview.',
-    'repair':'Diagnostics only in this workflow; arbitrary code repair is not implemented.',
+    'repair':'Static diagnostics and owner-reviewed exact Python, JavaScript and JSON source repair candidates in separate copies. No automatic original overwrite, code execution or proof of application behavior.',
     'mods':'ZIP inspection and staging, bounded Frosty import, activation and deactivation through 1.0.6.3 UI Automation, with explicit approval and verified outcomes. Owner opens Install Mod dialog. Only fully exposed small lists, no automatic uninstall, no guaranteed game compatibility.',
     'player2':'Offline, permitted local use only. Configure local combat adds four calibrated states, owner-approved analog and button sequences, up to 90 seconds of local play and reviewed feedback. Separate local versus/co-op profiles add 2-6 custom visual states plus halt, right-stick controls and automatic next-slot lookup. Profiles are scoped by game, mode, owner, device and slot. Stage 2AH20 also supports foreground discovery, two fresh in-game confirmation gates, per-pulse visual re-observation and owner-approved private outcome learning. Controller mapping, actual gameplay and game compatibility still require owner verification.',
-    'window':'Read-only control inspection and explicitly approved visible tab/combobox navigation with state checks; not general arbitrary clicking.',
+    'window':'Read-only inspection and approved tab/combobox navigation; Stage 2AH21 adds bounded multi-step view tasks, view-only checkbox/radio controls, vertical scrolling, receipts and safe interruption handling. Not arbitrary clicking or text entry.',
     'launch':'Launching is not proof of readiness; separate exact-target confirmation required.'
 }
 

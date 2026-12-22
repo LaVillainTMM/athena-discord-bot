@@ -89,7 +89,7 @@ def wait_focus(active):
 
 def bridge(args, active, script_name="windowBridge.ps1"):
 
-    if script_name not in ("windowBridge.ps1", "navigationBridge.ps1"):
+    if script_name not in ("windowBridge.ps1", "navigationBridge.ps1", "appTaskBridge.ps1"):
         raise ValueError("Unsupported local UI adapter")
 
     check(active)
