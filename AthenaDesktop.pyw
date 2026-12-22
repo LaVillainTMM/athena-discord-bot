@@ -7416,7 +7416,16 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 from desktopMesh import part_roles
                 return mode,None,part_roles(shape),None
             if mode=='auto':
-                return production.inspect_existing(exe,source,spec,paths,active,authorize)
+                result=production.inspect_existing(exe,source,spec,paths,active,authorize)
+                if result[3] is not None and guided:
+                    import desktopExistingRig as existing_rig
+                    try:
+                        original,inventory=existing_rig.prepare(exe,source,active,authorize)
+                    except (ValueError,RuntimeError,TimeoutError) as e:
+                        result[3]['existing_error']=str(e)[:240]
+                    else:
+                        return 'existing',original,inventory,None
+                return result
             try:
                 if mode=='blockout':
                     stamp,manifest=character_rig_prepare(exe,source,spec,active)
@@ -7430,11 +7439,41 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
         def prepared(value):
             if not valid(): return
             verified_mode,stamp,manifest,diagnostic=value
+            if verified_mode=='existing':
+                import desktopExistingRig as existing_rig
+                info('Athena: Existing character rig verified: '+manifest['rig']+' | '+str(manifest['bones'])+
+                     ' bones. Bound meshes: '+', '.join(manifest['bound'])+
+                     '\nControls: '+', '.join(c['name'] for c in manifest['controls'].values()))
+                if manifest['missing']:
+                    info('Athena: Missing external textures: '+', '.join(manifest['missing']))
+                dest=resource_dialog(filedialog.askdirectory,title='Select folder for continued character copy',
+                                     initialdir=str(Path(source).parent))
+                if not dest or not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Authorize existing character animation',
+                    'Preserve your existing model, rig, clothing, materials and shape keys. Create a separate '
+                    'working copy with four small head and upper-body motions: idle, attentive, speaking-body '
+                    'and thinking. Verify keyframes and evaluated mesh motion after reopening. '
+                    'No source edits, texture changes, lip-sync, downloads or avatar activation. Continue?'):
+                    return
+                if not valid(): return
+                def continue_existing():
+                    authorize(); mesh_bind(spec,paths,active)
+                    return existing_rig.continue_copy(exe,source,stamp,manifest,dest,active,authorize)
+                def continued(result):
+                    if not valid(): return
+                    info('Athena: Existing character animation copy verified. '+result['path']+
+                        '\nActions: '+', '.join(result['clips'])+
+                        '\nReceipt: '+result['receipt']+
+                        '\nAppearance refinement, walking, greeting, facial motion and desktop export remain pending.')
+                info('Athena: Creating and verifying four existing-rig motion clips. Original preserved.')
+                work(continue_existing,continued,'execute',daemon=False)
+                return
             if diagnostic is not None:
                 inventory=diagnostic['inventory']
                 info('Athena: Existing project is not a verified reference-bound blockout or neutral rig. '
                      'Original preserved. Read-only rig inspection: '+json.dumps(inventory)[:3000]+
-                     '\nAn arbitrary or already animated model needs a separate compatible editing workflow. '
+                     '\nExisting-rig compatibility: '+diagnostic.get('existing_error','not evaluated')+
+                     '\nAn incompatible or already animated model needs a separate editing workflow. '
                      'No new character was substituted.')
                 return
             if manifest is None:
