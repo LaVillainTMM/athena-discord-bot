@@ -11,6 +11,7 @@ from animationCompat import bound_curves,bind_action
 
 mode,req,output,report=sys.argv[sys.argv.index('--')+1:]
 scene=bpy.context.scene
+phase='Inspect scene'
 
 def fail(condition,message):
     if condition: raise ValueError(message)
@@ -74,15 +75,39 @@ def snapshot():
     )
     missing=sorted(i.name for i in bpy.data.images if i.source=='FILE' and not i.packed_file
         and not os.path.isfile(bpy.path.abspath(i.filepath)))
-    digest=hashlib.sha256(json.dumps(static,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    def digest(value):
+        return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    component_digests={k:digest(v) for k,v in static.items()}
     original_actions=sorted(a.name for a in bpy.data.actions if not a.name.startswith(PREFIX))
     frame=scene.frame_start; step=min(24,(scene.frame_end-frame)//4)
     fail(step<2,'Scene timeline too short')
     return rig,bound,dict(rig=rig.name,bones=len(rig.data.bones),bound=sorted(meshes),
-        controls=controls,actions=original_actions,missing=missing,static=digest,
+        controls=controls,actions=original_actions,missing=missing,static=component_digests,
         frames=[frame+i*step for i in range(5)])
 
+def check_manifest(actual,approved):
+    for field in ('rig','bones','bound','actions','missing','frames'):
+        fail(actual[field]!=approved[field],'Project '+field+' changed')
+    for field,value in approved['static'].items():
+        fail(actual['static'].get(field)!=value,'Project '+field+' data changed')
+    fail(set(actual['controls'])!=set(approved['controls']),'Rig controls changed')
+    for role,c in actual['controls'].items():
+        expected=dict(approved['controls'][role])
+        base=expected.pop('base')
+        actual_meta=dict(c)
+        measured=actual_meta.pop('base')
+        fail(actual_meta!=expected,'Rig '+role+' control definition changed')
+        fail(len(base)!=len(measured) or not all(math.isclose(a,b,rel_tol=1e-6,abs_tol=2e-6)
+             for a,b in zip(base,measured)),'Rig '+role+' neutral pose changed')
+
+def preserve_unused():
+    # Preserve source ID blocks which would otherwise be purged on a save.
+    for collection in (bpy.data.actions,bpy.data.materials,bpy.data.images):
+        for item in collection:
+            if item.users==0: item.use_fake_user=True
+
 def pose(c,angle):
+    if angle==0: return list(c['base'])
     axis=c['axis']; base=c['base']
     if c['path']=='rotation_quaternion':
         vector=[0.,0.,0.]; vector[axis]=1.
@@ -125,7 +150,9 @@ def angles(clip,role):
     return CLIPS[clip] if role=='head' else tuple(v*.25 for v in CLIPS[clip])
 
 def create(rig,m):
+    global phase
     for name in CLIPS:
+        phase='Create '+name+' clip'
         restore(rig,m)
         for role,c in m['controls'].items():
             b=rig.pose.bones[c['name']]
@@ -140,10 +167,13 @@ def create(rig,m):
             curve.update()
 
 def verify(rig,bound,m):
+    global phase
+    phase='Measure neutral mesh'
     base=baseline(rig,bound,m); results={}
     scale=max(o.dimensions.length for o in bound)
     fail(not math.isfinite(scale) or scale<=0,'Invalid mesh scale')
     for name in CLIPS:
+        phase='Verify '+name+' clip'
         restore(rig,m)
         action=bpy.data.actions.get(PREFIX+name)
         fail(action is None or not action.use_fake_user,'Missing retained clip')
@@ -180,18 +210,22 @@ try:
     elif mode in ('create','verify'):
         approved=json.loads(Path(req).read_text(encoding='utf-8'))
         # JSON converts tuples to lists, so canonicalize the manifest.
-        fail(json.loads(json.dumps(m,sort_keys=True))!=approved,'Scene structure or controls changed')
+        phase='Compare scene with approved manifest'
+        check_manifest(m,approved)
+        m=approved
         if mode=='create':
             fail(rig.animation_data is not None or any(a.name.startswith(PREFIX) for a in bpy.data.actions),'Existing rig animation protected')
             fail(Path(output).exists() or Path(output).resolve()==Path(bpy.data.filepath).resolve(),'Refusing overwrite')
+            preserve_unused()
             create(rig,m)
         fail(sorted(a.name for a in bpy.data.actions if a.name.startswith(PREFIX))!=sorted(PREFIX+n for n in CLIPS),'Unexpected actions')
         results=verify(rig,bound,m)
         if mode=='create':
+            phase='Save separate animation copy'
             bpy.context.preferences.filepaths.save_version=0
             fail('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output,relative_remap=True),'Save failed')
         write(dict(manifest=m,clips=results))
     else: raise ValueError('Unknown operation')
 except Exception as e:
     if not Path(report).exists():
-        write({'error':str(e)[:240] if isinstance(e,ValueError) else type(e).__name__})
+        write({'error':phase+': '+(str(e)[:180] if isinstance(e,ValueError) else type(e).__name__)})

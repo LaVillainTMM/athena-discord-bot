@@ -71,7 +71,8 @@ def run_stage(exe,source,script,mode,specfile,output,report,check,*,diagnostics=
     # desktop operations continue to suppress subprocess output (private paths).
     with tempfile.TemporaryFile() as log:
         p=subprocess.Popen(args,stdout=log if diagnostics else subprocess.DEVNULL,
-                           stderr=subprocess.STDOUT if diagnostics else subprocess.DEVNULL,shell=False)
+                           stderr=subprocess.STDOUT if diagnostics else subprocess.DEVNULL,
+                           shell=False,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         deadline=time.monotonic()+120
         try:
             while p.poll() is None:

@@ -7457,10 +7457,20 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     return
                 if not valid(): return
                 def continue_existing():
-                    authorize(); mesh_bind(spec,paths,active)
-                    return existing_rig.continue_copy(exe,source,stamp,manifest,dest,active,authorize)
+                    try:
+                        authorize(); mesh_bind(spec,paths,active)
+                    except Exception as e:
+                        return {'failure':existing_rig.diagnostic('Reference and owner verification',e)}
+                    try:
+                        return existing_rig.continue_copy(exe,source,stamp,manifest,dest,active,authorize)
+                    except Exception as e:
+                        return {'failure':existing_rig.diagnostic('Existing rig continuation',e)}
                 def continued(result):
                     if not valid(): return
+                    if 'failure' in result:
+                        info('Athena: Existing character animation stopped. '+result['failure']+
+                             '\nNo unverified animation copy was published. Original project not overwritten.')
+                        return
                     info('Athena: Existing character animation copy verified. '+result['path']+
                         '\nActions: '+', '.join(result['clips'])+
                         '\nReceipt: '+result['receipt']+
