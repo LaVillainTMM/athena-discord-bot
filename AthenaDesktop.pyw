@@ -5253,15 +5253,18 @@ def character_task(action,on_saved=None,local_only=False):
             work(remove,lambda _:show('Private character specification deleted.'),daemon=False)
             return
 
-        def review(spec):
+        def review(spec,automatic=False):
             if not active(): return
-            notes=resource_dialog(character_dialog,spec,edit=True)
-            if notes is None or not active(): return
-            spec['fields']=notes
+            if automatic:
+                show(character_report(spec))
+            else:
+                notes=resource_dialog(character_dialog,spec,edit=True)
+                if notes is None or not active(): return
+                spec['fields']=notes
             if not resource_dialog(messagebox.askyesno,'Save character specification',
                 'Save this one owner/device-scoped encrypted specification, including any provisional model analysis? '
                 'It will replace the prior specification if one exists. No image bytes or local paths are saved. '
-                'This does not authorize Blender edits.'):
+                'This does not authorize Blender edits.'+ ('\n\n'+character_report(spec) if automatic else '')):
                 return
             def save():
                 if auth()!=owner: raise PermissionError('Owner changed')
@@ -5289,9 +5292,15 @@ def character_task(action,on_saved=None,local_only=False):
             'verify image decoding and extract an overall color palette. Any optional cloud analysis requires '
             'a separate approval. No files will be modified.'):
             return
+        automatic=on_saved is not None
         if action=='numbered':
-            folder=resource_dialog(filedialog.askdirectory,title='Select Desktop folder with pictures 1 through 5',
-                initialdir=str(Path.home()/'Desktop') if (Path.home()/'Desktop').is_dir() else str(Path.home()))
+            folder=str(Path.home()/'Desktop') if automatic and (Path.home()/'Desktop').is_dir() else None
+            if folder is not None:
+                try: auto_motion.numbered_references(folder)
+                except (ValueError,OSError): folder=None
+            if folder is None:
+                folder=resource_dialog(filedialog.askdirectory,title='Select Desktop folder with pictures 1 through 5',
+                    initialdir=str(Path.home()/'Desktop') if (Path.home()/'Desktop').is_dir() else str(Path.home()))
             if not folder or not active(): return
             try:
                 paths=auto_motion.numbered_references(folder)
@@ -5306,7 +5315,7 @@ def character_task(action,on_saved=None,local_only=False):
                     show('Athena: Expected exactly five references. No Blender edits made.')
                     return
             if not resource_dialog(messagebox.askyesno,'Confirm five numbered references',
-                'Use these five local files in the listed order? Label each actual viewpoint next.\n'+
+                'Use these five local files in the listed order?\n'+
                 '\n'.join(paths)):
                 return
         else:
@@ -5318,6 +5327,9 @@ def character_task(action,on_saved=None,local_only=False):
             return
         choices=[]
         for i,path in enumerate(paths,1):
+            if automatic:
+                choices.append((path,'other'))
+                continue
             choice=resource_dialog(simpledialog.askinteger,'Label reference '+str(i),
                 'Choose view for '+Path(path).name+'\n'+
                 '\n'.join(str(j)+'. '+v for j,v in enumerate(CHARACTER_VIEWS,1)),
@@ -5329,6 +5341,29 @@ def character_task(action,on_saved=None,local_only=False):
             rows,previews=result
             spec=character_draft(rows)
             if not active(): return
+            if automatic:
+                from desktopReferenceVision import local_profile,visual_proposal
+                proposal=local_profile(rows)
+                if proposal is not None:
+                    show('Athena: Exact original hashes match the locally stored visual review. Using its previously reviewed viewpoint and design proposals.')
+                    review(proposal,automatic=True)
+                    return
+                if not resource_dialog(messagebox.askyesno,'Authorize automatic visual reference analysis',
+                    'Classify viewpoints and visible design details using up to two Athena/Gemini vision requests. '
+                    'Only normalized JPEG previews are sent; no original files, paths or Blender project. '
+                    'Provider retention and charges may apply. Decline to pause without guessing.'):
+                    show('Athena: Automatic visual classification paused. No specification changed.')
+                    return
+                def classify():
+                    def fetch(payload):
+                        if auth()!=owner: raise PermissionError('Owner changed')
+                        return request(API+'/api/client/evidence',payload,device)
+                    return visual_proposal(rows,previews,fetch,active)
+                def classified(proposed):
+                    if active(): review(proposed,automatic=True)
+                show('Athena: Analyzing actual image content. Waiting for visual results.')
+                work(classify,classified)
+                return
             if local_only:
                 review(spec)
                 return
@@ -6976,7 +7011,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                      (' and exactly five references.' if numbered else '.'))
                 return
             if not resource_dialog(messagebox.askyesno,'Prepare local reference specification',
-                'Register your original reference images first, without cloud visual analysis? '
+                'Register original reference images with automatic visual classification? '
                 'Replacing the saved specification can prevent an older project from matching. '
                 'The original images and Blender project will not be modified.'):
                 info('Athena: Reference registration paused. No Blender edits made.')
@@ -7176,6 +7211,11 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             sides={}
             for r in spec['references']:
                 if r['view']=='side':
+                    from desktopReferenceVision import side_for
+                    matched=side_for(spec,r['id']) if guided else None
+                    if matched:
+                        sides[r['id']]=matched
+                        continue
                     side=resource_dialog(simpledialog.askinteger,'Match reference camera',
                         r['id']+' side reference: 1 = left, 2 = right',minvalue=1,maxvalue=2)
                     if side is None or not valid(): return
@@ -7355,6 +7395,11 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
         sides={}
         for r in spec['references']:
             if r['view']=='side':
+                from desktopReferenceVision import side_for
+                matched=side_for(spec,r['id']) if guided else None
+                if matched:
+                    sides[r['id']]=matched
+                    continue
                 side=resource_dialog(simpledialog.askinteger,'Match reference camera',
                     r['id']+' side reference: 1 = left, 2 = right',minvalue=1,maxvalue=2)
                 if side is None or not valid(): return

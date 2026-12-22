@@ -43,7 +43,7 @@ def numbered_references(folder):
     matches = []
     entries = list(folder.iterdir())
     for i in range(1, 6):
-        found = [p for p in entries if p.stem == str(i) and p.suffix.lower() in REFERENCE_FORMATS]
+        found = [p for p in entries if p.stem.casefold() in (str(i),'athena reference picture '+str(i)) and p.suffix.lower() in REFERENCE_FORMATS]
         if len(found) != 1:
             raise ValueError('Expected exactly one PNG/JPEG/WebP named '+str(i))
         matches.append(str(selected(found[0], False)))

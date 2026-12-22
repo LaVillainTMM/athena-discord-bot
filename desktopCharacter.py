@@ -194,7 +194,7 @@ def validate(spec):
 def report(spec):
     validate(spec)
     lines=['PRIVATE CHARACTER SPECIFICATION - no mesh generated',
-           'Source labels are owner supplied; palette includes background and lighting.']
+           'Source labels are owner-entered or approved visual estimates; palette includes background and lighting.']
     for r in spec['references']:
         lines.append(f"{r['id']} {r['view']}: {r['width']}x{r['height']} | "+', '.join(r['palette'])+'\nSHA-256 '+r['sha256'])
     missing=[v for v in ('front','side','back','face') if v not in {r['view'] for r in spec['references']}]

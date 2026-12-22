@@ -63,9 +63,12 @@ def suggested_plan(spec):
     for key,value in [('skin','skin'),('hair','hair'),('eyes','eyes'),
                       ('top','outfit')]:
         v=f.get(value,'')
-        if re.fullmatch(r'#[0-9a-fA-F]{6}',v): p[key]=v
-    if f.get('hair','').lower() in STYLES:
-        p['hair_style']=f['hair'].lower()
+        m=re.match(r'^(#[0-9a-fA-F]{6})(?:;|$)',v)
+        if m: p[key]=m.group(1)
+    for item in f.get('hair','').lower().split(';'):
+        if item.strip() in STYLES: p['hair_style']=item.strip()
+    bottom=re.search(r'(?:^|; )bottom=(#[0-9a-fA-F]{6})(?:;|$)',f.get('outfit',''))
+    if bottom: p['bottom']=bottom.group(1)
     candidates={}
     for item in f.get('proportions','').split(';'):
         k,sep,v=item.strip().partition('=')
