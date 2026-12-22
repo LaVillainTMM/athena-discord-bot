@@ -81,6 +81,8 @@ STEPS={
         ('window_navigate','Select visible tabs or expand/collapse combo boxes with verified state'),
         ('window_app_task','Plan and execute verified local application view operations'),
         ('window_app_inspect','Inspect eligible local application workspace controls'),
+        ('window_app_recipe','Plan ordered application view recipe with fresh inspection at every step'),
+        ('window_app_recipe_status','View application project checkpoint and receipts'),
     ),
     'launch':(
         ('launch','Request launch of the discovered exact application'),
@@ -92,7 +94,7 @@ LIMITS={
     'repair':'Static diagnostics and owner-reviewed exact Python, JavaScript and JSON source repair candidates in separate copies. No automatic original overwrite, code execution or proof of application behavior.',
     'mods':'ZIP inspection and staging, bounded Frosty import, activation and deactivation through 1.0.6.3 UI Automation, with explicit approval and verified outcomes. Owner opens Install Mod dialog. Only fully exposed small lists, no automatic uninstall, no guaranteed game compatibility.',
     'player2':'Offline, permitted local use only. Configure local combat adds four calibrated states, owner-approved analog and button sequences, up to 90 seconds of local play and reviewed feedback. Separate local versus/co-op profiles add 2-6 custom visual states plus halt, right-stick controls and automatic next-slot lookup. Profiles are scoped by game, mode, owner, device and slot. Stage 2AH20 also supports foreground discovery, two fresh in-game confirmation gates, per-pulse visual re-observation and owner-approved private outcome learning. Stage 2AH23 adds guided in-game feature calibration, read-only recognition diagnostics and bounded tactical switching when a configured visual transition stagnates. Controller mapping, actual gameplay and game compatibility still require owner verification.',
-    'window':'Read-only inspection and approved tab/combobox navigation; Stage 2AH21 adds bounded multi-step view tasks, view-only checkbox/radio controls, vertical scrolling, receipts and safe interruption handling. Not arbitrary clicking or text entry.',
+    'window':'Read-only inspection and approved tab/combobox navigation; Stage 2AH21 adds bounded multi-step view tasks, view-only checkbox/radio controls, vertical scrolling, receipts and safe interruption handling. Stage 2AH24 adds exact ordered selectors for newly revealed view controls, fresh postcondition checks, read-only reconciliation, optional local result preview and explicit handoff to dedicated project workflows. Not arbitrary clicking or text entry.',
     'launch':'Launching is not proof of readiness; separate exact-target confirmation required.'
 }
 
