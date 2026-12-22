@@ -87,7 +87,10 @@ def wait_focus(active):
         time.sleep(.1)
 
 
-def bridge(args, active):
+def bridge(args, active, script_name="windowBridge.ps1"):
+
+    if script_name not in ("windowBridge.ps1", "navigationBridge.ps1"):
+        raise ValueError("Unsupported local UI adapter")
 
     check(active)
 
@@ -105,7 +108,7 @@ def bridge(args, active):
     script = (
         Path(__file__).resolve().parent
         / 'scripts'
-        / 'windowBridge.ps1'
+        / script_name
     )
 
     wait_focus(active)
