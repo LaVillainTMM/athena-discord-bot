@@ -64,6 +64,7 @@ from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine
 import desktopAppearance as appearance
 import desktopAutoRefine as auto_refine
 import desktopProduction as production
+import desktopReferenceBuild as reference_build
 import desktopDeployment as deployment
 import desktopDetail as character_detail
 from desktopExperience import scope_key as deployment_scope
@@ -6624,7 +6625,7 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False):
+def character_production_task(resume=False, reference_driven=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -6733,6 +6734,84 @@ def character_production_task(resume=False):
                     '\nOriginals are preserved. No cloud analysis, downloads or installation. Motion requires separate approval.'):
                     return
                 if valid(): run_phase(folder,state,False)
+
+        if reference_driven:
+            sides={}
+            for r in spec['references']:
+                if r['view']=='side':
+                    side=resource_dialog(simpledialog.askinteger,'Match reference camera',
+                        r['id']+' side reference: 1 = left, 2 = right',minvalue=1,maxvalue=2)
+                    if side is None or not valid(): return
+                    sides[r['id']]=('left','right')[side-1]
+            advanced=resource_dialog(messagebox.askyesnocancel,'Desktop facial rig',
+                'Include the advanced editable facial rig when the final avatar is exported? '
+                'Yes: advanced face and sprite fallback. No: six clips and sprite fallback. Cancel: stop.')
+            if advanced is None or not valid(): return
+            dest=resource_dialog(filedialog.askdirectory,title='Select folder for new reference-guided character')
+            if not dest or not valid(): return
+            count=sum(r['view'] in review_views for r in spec['references'])
+            if not resource_dialog(messagebox.askyesno,'Authorize reference-guided construction',
+                'Build and rig a new baseline, compare the saved references, construct up to ONE new '
+                'reference-guided candidate with bounded facial/body geometry, colors and fitted components, '
+                'then render and re-evaluate it. Approve up to '+str(2*count)+' normalized reference/render '
+                'pair requests to Athena and Gemini; provider retention may apply. '
+                'No original images or Blender files uploaded. No downloads, scripts from the model, '
+                'existing project edits or avatar activation. CPU renders may take a long time. '
+                'A stylized result is not guaranteed exact likeness. Motion needs separate approval.'):
+                info('Reference construction not authorized.');return
+            if not valid(): return
+            import queue
+            events=queue.Queue()
+            ended=threading.Event()
+            def pump_design():
+                if not valid(): return
+                while True:
+                    try: step=events.get_nowait()
+                    except queue.Empty: break
+                    show('Athena: '+step)
+                    visual_state('execute',step)
+                if not ended.is_set(): root.after(300,pump_design)
+            def fetch(payload):
+                authorize()
+                return fetch_plan(API,request,device,session,payload,active,verify_owner)
+            def execute_design():
+                try:
+                    return reference_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch,
+                                               active,authorize,notify=events.put)
+                finally: ended.set()
+            def built_design(result):
+                if not valid(): return
+                info('Athena: Reference construction '+result['status']+
+                     ' | Visual requests '+str(result['calls'])+'/'+str(result['limit'])+
+                     '\nBaseline rig: '+result['baseline']+'\nDesign receipt: '+result['design_receipt']+
+                     '\nProvisional changes: '+str(result['design']['changes'])+
+                     '\nFitted groups: '+str(result['design']['groups'])+
+                     '\nHeld: '+str(result['design']['held']))
+                if result.get('candidate'):
+                    info('Candidate rig: '+result['candidate']+'\nProduction checkpoint: '+result['checkpoint'])
+                if result.get('review_receipt'): info('Review receipt: '+result['review_receipt'])
+                for row in result.get('sheets',[]):
+                    if not valid(): return
+                    if production.digest_file(row['path'],active,8*1024*1024)!=row['sha256']:
+                        info('Comparison changed; review stopped.');return
+                    resource_dialog(character_review_preview,row['path'])
+                if result['status']!='candidate_ready':
+                    info('Athena: No automatic continuation. '+result.get('reason','Final visual analysis incomplete')+
+                         '. Local work retained for manual review or resume.')
+                    for sheet in result['baseline_sheets']:
+                        if not valid(): return
+                        resource_dialog(character_review_preview,sheet)
+                    return
+                info('Remaining possible corrections (not applied): '+str(result['residual']['changes'])+
+                     '\nVisual suggestions are provisional, not measurements or a likeness score.')
+                folder=Path(result['checkpoint']).parent
+                def load_candidate():
+                    authorize()
+                    return production.load(folder,spec,scope,active)
+                work(load_candidate,lambda state:review_or_run(folder,state))
+            work(execute_design,built_design,'execute',daemon=False)
+            root.after(100,pump_design)
+            return
 
         if resume:
             receipt=resource_dialog(filedialog.askopenfilename,title='Select Production.json checkpoint',
@@ -6902,6 +6981,7 @@ def desktop_intent_task(intent):
             'blender_character_choreography':character_choreography_task,
             'blender_production':character_production_task,
             'blender_auto_refine':lambda:character_appearance_task(automatic=True),
+            'blender_reference_build':lambda:character_production_task(reference_driven=True),
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -7234,6 +7314,16 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in ('build character from references','create your character from reference images in blender',
+               'create your character from references','construct your character from references',
+               'desktop task build character from references'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_production_task(reference_driven=True)
+        else:
+            show('Use reference construction without an evidence attachment.')
+        return
 
     if key in ('finish your desktop animation','start character production','resume character production'):
         entry.delete(0,'end')

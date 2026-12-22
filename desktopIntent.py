@@ -38,7 +38,8 @@ STEPS={
         ('blender_character_detail','Construct and verify fitted character details in a new copy'),
         ('blender_character_choreography','Compose verified animation clips with eased transitions and motion contact sheet'),
         ('blender_production','Run resumable character production with appearance review, six clips and avatar export'),
-        ('blender_auto_refine','Run two bounded autonomous appearance passes with final owner review')
+        ('blender_auto_refine','Run two bounded autonomous appearance passes with final owner review'),
+        ('blender_reference_build','Construct a reference-guided character, rig, detail and matched review candidate')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),

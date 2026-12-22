@@ -11,6 +11,16 @@ MEASURES={
     'shoulders':(.19,.29,.24),'hips':(.15,.26,.20),
     'legs':(.44,.55,.49),'depth':(.09,.16,.12)
 }
+# Optional absolute construction multipliers. Legacy plans remain valid and unchanged.
+FEATURES={
+    'jaw_width':(.85,1.15,1.),'cheek_width':(.85,1.15,1.),
+    'eye_width':(.85,1.15,1.),'eye_height':(.85,1.15,1.),
+    'eye_spacing':(.90,1.10,1.),'nose_width':(.85,1.15,1.),
+    'nose_depth':(.85,1.15,1.),'mouth_width':(.85,1.15,1.),
+    'brow_width':(.85,1.15,1.),'waist_width':(.85,1.15,1.),
+    'arm_width':(.85,1.15,1.),'leg_width':(.85,1.15,1.),
+    'hair_volume':(.90,1.10,1.),'hair_length':(.90,1.10,1.)
+}
 COLORS={'skin':'#C89477','hair':'#30232A','eyes':'#6B93AD',
         'top':'#385269','bottom':'#293746','shoes':'#262832'}
 STYLES=('short','long','none')
@@ -18,10 +28,12 @@ HEX=re.compile(r'[a-f0-9]{64}')
 FIXED={'white':'#F6F2EE','dark':'#17151B','mouth':'#80544F'}
 
 def checked_plan(plan):
-    if not isinstance(plan,dict) or set(plan)!=set(MEASURES)|set(COLORS)|{'hair_style'}:
+    legacy=set(MEASURES)|set(COLORS)|{'hair_style'}
+    if not isinstance(plan,dict) or set(plan) not in (legacy,legacy|set(FEATURES)):
         raise ValueError('Invalid mesh plan fields')
     p=dict(plan)
-    for k,(lo,hi,_) in MEASURES.items():
+    measures=MEASURES if set(p)==legacy else MEASURES|FEATURES
+    for k,(lo,hi,_) in measures.items():
         v=p[k]
         if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:
             raise ValueError('Invalid '+k)
@@ -65,7 +77,7 @@ def parse_plan(text):
         if not line.strip(): continue
         k,sep,v=line.strip().partition('=')
         if not sep or k in p: raise ValueError('Use one field=value per line')
-        p[k]=float(v) if k in MEASURES else v.strip()
+        p[k]=float(v) if k in MEASURES or k in FEATURES else v.strip()
     return checked_plan(p)
 
 def bind_references(spec,paths,active):

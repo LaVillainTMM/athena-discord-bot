@@ -4,12 +4,13 @@ from pathlib import Path
 from mathutils import Vector
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from desktopMesh import checked_request,part_roles,COLORS,FIXED
+from desktopMesh import checked_request,part_roles,COLORS,FIXED,FEATURES
 from desktopEditing import linear_color
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=checked_request(json.loads(Path(request).read_text(encoding='utf-8')))
 p=req['plan']; H=p['height']; roles=part_roles(p)
+f={k:p.get(k,default) for k,(_,_,default) in FEATURES.items()}
 scene=bpy.context.scene
 
 def make_material(role,color):
@@ -79,21 +80,21 @@ def build():
     hip=p['legs']; sw=p['shoulders']; hw=p['hips']; depth=p['depth']
     waist=hip+.09; chest=shoulder-.065
 
-    loft('Torso',[(hip+.025,hw*.43,depth*.48,0),(waist,hw*.38,depth*.43,0),
+    loft('Torso',[(hip+.025,hw*.43,depth*.48,0),(waist,hw*.38*f['waist_width'],depth*.43,0),
         (chest,sw*.46,depth*.52,0),(shoulder-.023,sw*.49,depth*.44,0),
         (shoulder+.005,sw*.36,depth*.32,0)])
 
     ball('Pelvis',(0,0,hip+.012),(hw*.5,depth*.53,.073))
     ball('Neck',(0,0,shoulder+.042),(.034,.032,.055))
 
-    loft('Head',[(1-hh,.024,hh*.22,-.006),(1-hh+hh*.12,hh*.24,hh*.3,-.004),
-        (hz-hh*.11,hh*.34,hh*.36,0),(hz+hh*.08,hh*.35,hh*.38,.004),
+    loft('Head',[(1-hh,.024,hh*.22,-.006),(1-hh+hh*.12,hh*.24*f['jaw_width'],hh*.3,-.004),
+        (hz-hh*.11,hh*.34*f['cheek_width'],hh*.36,0),(hz+hh*.08,hh*.35,hh*.38,.004),
         (hz+hh*.29,hh*.30,hh*.33,.007),(1-hh*.03,hh*.13,hh*.16,.005),
         (1,hh*.012,hh*.014,.005)])
 
     face_y=-hh*.35
-    ball('Nose',(0,face_y-.008,hz-.008),(hh*.067,hh*.10,hh*.10))
-    ball('Mouth',(0,face_y+.004,hz-hh*.21),(hh*.13,.004,hh*.027))
+    ball('Nose',(0,face_y-.008,hz-.008),(hh*.067*f['nose_width'],hh*.10*f['nose_depth'],hh*.10))
+    ball('Mouth',(0,face_y+.004,hz-hh*.21),(hh*.13*f['mouth_width'],.004,hh*.027))
 
     for side,sign in [('L',1),('R',-1)]:
         x=lambda v:sign*v
@@ -102,31 +103,31 @@ def build():
         c=(x(sw*.48+.13),-.006,shoulder-.285)
         d=(x(sw*.48+.156),-.012,shoulder-.345)
 
-        limb('UpperArm.'+side,a,b,.035,.035,.022)
-        limb('Forearm.'+side,b,c,.026,.026,.013)
+        limb('UpperArm.'+side,a,b,.035*f['arm_width'],.035*f['arm_width'],.022)
+        limb('Forearm.'+side,b,c,.026*f['arm_width'],.026*f['arm_width'],.013)
         limb('Hand.'+side,c,d,.024,.017,.01)
 
         a=(x(hw*.25),0,hip)
         b=(x(hw*.27),0,.085+(hip-.085)*.53)
         c=(x(hw*.30),0,.082)
 
-        limb('Thigh.'+side,a,b,.052,.049,.033)
-        limb('Shin.'+side,b,c,.036,.033,.018)
+        limb('Thigh.'+side,a,b,.052*f['leg_width'],.049*f['leg_width'],.033)
+        limb('Shin.'+side,b,c,.036*f['leg_width'],.033*f['leg_width'],.018)
         ball('Foot.'+side,(c[0],-.039,.043),(.038,.073,.043))
 
         ball('Ear.'+side,(x(hh*.335),0,hz-.004),(hh*.07,hh*.08,hh*.13))
 
-        ex=x(hh*.15); ez=hz+hh*.045
-        ball('Eye.'+side,(ex,face_y,ez),(hh*.105,hh*.046,hh*.065))
-        ball('Iris.'+side,(ex,face_y-hh*.041,ez),(hh*.045,hh*.017,hh*.046))
-        ball('Pupil.'+side,(ex,face_y-hh*.055,ez),(hh*.022,hh*.009,hh*.025))
-        ball('Brow.'+side,(ex,face_y+.004,ez+hh*.105),(hh*.11,.007,hh*.024))
+        ex=x(hh*.15*f['eye_spacing']); ez=hz+hh*.045
+        ball('Eye.'+side,(ex,face_y,ez),(hh*.105*f['eye_width'],hh*.046,hh*.065*f['eye_height']))
+        ball('Iris.'+side,(ex,face_y-hh*.041,ez),(hh*.045*f['eye_width'],hh*.017,hh*.046*f['eye_height']))
+        ball('Pupil.'+side,(ex,face_y-hh*.055,ez),(hh*.022*f['eye_width'],hh*.009,hh*.025*f['eye_height']))
+        ball('Brow.'+side,(ex,face_y+.004,ez+hh*.105),(hh*.11*f['brow_width'],.007,hh*.024))
 
     if p['hair_style']!='none':
-        ball('HairCap',(0,hh*.075,hz+hh*.23),(hh*.385,hh*.42,hh*.31))
+        ball('HairCap',(0,hh*.075,hz+hh*.23),(hh*.385*f['hair_volume'],hh*.42*f['hair_volume'],hh*.31))
 
     if p['hair_style']=='long':
-        ball('HairBack',(0,hh*.24,shoulder+.014),(hh*.39,hh*.24,hh*.68))
+        ball('HairBack',(0,hh*.24,shoulder+.014),(hh*.39*f['hair_volume'],hh*.24*f['hair_volume'],hh*.68*f['hair_length']))
 
     for i,r in enumerate(req['references']):
         path=Path(request).parent/(r['id']+'.jpg')
