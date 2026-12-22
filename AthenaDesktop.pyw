@@ -6980,6 +6980,79 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
+def existing_appearance_task():
+    import desktopExistingAppearance as appearance_edit
+    from desktopExistingRig import diagnostic
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Authorize this registered device before refining the character.');return
+    generation,session,device=epoch,oauth_token,device_token
+    def active(): return generation==epoch and session==oauth_token and device==device_token
+    def valid(): return active() and device_ready()
+    def auth():
+        if not active():raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active():raise PermissionError('Canceled')
+        return owner
+    def loaded(value):
+        if not valid():return
+        owner,spec=value
+        if spec is None:
+            show('Athena: Save the character reference specification first.');return
+        def authorize():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+        exe=find_blender() or resource_dialog(filedialog.askopenfilename,
+            title='Select installed Blender',filetypes=[('Blender executable','blender.exe')])
+        if not exe or not valid():return
+        source=resource_dialog(filedialog.askopenfilename,title='Select verified Athena_Styled_Continued.blend',
+            filetypes=[('Continued character','Athena_Styled_Continued.blend')])
+        if not source or not valid():return
+        paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL original character reference pictures',
+            filetypes=[('Images','*.webp *.png *.jpg *.jpeg')])
+        if not paths or not valid():return
+        def prepare():
+            try:return appearance_edit.prepare(exe,source,spec,paths,active,authorize)
+            except Exception as e:return {'failure':diagnostic('Appearance preflight',e)}
+        def prepared(p):
+            if not valid():return
+            if 'failure' in p:show('Athena: '+p['failure']);return
+            if not p['plan']:
+                show('Athena: No safely matched direct texture channels with saved colors. No edits made.\n' +
+                     '\n'.join(p['inventory'].get('channels',[])));return
+            lines=['Edit only these verified texture channels:']
+            lines.extend(r['role']+' | '+r['material']+' | '+r['color']+' | tint '+str(r['factor']) for r in p['plan'])
+            lines.append('Preserve original textures, geometry and actions. Render before and after. '
+                         'No hidden geometry reconstruction, downloads, uploads or avatar activation.')
+            if not resource_dialog(messagebox.askyesno,'Approve appearance changes','\n'.join(lines)):return
+            if not valid():return
+            parent=resource_dialog(filedialog.askdirectory,title='Choose local parent folder for refined copy',
+                                   initialdir=str(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))))
+            if not parent or not valid():return
+            def execute():
+                try:return appearance_edit.apply(exe,source,spec,paths,p,parent,active,authorize)
+                except Exception as e:return {'failure':diagnostic('Appearance operation',e)}
+            def completed(result):
+                if not valid():return
+                if 'failure' in result:show('Athena: '+result['failure']);return
+                show('Athena: Verified appearance copy: '+result['path']+
+                     '\nEdited roles: '+', '.join(result['roles'])+
+                     '\nFour existing motion clips preserved. Receipt: '+result['receipt'])
+                if production.digest_file(result['comparison'],active,8*1024*1024)!=result['comparison_sha256']:
+                    show('Comparison file changed; preview stopped.');return
+                resource_dialog(character_review_preview,result['comparison'])
+                if valid() and resource_dialog(messagebox.askyesno,'Open Blender visibly',
+                    'Open the verified refined character in the Blender desktop application? '
+                    'The original remains untouched.'):
+                    work(lambda:appearance_edit.open_verified(exe,result,active,authorize),
+                        lambda _:show('Athena: Visible Blender launch requested. Review the refined character and play its animation.'),
+                        'execute')
+            show('Athena: Rendering before and after and verifying the refined copy. This may take several minutes.')
+            work(execute,completed,'execute',daemon=False)
+        show('Athena: Inspecting the saved character and original references.')
+        work(prepare,prepared)
+    work(lambda:(lambda owner:(owner,character_store(API,owner,device).load()))(auth()),loaded)
+
+
 def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False, atelier=False,
                               guided=False, prefer_existing=False, numbered=False, selected_refs=None):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
@@ -8660,6 +8733,12 @@ def send(event=None):
             character_production_task(reference_driven=True)
         else:
             show('Use reference construction without an evidence attachment.')
+        return
+
+    if key in ('refine existing character appearance','refine your existing character appearance in blender'):
+        entry.delete(0,'end')
+        if image is None and not busy: existing_appearance_task()
+        else: show('Use saved references, without an evidence attachment.')
         return
 
     if key in ('finish your desktop animation','start character production','resume character production',

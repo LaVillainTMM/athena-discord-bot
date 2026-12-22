@@ -60,7 +60,7 @@ def fingerprint(project,check):
     return (*before,h.hexdigest())
 
 
-def run_stage(exe,source,script,mode,specfile,output,report,check,*,diagnostics=False):
+def run_stage(exe,source,script,mode,specfile,output,report,check,*,diagnostics=False,timeout=120):
     current(check)
     args=[
         str(exe),'--background','--factory-startup','--disable-autoexec',
@@ -73,7 +73,7 @@ def run_stage(exe,source,script,mode,specfile,output,report,check,*,diagnostics=
         p=subprocess.Popen(args,stdout=log if diagnostics else subprocess.DEVNULL,
                            stderr=subprocess.STDOUT if diagnostics else subprocess.DEVNULL,
                            shell=False,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        deadline=time.monotonic()+120
+        deadline=time.monotonic()+min(300,max(1,timeout))
         try:
             while p.poll() is None:
                 current(check)

@@ -201,31 +201,32 @@ def verify(rig,bound,m):
     scene.frame_set(m['frames'][0])
     return results
 
-try:
-    scene.frame_set(scene.frame_start)
-    rig,bound,m=snapshot()
-    if mode=='inspect':
-        fail(rig.animation_data is not None or any(a.name.startswith(PREFIX) for a in bpy.data.actions),'Existing rig actions protected')
-        write(m)
-    elif mode in ('create','verify'):
-        approved=json.loads(Path(req).read_text(encoding='utf-8'))
-        # JSON converts tuples to lists, so canonicalize the manifest.
-        phase='Compare scene with approved manifest'
-        check_manifest(m,approved)
-        m=approved
-        if mode=='create':
-            fail(rig.animation_data is not None or any(a.name.startswith(PREFIX) for a in bpy.data.actions),'Existing rig animation protected')
-            fail(Path(output).exists() or Path(output).resolve()==Path(bpy.data.filepath).resolve(),'Refusing overwrite')
-            preserve_unused()
-            create(rig,m)
-        fail(sorted(a.name for a in bpy.data.actions if a.name.startswith(PREFIX))!=sorted(PREFIX+n for n in CLIPS),'Unexpected actions')
-        results=verify(rig,bound,m)
-        if mode=='create':
-            phase='Save separate animation copy'
-            bpy.context.preferences.filepaths.save_version=0
-            fail('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output,relative_remap=True),'Save failed')
-        write(dict(manifest=m,clips=results))
-    else: raise ValueError('Unknown operation')
-except Exception as e:
-    if not Path(report).exists():
-        write({'error':phase+': '+(str(e)[:180] if isinstance(e,ValueError) else type(e).__name__)})
+if __name__=='__main__':
+    try:
+        scene.frame_set(scene.frame_start)
+        rig,bound,m=snapshot()
+        if mode=='inspect':
+            fail(rig.animation_data is not None or any(a.name.startswith(PREFIX) for a in bpy.data.actions),'Existing rig actions protected')
+            write(m)
+        elif mode in ('create','verify'):
+            approved=json.loads(Path(req).read_text(encoding='utf-8'))
+            # JSON converts tuples to lists, so canonicalize the manifest.
+            phase='Compare scene with approved manifest'
+            check_manifest(m,approved)
+            m=approved
+            if mode=='create':
+                fail(rig.animation_data is not None or any(a.name.startswith(PREFIX) for a in bpy.data.actions),'Existing rig animation protected')
+                fail(Path(output).exists() or Path(output).resolve()==Path(bpy.data.filepath).resolve(),'Refusing overwrite')
+                preserve_unused()
+                create(rig,m)
+            fail(sorted(a.name for a in bpy.data.actions if a.name.startswith(PREFIX))!=sorted(PREFIX+n for n in CLIPS),'Unexpected actions')
+            results=verify(rig,bound,m)
+            if mode=='create':
+                phase='Save separate animation copy'
+                bpy.context.preferences.filepaths.save_version=0
+                fail('FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output,relative_remap=True),'Save failed')
+            write(dict(manifest=m,clips=results))
+        else: raise ValueError('Unknown operation')
+    except Exception as e:
+        if not Path(report).exists():
+            write({'error':phase+': '+(str(e)[:180] if isinstance(e,ValueError) else type(e).__name__)})
