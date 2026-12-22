@@ -65,6 +65,7 @@ import desktopAppearance as appearance
 import desktopAutoRefine as auto_refine
 import desktopProduction as production
 import desktopReferenceBuild as reference_build
+import desktopAutoMotion as auto_motion
 import desktopDeployment as deployment
 import desktopDetail as character_detail
 from desktopExperience import scope_key as deployment_scope
@@ -4993,8 +4994,22 @@ def character_task(action):
             'verify image decoding and extract an overall color palette. Any optional cloud analysis requires '
             'a separate approval. No files will be modified.'):
             return
-        paths=resource_dialog(filedialog.askopenfilenames,title='Select up to six character references',
-                              filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+        if action=='numbered':
+            folder=resource_dialog(filedialog.askdirectory,title='Select Desktop folder with pictures 1 through 5',
+                initialdir=str(Path.home()/'Desktop') if (Path.home()/'Desktop').is_dir() else str(Path.home()))
+            if not folder or not active(): return
+            try:
+                paths=auto_motion.numbered_references(folder)
+            except (ValueError,OSError) as e:
+                show('Athena: '+str(e)+'. Use Character reference setup to select images manually.')
+                return
+            if not resource_dialog(messagebox.askyesno,'Confirm five numbered references',
+                'Use these five local files in numeric order? Label each actual viewpoint next.\n'+
+                '\n'.join(paths)):
+                return
+        else:
+            paths=resource_dialog(filedialog.askopenfilenames,title='Select up to six character references',
+                                  filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
         if not paths or not active(): return
         if len(paths)>6:
             show('Select at most six references.')
@@ -6625,7 +6640,7 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False, reference_driven=False):
+def character_production_task(resume=False, reference_driven=False, optimize=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -6702,10 +6717,83 @@ def character_production_task(resume=False, reference_driven=False):
             work(execute,completed,'execute',daemon=False)
             root.after(100,pump)
 
+        def optimize_motion(folder,state):
+            if not valid(): return
+            if not resource_dialog(messagebox.askyesno,'Approve six-clip motion review',
+                'Build any remaining verified template clips, render five front-view key poses per clip, '
+                'and create at most one timing/strength revision per action, followed by new key-pose renders. '
+                'This can require 30–60 CPU renders, in addition to clip inspection and rig verification. '
+                'Original projects are preserved. No avatar export or activation until separately approved.'):
+                return
+            cloud=resource_dialog(messagebox.askyesnocancel,'Optional visual animation planning',
+                'Send up to 12 pairs of generated key-pose contact sheets (before and after corrections) '
+                'to the configured Athena/Gemini visual endpoint? No original reference images or Blender '
+                'projects sent. Provider retention and charges may apply. Suggestions are provisional. '
+                'Yes = AI-assisted review; No = local timing optimization; Cancel = stop.')
+            if cloud is None or not valid(): return
+            import queue
+            events=queue.Queue()
+            ended=threading.Event()
+            def pump():
+                if not valid(): return
+                while True:
+                    try: step=events.get_nowait()
+                    except queue.Empty: break
+                    info('Athena: '+step)
+                    visual_state('execute',step)
+                if not ended.is_set(): root.after(300,pump)
+            def fetch(payload):
+                authorize()
+                return fetch_plan(API,request,device,session,payload,active,verify_owner)
+            def execute():
+                try:
+                    return auto_motion.review_batch(folder,exe,spec,scope,paths,active,authorize,state,
+                        fetch=fetch if cloud else None,notify=events.put)
+                finally: ended.set()
+            def reviewed(value):
+                if not valid(): return
+                batch,stamp=value
+                info('Athena: Six actions reviewed. Visual requests: '+str(batch['visual_calls'])+
+                     '. Motion review receipt: '+str(folder/stamp['path']))
+                for name,row in batch['rows'].items():
+                    if not valid(): return
+                    sheet=production.record_path(folder,row['sheet'],active)
+                    info(name+': '+str(row['before']['max_euler_rate_deg_s'])+' → '+
+                        str(row['after']['max_euler_rate_deg_s'])+' sampled Euler deg/s | '+
+                        row['before_ai']+' / '+row['after_ai'])
+                    for stage in ('before','after'):
+                        observations=row[stage+'_observations']
+                        if observations:
+                            info('Provisional '+stage+' pose observations (E1 early, E2 late):\n'+
+                                 '\n'.join(observations))
+                    resource_dialog(character_review_preview,str(sheet))
+                if not valid(): return
+                if not resource_dialog(messagebox.askyesno,'Approve reviewed desktop avatar export',
+                    'Use these six reviewed actions to export a verified new avatar, with the selected '
+                    'facial rig and sprite fallback? The sampled poses and Euler rates do not prove '
+                    'continuous movement, collision safety, naturalness or exact likeness. '
+                    'Existing visualizer stays unchanged; activation is a separate command.'):
+                    info('Reviewed copies retained; export declined. Resume from Production.json to review again.')
+                    return
+                def export():
+                    return auto_motion.export_batch(folder,exe,spec,scope,paths,batch,stamp,
+                                                    active,authorize,approved=True)
+                def exported(result):
+                    if not valid(): return
+                    info('Athena: Reviewed avatar exported: '+result['avatar']+
+                         ('\nEditable facial rig: '+result['face'] if result['face'] else '')+
+                         '\nUse Activate desktop avatar for separate activation approval.')
+                work(export,exported,'execute',daemon=False)
+            work(execute,reviewed,'execute',daemon=False)
+            root.after(100,pump)
+
         def review_or_run(folder,state):
             if not valid(): return
             summary=production.report(folder,state,spec)
             if summary['status']=='complete':
+                if optimize:
+                    optimize_motion(folder,state)
+                    return
                 info('Production already complete: '+summary['avatar']+
                      '\nUse Activate desktop avatar for a separate activation approval.')
                 return
@@ -6716,7 +6804,7 @@ def character_production_task(resume=False, reference_driven=False):
                     resource_dialog(character_review_preview,sheet)
                 if not valid(): return
                 if not resource_dialog(messagebox.askyesno,'Approve appearance and animation batch',
-                    'Accept this geometry for SIX template animations and a separate desktop avatar export?\n'
+                    'Accept this geometry for SIX template animations?\n'
                     'Idle, greeting, attentive, speaking, walking, thinking. Every clip will be reopened and checked. '
                     'The export also renders lightweight sprite frames; this can take a long time. '
                     'The model is not guaranteed to match the references exactly. Choose No to keep the neutral rig '
@@ -6726,7 +6814,15 @@ def character_production_task(resume=False, reference_driven=False):
                     '\nWorkspace: '+str(folder)):
                     info('Appearance review paused. Refine the neutral copy if needed, or resume this production later.')
                     return
-                if valid(): run_phase(folder,state,True)
+                if not valid(): return
+                if optimize:
+                    optimize_motion(folder,state)
+                    return
+                choice=resource_dialog(messagebox.askyesnocancel,'Animation production route',
+                    'Yes: review and refine all six actions before a separate export approval. '
+                    'No: existing direct verified template export. Cancel: pause production.')
+                if choice is True and valid(): optimize_motion(folder,state)
+                elif choice is False and valid(): run_phase(folder,state,True)
             else:
                 if not resource_dialog(messagebox.askyesno,'Continue production through appearance review',
                     'Run remaining local geometry, rig, selected details and reference comparisons?\n'
@@ -6982,6 +7078,7 @@ def desktop_intent_task(intent):
             'blender_production':character_production_task,
             'blender_auto_refine':lambda:character_appearance_task(automatic=True),
             'blender_reference_build':lambda:character_production_task(reference_driven=True),
+            'blender_auto_motion':lambda:character_production_task(resume=True,optimize=True),
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -7325,10 +7422,12 @@ def send(event=None):
             show('Use reference construction without an evidence attachment.')
         return
 
-    if key in ('finish your desktop animation','start character production','resume character production'):
+    if key in ('finish your desktop animation','start character production','resume character production',
+               'optimize character production motion'):
         entry.delete(0,'end')
         if image is None and not busy:
-            character_production_task(key=='resume character production')
+            character_production_task(key in ('resume character production','optimize character production motion'),
+                                      optimize=key=='optimize character production motion')
         else:
             show('Use the production workflow when ready, without an evidence attachment.')
         return
@@ -7457,6 +7556,7 @@ def send(event=None):
 
     character_actions={
         'character reference setup':'setup',
+        'use desktop reference pictures':'numbered',
         'analyze character references':'setup',
         'desktop task analyze character references':'setup',
         'i want you to analyze my character references':'setup',

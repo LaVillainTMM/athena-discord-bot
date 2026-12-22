@@ -172,7 +172,7 @@ def report(root,state,spec):
         review=[str(root/state['done'][s]['path']) for s in order if s.startswith('review_') and s in state['done']],
         avatar=str(root/state['done']['avatar']['path']) if 'avatar' in state['done'] else None)
 
-def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=False,expected=None):
+def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=False,expected=None,stop_after_clips=False):
     """Stop before motion unless caller explicitly approves the rendered appearance.
     Reopen and fingerprint each source through its existing domain verifier."""
     root=selected(root,True).resolve(strict=True); exe=blender_path(exe); state=load(root,spec,scope,active)
@@ -187,6 +187,7 @@ def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=F
     for step in order:
         if step in done: continue
         if not finish and (step.startswith('clip_') or step=='avatar'): break
+        if stop_after_clips and step=='avatar': break
         current(active); authorize(); current(active); notify(step)
         if step=='blockout':
             result=build_character(exe,root,spec,plan['shape'],refs,images,active)['path']
