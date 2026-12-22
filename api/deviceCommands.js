@@ -70,5 +70,9 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   if(match.error) return match.error;
   const requestId=createHash('sha256').update(owner+':'+messageId).digest('hex').slice(0,24);
   const result=await call({action:'create',requestId,target:match.target,kind:'application_launch',app:req.app,consent:true});
-  return 'Device task '+result.task.id+' | '+result.task.status+'. '+(match.platform==='android'?'Open Athena on the phone and approve the task in its visible app. ':'Keep Athena running and approve the task locally or enable authorized remote app launching. ')+'Launch request expires in 10 minutes; it is not proof the app opened.';
+  if(match.platform==='android'&&result.task.status==='queued')
+    return 'Device task '+result.task.id+' | queued. approve, to execute task. Request expires in 10 minutes.';
+  if(result.task.status!=='queued')
+    return 'Device task '+result.task.id+' | '+result.task.status+'. '+(result.task.outcome?.status||'No new launch requested.');
+  return 'Device task '+result.task.id+' | '+result.task.status+'. Keep Athena running and approve the task locally or enable authorized remote app launching. Launch request expires in 10 minutes; it is not proof the app opened.';
 }

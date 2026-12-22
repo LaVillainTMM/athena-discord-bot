@@ -1,5 +1,6 @@
 import com.athena.companion.LaunchPolicy;
 import java.util.*;
+import com.athena.companion.TaskTicket;
 public class LaunchPolicyTest {
     static void check(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
@@ -18,6 +19,19 @@ public class LaunchPolicyTest {
         check(!LaunchPolicy.inbound(id,id,id,"blender_plan","OneNote","queued",200,100));
         check(!LaunchPolicy.inbound(id,id,"x","application_launch","OneNote","queued",200,100));
         check(!LaunchPolicy.inbound(id,id,id,"application_launch","OneNote","queued",100,100));
-        System.out.println("PASS: Android launch policy (14 assertions)");
+        String legends="com.bandainamcoent.dblegends_ww";
+        check(LaunchPolicy.unique("Dragon Ball Legends",apps,"own")==null);
+        apps.remove("com.b");apps.put(legends,"DB LEGENDS");
+        check(legends.equals(LaunchPolicy.unique("Dragon Ball Legends",apps,"own")));
+        check(legends.equals(LaunchPolicy.unique("DB Legends",apps,"own")));
+        apps.put("com.impostor","Dragon Ball Legends");
+        check(LaunchPolicy.unique("Dragon Ball Legends",apps,"own")==null);
+        TaskTicket t=new TaskTicket(id,id,"application_launch","Dragon Ball Legends",legends,200);
+        check(t.queued(id,100));check(!t.queued("foreign",100));check(!t.queued(id,200));
+        check(t.matches(id,id,"application_launch","Dragon Ball Legends",200));
+        check(!t.matches(id,id,"application_launch","OneNote",200));
+        check(!t.matches(id,id,"application_launch","Dragon Ball Legends",201));
+        check(t.exactPackage(legends));check(!t.exactPackage("com.impostor"));
+        System.out.println("PASS: Android launch and immutable approval policy");
     }
 }

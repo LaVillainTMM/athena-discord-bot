@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     private DeviceVault vault;
     private String token,lastReply="";
     private boolean visible,verified,busy,reviewing,vaultUnavailable;
+    private boolean askedAlerts;
     private int generation=0;
     private TextView status,log,tasks;
     private EditText input,label;
@@ -82,6 +83,8 @@ public final class MainActivity extends Activity {
         button("Send",()->send());button("Dictate",()->dictate());button("Speak last reply",()->speak());
         txt("Device requests",20);tasks=txt("Verify this phone to receive requests.",14);
         button("Refresh requests",()->refresh(true));
+        button("Enable background request alerts",()->enableAlerts());
+        button("Stop background request alerts",()->{RequestAlerts.stop(this);status.setText("Background request monitoring disabled.");});
         button("Show installed app names",()->listApps());
         taskButtons=new LinearLayout(this);taskButtons.setOrientation(LinearLayout.VERTICAL);root.addView(taskButtons);
         try{token=vault.load();if(token!=null)status.setText("Saved pairing found. Verifying…");}
@@ -114,23 +117,47 @@ public final class MainActivity extends Activity {
         if(!visible||busy) return;
         String id=token==null?"the old device":LaunchPolicy.id(token);
         new AlertDialog.Builder(this).setTitle("Forget local pairing?").setMessage("First revoke the enrollment in your private Athena Discord DM: Athena revoke android "+id+". Forgetting locally does not revoke the server record.").setNegativeButton("Cancel",null).setPositiveButton("Forget locally",(d,w)->{
-            try{vault.forget();vaultUnavailable=false;token=null;verified=false;generation++;clearTasks();status.setText("Local pairing removed.");}catch(Exception e){status.setText("Could not clear pairing.");}
+            try{RequestAlerts.stop(this);vault.forget();vaultUnavailable=false;token=null;verified=false;generation++;clearTasks();status.setText("Local pairing removed.");}catch(Exception e){status.setText("Could not clear pairing.");}
         }).show();
     }
     private void verify(){
         if(token==null){status.setText("Copy a pairing request first.");return;}
         final String key=token;
-        run(()->AthenaApi.verify(key),o->{verified=true;status.setText("Authenticated Android device. Owner "+o.getString("discordId").substring(0,4)+"…");refresh(false);});
+        run(()->AthenaApi.verify(key),o->{verified=true;status.setText("Authenticated Android device. Owner "+o.getString("discordId").substring(0,4)+"…");
+            if(RequestAlerts.enabled(this)){
+                try{RequestAlerts.start(this);}catch(RuntimeException e){status.setText("Authenticated. Background alerts unavailable; enable them again.");}
+            }else if(!askedAlerts){
+                askedAlerts=true;enableAlerts();
+            }
+            refresh(false);});
     }
-    private Map<String,String> apps(){
-        Map<String,String> result=new LinkedHashMap<>();
-        Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for(ResolveInfo info:getPackageManager().queryIntentActivities(query,0)){
-            if(info.activityInfo!=null&&info.activityInfo.exported)
-                result.put(info.activityInfo.packageName,info.loadLabel(getPackageManager()).toString());
+    private void enableAlerts(){
+        if(!ready())return;
+        new AlertDialog.Builder(this).setTitle("Enable background request alerts?")
+          .setMessage("Athena checks your authenticated device queue every 30 seconds while monitoring is active. An ongoing notification lets you stop it. Approve or deny each task from its notification. No automatic launches or device-wide permissions. Internet and battery use apply.")
+          .setNegativeButton("Not now",null).setPositiveButton("Enable",(d,w)->{
+              if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+                  requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},42);
+              }else startAlerts();
+          }).show();
+    }
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(requestCode,permissions,results);
+        if(requestCode==42){
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)startAlerts();
+            else status.setText("Notifications not allowed. In-app approval remains available.");
         }
-        return result;
     }
+    private void startAlerts(){
+        if(token==null||!RequestAlerts.allowed(this)){
+            status.setText("Allow Athena notifications including its approval channel first.");return;
+        }
+        try{
+            RequestAlerts.enabled(this,true);RequestAlerts.start(this);
+            status.setText("Background request alerts enabled.");
+        }catch(RuntimeException e){RequestAlerts.enabled(this,false);status.setText("Background monitoring could not start.");}
+    }
+    private Map<String,String> apps(){return AppLauncher.apps(this);}
     private void listApps(){
         if(!ready())return;
         TreeMap<String,String> sorted=new TreeMap<>(apps());
@@ -140,13 +167,8 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("Installed launchable apps").setMessage(names.length()==0?"None visible":names.toString()).setPositiveButton("Close",null).show();
     }
-    private String resolve(String name){return LaunchPolicy.unique(name,apps(),getPackageName());}
-    private boolean launch(String pkg){
-        if(!visible||pkg==null||pkg.equals(getPackageName())) return false;
-        Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);
-        if(launch==null||launch.getComponent()==null||!pkg.equals(launch.getComponent().getPackageName()))return false;
-        try{startActivity(launch);return true;}catch(Exception e){return false;}
-    }
+    private String resolve(String name){return AppLauncher.resolve(this,name);}
+    private boolean launch(String pkg){return visible&&AppLauncher.launch(this,pkg);}
     private void send(){
         if(!ready())return;
         String text=input.getText().toString().trim();if(text.isEmpty())return;
@@ -236,36 +258,8 @@ public final class MainActivity extends Activity {
     }
     private void claim(JSONObject row,String key,String pkg){
         if(!ready()||!validTask(row,LaunchPolicy.id(key)))return;
-        final int version=generation;final String id=row.optString("id"),kind=row.optString("kind"),app=row.optString("app");
-        busy=true;
-        // Claim on worker; if the app leaves the foreground, report failure instead of launching.
-        worker.execute(()->{
-            JSONObject response;
-            try{response=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","claim","id",id,"consent",true));}
-            catch(Exception ex){handler.post(()->{busy=false;if(visible)status.setText("Claim rejected or expired. Refresh.");});return;}
-            final String nonce=response.optString("claim");final JSONObject claimed=response.optJSONObject("task");
-            handler.post(()->{
-                String result="failed";
-                if(visible&&version==generation&&verified&&claimed!=null&&nonce.matches("[a-f0-9]{64}")&&
-                  id.equals(claimed.optString("id"))&&LaunchPolicy.id(key).equals(claimed.optString("target"))&&
-                  kind.equals(claimed.optString("kind"))&&app.equals(claimed.optString("app"))&&
-                  "claimed".equals(claimed.optString("status"))&&claimed.optLong("expiresAt")>System.currentTimeMillis()){
-                    String current=resolve(app);
-                    if(pkg==null||!pkg.equals(current))result="not_verified";
-                    else if("application_readiness".equals(kind)) result="found";
-                    else if("application_launch".equals(kind))result=launch(pkg)?"launch_requested":"not_verified";
-                }
-                final String outcome=result;
-                if(!nonce.matches("[a-f0-9]{64}")){busy=false;status.setText("Invalid claim receipt.");return;}
-                try{worker.execute(()->{
-                    boolean delivered=false;
-                    try{JSONObject out=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","finish","id",id,"claim",nonce,"outcome",AthenaApi.obj("status",outcome)));
-                        delivered=id.equals(out.getJSONObject("task").optString("id"));
-                    }catch(Exception ignored){}
-                    final boolean success=delivered;
-                    handler.post(()->{busy=false;if(visible){status.setText(success?"Task result: "+outcome:"Result not confirmed. Check task status; do not retry automatically.");refresh(false);}});
-                });}catch(RejectedExecutionException ignored){busy=false;}
-            });
-        });
+        TaskTicket t=new TaskTicket(row.optString("id"),row.optString("target"),row.optString("kind"),
+            row.optString("app"),pkg,row.optLong("expiresAt"));
+        startActivity(RequestAlerts.intent(this,t,true));
     }
 }

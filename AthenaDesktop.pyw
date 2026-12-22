@@ -4717,7 +4717,7 @@ def mobile_launch_task(app):
     def prepared(target):
         if not valid(): return
         if not resource_dialog(messagebox.askyesno,'Queue phone launch',
-            'Request '+app+' on '+target['label']+'? Open Athena on the phone and approve there within 10 minutes.'):
+            'Request '+app+' on '+target['label']+'? Approve the phone notification within 10 minutes (in-app approval remains available).'):
             return
         if not valid(): return
         body=new_handoff_request(target['id'],'application_launch',app)
@@ -4725,7 +4725,9 @@ def mobile_launch_task(app):
             verify_owner(API,request,device,session)
             if not valid(): raise PermissionError('Canceled')
             return handoff_call(API,request,session,body)
-        work(submit,lambda v:show('Athena: Phone task '+handoff_summary(v['task'])) if valid() else None)
+        work(submit,lambda v:show('Athena: Device task '+v['task']['id']+
+            ' | queued. approve, to execute task. Request expires in 10 minutes.'
+            if v['task']['status']=='queued' else 'Athena: Phone task '+handoff_summary(v['task'])) if valid() else None)
     work(prepare,prepared)
 
 

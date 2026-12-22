@@ -249,7 +249,11 @@ export function registerTaskHandoff(app,auth,json,db,env=process.env){
       return res.sendStatus(503);
     }
     try{
-      return res.json(await handleAndroidTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY));
+      const result=await handleAndroidTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY);
+      if(req.body.action==='claim') androidDiagnostic('task_claimed');
+      if(req.body.action==='decline') androidDiagnostic('task_declined');
+      if(req.body.action==='finish') androidDiagnostic('task_outcome_'+result.task.outcome.status);
+      return res.json(result);
     }catch(e){
       const status=e instanceof Fault?e.code:503;
       androidDiagnostic(status===403?'task_access_denied':status===503?'task_store_unavailable':'task_request_rejected');

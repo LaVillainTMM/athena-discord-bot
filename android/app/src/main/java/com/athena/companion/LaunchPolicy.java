@@ -50,6 +50,13 @@ public final class LaunchPolicy {
             if(!e.getKey().equals(own)&&(norm(e.getKey()).equals(norm(name))||norm(e.getValue()).equals(norm(name))))
                 matches.add(e.getKey());
         }
+        // Verified Play Store package; the installed launcher can use a shorter label.
+        if(Arrays.asList("dragon ball legends","dragonball legends","db legends").contains(norm(name))){
+            String official="com.bandainamcoent.dblegends_ww";
+            if(!labels.containsKey(official)||official.equals(own))return null;
+            if(!matches.isEmpty()&&(!matches.contains(official)||matches.size()!=1))return null;
+            return official;
+        }
         return matches.size()==1?matches.iterator().next():null;
     }
     public static boolean inbound(String id,String target,String own,String kind,String app,String status,long expiry,long now){
