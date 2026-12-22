@@ -9,12 +9,13 @@ import desktopReferenceBuild as reference
 from desktopCharacterRig import spec_hash
 from desktopEditing import current
 from desktopFidelityFields import FIELDS
+from desktopStudioFields import defaults as studio_defaults
 from desktopWorkflows import selected
 
 MAX_REBUILDS=2
 
-def initial(spec):
-    return mesh.checked_plan(dict(reference.initial(spec),**{k:v[2] for k,v in FIELDS.items()}))
+def initial(spec,studio=False):
+    return mesh.checked_plan(dict(reference.initial(spec),**{k:v[2] for k,v in FIELDS.items()},**(studio_defaults() if studio else {})))
 
 def next_plan(design,shape,old_detail,spec):
     """Carry forward accepted geometry/detail; only new, supported changes.
@@ -22,7 +23,7 @@ def next_plan(design,shape,old_detail,spec):
     """
     if design['errors']: return shape,old_detail
     candidate=mesh.checked_plan(design['shape'])
-    if any(k not in candidate for k in FIELDS): raise ValueError('Incomplete fidelity design')
+    if set(candidate)!=set(shape) or any(k not in candidate for k in FIELDS): raise ValueError('Incomplete fidelity design')
     proposed=design['detail']
     groups=set((old_detail or {}).get('groups',()))|set((proposed or {}).get('groups',()))
     # A new bald proposal conflicts with previously constructed locks: hold it.
@@ -53,18 +54,27 @@ def combine(batches,spec,active):
     appearance.check_batch(batch,active)
     return batch
 
-def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify=lambda _:None):
+def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify=lambda _:None,studio=False,initial_shape=None,initial_detail=None):
     current(active);authorize()
+    if fetch is None and not studio: raise ValueError('Legacy fidelity construction requires visual analysis')
+    if type(studio) is not bool or fetch is not None and not callable(fetch): raise ValueError('Invalid sculpt review mode')
     if not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope):
         raise PermissionError('No authenticated scope')
     parent=selected(parent,True).resolve(strict=True)
-    shape=initial(spec)
-    production.plan_for(spec,'new',shape,None,sides,advanced)
+    shape=initial(spec,studio)
+    if initial_shape is not None:
+        proposed=mesh.checked_plan(initial_shape)
+        if set(proposed)!=set(shape): raise ValueError('Wrong initial sculpt schema')
+        shape=proposed
+    if initial_detail is not None:
+        if not studio: raise ValueError('Initial fitted components require Studio mode')
+        initial_detail=detail.checked_plan(initial_detail,mesh.part_roles(shape))
+    production.plan_for(spec,'new',shape,initial_detail,sides,advanced)
     mesh.bind_references(spec,paths,active)
     views=appearance.view_map(spec,paths,sides,active)
     folder=Path(tempfile.mkdtemp(prefix='Athena-fidelity-',dir=parent))
     notify('Fidelity workspace: '+str(folder))
-    calls=0; limit=(MAX_REBUILDS+1)*len(views)
+    calls=0; limit=(MAX_REBUILDS+1)*len(views) if fetch is not None else 0
 
     def guard():
         current(active);authorize();current(active)
@@ -93,15 +103,23 @@ def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify
         appearance.check_originals(batch,spec,paths,active)
         return root,source,batch
 
-    d=None
+    d=initial_detail
     notify('Constructing detailed baseline and verified rig')
     root,source,baseline=build(shape,d,None)
     base=source; batch=baseline
+    starting_shape=shape
     history=[]; seen={(str(shape),str(d))}
     sheets=[]; last=None; status='candidate_ready'; reason='Review completed'
     for round_no in range(MAX_REBUILDS+1):
-        guard(); notify('Fidelity visual analysis pass '+str(round_no+1))
-        design=reference.scan(batch,shape,spec,bounded_fetch,active,fidelity=True)
+        guard()
+        if fetch is None:
+            last=dict(shape=shape,detail=d,changes={},groups={},support={},held={},reports={},errors={})
+            history.append(dict(pass_number=1,checkpoint=str(root/production.CHECKPOINT),
+                                candidate=str(source),sha256=batch['stamp'][-1],shape=shape,detail=d,design=last))
+            reference.write_receipt(folder,'FidelityPass-1.json',history[-1])
+            reason='Local sculpt only; owner appearance review required, no AI comparison requested';break
+        notify('Fidelity visual analysis pass '+str(round_no+1))
+        design=reference.scan(batch,shape,spec,bounded_fetch,active,fidelity=True,studio=studio) if studio else reference.scan(batch,shape,spec,bounded_fetch,active,fidelity=True)
         guard();appearance.check_originals(batch,spec,paths,active)
         last=design
         history.append(dict(pass_number=round_no+1,checkpoint=str(root/production.CHECKPOINT),
@@ -140,11 +158,11 @@ def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify
         baseline=str(base),candidate=str(source),checkpoint=str(root/production.CHECKPOINT),
         rounds=len(history)-1,passes=[str(folder/('FidelityPass-'+str(i+1)+'.json')) for i in range(len(history))],
         sheets=sheets,requests=calls,limit=limit,remaining=last,
-        limitations='Stylized segmented reconstruction with synthetic vertex colors; no exact likeness or texture extraction.'))
+        limitations=('Anatomically contoured editable segmented sculpt with synthetic vertex colors; no exact likeness or texture extraction.' if studio else 'Stylized segmented reconstruction with synthetic vertex colors; no exact likeness or texture extraction.')))
     # Existing desktop production handoff consumes this same shape of result.
     return dict(status=status,reason=reason,folder=str(folder),baseline=str(base),
         baseline_sheets=[r['review']['sheet'] for r in baseline['rows']],design_receipt=str(folder/'FidelityPass-1.json'),
         candidate=str(source),checkpoint=str(root/production.CHECKPOINT),review_receipt=review,
-        design=dict(changes={k:v for k,v in shape.items() if v!=history[0]['shape'][k]},
+        design=dict(changes={k:v for k,v in shape.items() if v!=starting_shape[k]},
                     groups=(d or {}).get('groups',[]),held=last['held']),residual=last,
         sheets=sheets,calls=calls,limit=limit)

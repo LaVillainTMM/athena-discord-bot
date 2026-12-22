@@ -10,6 +10,7 @@ from refineCharacter import record
 from desktopDetail import checked_plan,chosen,checked_report,verify_added,detail_targets
 from desktopEditing import linear_color
 from desktopFidelityFields import FIELDS as FIDELITY
+from desktopStudioFields import RING_SEGMENTS,TORSO_RINGS
 from fidelityMaterial import attach,strength_key
 
 rig=scene.objects[RIG]
@@ -139,19 +140,21 @@ def hair():
         mesh('DetailHair.'+str(i+1),verts,faces)
 
 def jacket():
-    # Use existing five torso rings (legacy 24 or fidelity 48), preserving fitted shape.
-    torso=meshes['Torso']
-    segments=len(torso.data.vertices)//5
-    fail_if(segments not in (24,48) or len(torso.data.vertices)!=5*segments,'Unsupported torso topology for jacket')
+    # Preserve the exact torso rings, including the opt-in contoured studio profile.
+    torso=meshes['Torso']; studio=scene.get('athena_studio_sculpt')==1
+    count=TORSO_RINGS if studio else 5
+    segments=len(torso.data.vertices)//count
+    allowed=(RING_SEGMENTS,) if studio else (24,48)
+    fail_if(segments not in allowed or len(torso.data.vertices)!=count*segments,'Unsupported torso topology for jacket')
     rows=[]
-    for j in range(5):
+    for j in range(count):
         points=[torso.matrix_world@torso.data.vertices[j*segments+i].co for i in range(segments)]
         fail_if(max(v.z for v in points)-min(v.z for v in points)>1e-5,'Torso rings changed')
         c=sum(points,Vector())/segments
         rows.append((c,points))
     # Leave a four-segment opening at the front, around -Y.
-    factor=segments//24
-    angles=[i%segments for i in range(20*factor,40*factor+1)]
+    start=round(segments*20/24); end=round(segments*40/24)
+    angles=[i%segments for i in range(start,end+1)]
     N=len(angles); K=len(rows); verts=[]; faces=[]
     for factor in (1+.01*t,1+.065*t):
         for c,points in rows:

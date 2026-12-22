@@ -7,14 +7,16 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopMesh import checked_request,part_roles,COLORS,FIXED,FEATURES
 from desktopEditing import linear_color
 from desktopFidelityFields import FIELDS as FIDELITY
+from desktopStudioFields import FIELDS as STUDIO, profile, head_relief, hair_displacement, limb_surface, RING_SEGMENTS
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from fidelityMaterial import attach,payload,colors,strength_key
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=checked_request(json.loads(Path(request).read_text(encoding='utf-8')))
 p=req['plan']; H=p['height']; roles=part_roles(p)
-f={k:p.get(k,default) for k,(_,_,default) in (FEATURES|FIDELITY).items()}
+f={k:p.get(k,default) for k,(_,_,default) in (FEATURES|FIDELITY|STUDIO).items()}
 fidelity=set(FIDELITY)<=set(p)
+studio=set(STUDIO)<=set(p)
 scene=bpy.context.scene
 
 def make_material(role,color):
@@ -51,18 +53,55 @@ def build():
         return obj
 
     def ball(name,loc,scale,rotation=None):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=48 if fidelity else 24,ring_count=24 if fidelity else 12,
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=64 if studio else 48 if fidelity else 24,ring_count=32 if studio else 24 if fidelity else 12,
             location=tuple(H*x for x in loc))
         obj=bpy.context.object
         obj.scale=tuple(H*x for x in scale)
         if rotation is not None:
             obj.rotation_mode='QUATERNION'; obj.rotation_quaternion=rotation
         bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
-        if fidelity and name in ('HairCap','HairBack'):
+        if studio and name in ('HairCap','HairBack'):
+            extent=H*scale[2]
+            for v in obj.data.vertices:
+                v.co=hair_displacement(*v.co,H,extent,f)
+                # Long locks taper near the lower tip while retaining editable topology.
+                if name=='HairBack':
+                    t=min(1.,max(0.,.5+.5*v.co.z/max(extent,1e-8)))
+                    v.co.x*=.82+.18*t
+            obj.data.update()
+        elif fidelity and name in ('HairCap','HairBack'):
             for v in obj.data.vertices:
                 angle=math.atan2(v.co.y,v.co.x)
                 wave=1+f['hair_wave']*math.cos(8*angle+v.co.z/H*12)
                 v.co.x*=wave;v.co.y*=wave
+            obj.data.update()
+        if studio and name.split('.')[0] in ('UpperArm','Forearm','Hand','Thigh','Shin'):
+            for v in obj.data.vertices:
+                v.co=limb_surface(name,*v.co,H*scale[2],f)
+            obj.data.update()
+        if studio and name.startswith('Foot.'):
+            for v in obj.data.vertices:
+                t=max(-1.,min(1.,v.co.y/(H*scale[1])))
+                # Broad forefoot and narrow heel; flatten the lower sole.
+                v.co.x*=1-.18*t
+                v.co.z=max(v.co.z,-H*scale[2]*.88)
+            obj.data.update()
+        if studio and name=='Nose':
+            # Shape a narrow bridge, broad lower nose and tapered tip, in one closed editable mesh.
+            height=H*scale[2]
+            for v in obj.data.vertices:
+                t=max(-1.,min(1.,v.co.z/height))
+                v.co.x*=.83-.24*t
+                v.co.y*=1+.18*f['nose_bridge']*t
+                v.co.y-=H*scale[1]*.25*(f['nose_bridge']-1)*max(0.,t)
+            obj.data.update()
+        if studio and name=='Mouth':
+            width=H*scale[0]; height=H*scale[2]
+            for v in obj.data.vertices:
+                u=min(1.,abs(v.co.x)/width)
+                # Shape cupid's bow and taper the corners without a new material or part.
+                v.co.z*=.55+.45*(1-u*u)
+                v.co.z+=height*f['lip_cupid']*(math.exp(-((u-.28)/.20)**2)-.6*math.exp(-(u/.12)**2))*(1-u)
             obj.data.update()
         return finish(obj,name)
 
@@ -72,11 +111,20 @@ def build():
         return ball(name,loc,(rx,ry,delta.length*.5+overlap),delta.to_track_quat('Z','Y'))
 
     def loft(name,rings):
-        n=48 if fidelity else 24; verts=[]; faces=[]
+        n=RING_SEGMENTS if studio else 48 if fidelity else 24; verts=[]; faces=[]
+        if studio: rings=profile(rings)
         for z,rx,ry,cy in rings:
             for i in range(n):
                 angle=2*math.pi*i/n
-                verts.append((H*rx*math.cos(angle),H*(cy+ry*math.sin(angle)),H*z))
+                x=rx*math.cos(angle);y=cy+ry*math.sin(angle)
+                if studio and name=='Head':
+                    y+=head_relief(x,y,z,hz,hh,f)
+                elif studio and name=='Torso':
+                    # Subtle fabric ridges, softly faded at torso boundaries.
+                    t=(z-rings[0][0])/(rings[-1][0]-rings[0][0])
+                    ripple=1+f['cloth_fold']*math.sin(math.pi*t)**2*math.sin(10*angle+8*t)
+                    x*=ripple;y=cy+(y-cy)*ripple
+                verts.append((H*x,H*y,H*z))
         for j in range(len(rings)-1):
             for i in range(n):
                 a=j*n+i; b=j*n+(i+1)%n
@@ -93,7 +141,7 @@ def build():
     hip=p['legs']; sw=p['shoulders']; hw=p['hips']; depth=p['depth']
     waist=hip+.09; chest=shoulder-.065
 
-    loft('Torso',[(hip+.025,hw*.43,depth*.48,0),(waist,hw*.38*f['waist_width'],depth*.43,0),
+    loft('Torso',[(hip+.025,hw*.43,depth*.48,0),(waist,hw*.38*f['waist_width']*(f['waist_curve'] if studio else 1),depth*.43,0),
         (chest,sw*.46*f['chest_width'],depth*.52*f['chest_depth'],0),(shoulder-.023,sw*.49,depth*.44,0),
         (shoulder+.005,sw*.36,depth*.32,0)])
 
@@ -183,6 +231,7 @@ def build():
     scene['athena_spec_hash']=req['spec_hash']
     if fidelity:
         scene['athena_fidelity']=1
+        if studio: scene['athena_studio_sculpt']=1
         scene['athena_surface_strengths']={k:f[k] for k in FIDELITY if k.endswith('_variation')}
     bpy.context.preferences.filepaths.save_version=0
 
@@ -190,7 +239,7 @@ def build():
         raise RuntimeError('Character save failed')
 
 def inspect():
-    if (scene.get('athena_spec_hash')!=req['spec_hash'] or bool(scene.get('athena_fidelity'))!=fidelity):
+    if (scene.get('athena_spec_hash')!=req['spec_hash'] or bool(scene.get('athena_fidelity'))!=fidelity or bool(scene.get('athena_studio_sculpt'))!=studio):
         raise ValueError('Wrong specification')
 
     meshes=[o for o in scene.objects if o.type=='MESH']
@@ -199,6 +248,22 @@ def inspect():
         raise ValueError('Unexpected scene objects')
 
     parts={}; points=[]
+    if studio:
+        import bmesh
+        for obj in meshes:
+            bm=bmesh.new()
+            try:
+                bm.from_mesh(obj.data)
+                if any(not e.is_manifold for e in bm.edges) or any(face.calc_area()<=1e-12 for face in bm.faces):
+                    raise ValueError('Open or degenerate sculpt mesh: '+obj.name)
+                # Walk its edges to ensure precisely one connected surface per named part.
+                seen=set(); todo=[next(iter(bm.verts))]
+                while todo:
+                    v=todo.pop()
+                    if v in seen: continue
+                    seen.add(v); todo.extend(edge.other_vert(v) for edge in v.link_edges)
+                if len(seen)!=len(bm.verts): raise ValueError('Disconnected sculpt mesh: '+obj.name)
+            finally: bm.free()
 
     for obj in meshes:
         if obj.library or obj.data.library or len(obj.data.materials)!=1 or obj.data.materials[0].name!='Athena_'+roles[obj.name]:

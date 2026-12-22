@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from animateCharacter import (rig,scene,mode,req,output,report,inspect_clip,fail_if)
 from desktopCharacterMotion import CLIPS,verify_motion_report
+from animationCompat import bound_curves
 from desktopCharacterAnimationEdit import META,original_revision,checked_revision,revision_plan
 
 def current_revision():
@@ -33,7 +34,7 @@ def edit(old,new):
     action=rig.animation_data.action
     tracks={(rig.pose.bones[n].path_from_id('rotation_euler'),i):(n,i)
             for n in p['tracks'] for i in range(3)}
-    for f in action.fcurves:
+    for f in bound_curves(rig,action):
         n,axis=tracks[(f.data_path,f.array_index)]
         for k,frame,pose in zip(f.keyframe_points,p['frames'],p['tracks'][n]):
             k.co=(frame,pose[axis])

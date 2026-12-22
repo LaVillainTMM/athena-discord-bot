@@ -7,6 +7,7 @@ from desktopAvatar import clip_names,checked_revisions,FACE_BLEND,glb_data
 from faceRig import build_face,inspect_face
 from desktopCharacterAnimationEdit import revision_plan
 from desktopCharacterMotion import verify_motion_report
+from animationCompat import bind_action
 
 operation,_,payload=mode.partition(':')
 fail_if(operation not in ('export','face-export','verify-face','advanced-face-export','verify-advanced-face') or req['manifest'] is None,'Wrong export request')
@@ -27,7 +28,7 @@ if operation in ('verify-face','verify-advanced-face'):
         p=revision_plan(revisions[name])
         action=bpy.data.actions[label]
         action.name=p['action']
-        rig.animation_data_create().action=action
+        bind_action(rig,action)
         scene.frame_start=1; scene.frame_end=p['frames'][-1]; scene.frame_set(1)
         checked=inspect_clip(p,single_action=False)
         if baseline is None: baseline=checked['rig']
@@ -52,7 +53,7 @@ for name,label in names.items():
     rig.animation_data_clear(); neutral()
 
 fail_if(set(a.name for a in bpy.data.actions)!=set(names.values()),'Missing exported actions')
-rig.animation_data_create().action=bpy.data.actions['Idle']
+bind_action(rig,bpy.data.actions['Idle'])
 scene.frame_set(1)
 face=build_face(scene,advanced) if facial else None
 

@@ -6830,7 +6830,7 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False):
+def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -7021,7 +7021,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     return
                 if valid(): run_phase(folder,state,False)
 
-        if reference_driven or fidelity:
+        if reference_driven or fidelity or studio:
             sides={}
             for r in spec['references']:
                 if r['view']=='side':
@@ -7036,7 +7036,37 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             dest=resource_dialog(filedialog.askdirectory,title='Select folder for new reference-guided character')
             if not dest or not valid(): return
             count=sum(r['view'] in review_views for r in spec['references'])
+            sculpt_shape=None
+            sculpt_detail=None
+            cloud=True
+            if studio:
+                sculpt_shape=resource_dialog(app_text_dialog,'Studio sculpt controls',
+                    'Review the initial editable geometry and color values. Each field=value is a bounded artist control, not a true measurement. '
+                    'You can keep the defaults or make exact adjustments; originals are preserved.',
+                    mesh_plan_text(fidelity_build.initial(spec,studio=True)),True,mesh_parse)
+                if not sculpt_shape or not valid(): return
+                if set(sculpt_shape)!=set(fidelity_build.initial(spec,studio=True)):
+                    info('Stage 2AH22 requires the complete studio sculpt control set.');return
+                choice=resource_dialog(messagebox.askyesnocancel,'Optional initial fitted details',
+                    'Choose supported fitted clothing, layered hair locks and accessories for the initial candidate? '
+                    'Yes = select groups and colors. No = leave plain. Cancel = stop.')
+                if choice is None or not valid(): return
+                if choice:
+                    from desktopMesh import part_roles
+                    names=part_roles(sculpt_shape)
+                    sculpt_detail=resource_dialog(character_detail_dialog,spec,names,character_detail.suggested(spec,names))
+                    if sculpt_detail is None or not valid(): return
+                cloud=resource_dialog(messagebox.askyesnocancel,'Optional reference-guided AI sculpting',
+                    'Yes = up to '+str(3*count)+' normalized reference/render pairs sent to the configured Athena/Gemini service '
+                    'for two independent sculpt reconstruction rounds. Provider retention and charges may apply. '
+                    'No = local-only sculpt and matched reference renders, with no model requests. Cancel = stop.')
+                if cloud is None or not valid(): return
             if not resource_dialog(messagebox.askyesno,'Authorize reference-guided construction',
+                ('Build a new Stage 2AH22 contoured character with denser editable geometry, sculpted facial relief, '
+                 'hair flow, fabric contours, verified rig and matched camera views. '
+                 +('Approved AI sculpt passes may propose further supported changes. ' if cloud else 'No cloud visual requests. ')
+                 +'No exact likeness, unified-body retopology, downloaded assets, original edits or automatic activation. '
+                 'Motion requires separate appearance approval. This may take considerable time.') if studio else
                 ('Build and rig a new higher-resolution character, create synthetic editable surface colors, '
                  'and run up to TWO independent reconstruction rounds with fixed-camera comparisons. '
                  'Approve up to '+str(3*count)+' normalized reference/render pair requests to Athena and Gemini. '
@@ -7070,6 +7100,9 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 return fetch_plan(API,request,device,session,payload,active,verify_owner)
             def execute_design():
                 try:
+                    if studio:
+                        return fidelity_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch if cloud else None,
+                                                  active,authorize,notify=events.put,studio=True,initial_shape=sculpt_shape,initial_detail=sculpt_detail)
                     if fidelity:
                         return fidelity_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch,
                                                   active,authorize,notify=events.put)
@@ -7708,6 +7741,7 @@ def desktop_intent_task(intent):
             'blender_reference_build':lambda:character_production_task(reference_driven=True),
             'blender_auto_motion':lambda:character_production_task(resume=True,optimize=True),
             'blender_fidelity':lambda:character_production_task(fidelity=True),
+            'blender_studio':lambda:character_production_task(studio=True),
             'blender_scene_task':scene_task,
     
             'repair_inventory':lambda:task_plan_ui('repair'),
@@ -8058,6 +8092,15 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in ('build studio character from references','build studio character','sculpt character from references',
+               'desktop task build studio character'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_production_task(studio=True)
+        else:
+            show('Use the studio sculpt workflow without an evidence attachment.')
+        return
 
     if key in ('refine character fidelity','build high fidelity character','build high fidelity character from references',
                'desktop task refine character fidelity'):

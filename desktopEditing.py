@@ -3,6 +3,7 @@ import json
 import math
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -59,31 +60,44 @@ def fingerprint(project,check):
     return (*before,h.hexdigest())
 
 
-def run_stage(exe,source,script,mode,specfile,output,report,check):
+def run_stage(exe,source,script,mode,specfile,output,report,check,*,diagnostics=False):
     current(check)
-    p=subprocess.Popen([
+    args=[
         str(exe),'--background','--factory-startup','--disable-autoexec',
         str(source),'--python-exit-code','1','--python',str(script),'--',
         mode,str(specfile),str(output),str(report)
-    ],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,shell=False)
-    deadline=time.monotonic()+120
-    try:
-        while p.poll() is None:
+    ]
+    # Synthetic smoke tests can opt into a bounded local diagnostic tail. Normal
+    # desktop operations continue to suppress subprocess output (private paths).
+    with tempfile.TemporaryFile() as log:
+        p=subprocess.Popen(args,stdout=log if diagnostics else subprocess.DEVNULL,
+                           stderr=subprocess.STDOUT if diagnostics else subprocess.DEVNULL,shell=False)
+        deadline=time.monotonic()+120
+        try:
+            while p.poll() is None:
+                current(check)
+                if time.monotonic()>=deadline:
+                    raise TimeoutError('Blender operation timed out')
+                time.sleep(0.15)
             current(check)
-            if time.monotonic()>=deadline:
-                raise TimeoutError('Blender operation timed out')
-            time.sleep(0.15)
-        current(check)
-        if p.returncode!=0:
-            raise RuntimeError('Blender rejected operation')
-    finally:
-        if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait(timeout=5)
+            if p.returncode!=0:
+                if diagnostics:
+                    log.seek(0,2); log.seek(max(0,log.tell()-8192))
+                    tail=log.read(8192).decode('utf-8',errors='replace')
+                    # Strip terminal control characters; output stays local to
+                    # the explicitly initiated synthetic smoke test.
+                    tail=''.join(c if c.isprintable() or c in '\n\r\t' else '?' for c in tail)
+                    print('Blender diagnostic (last 8 KiB); exit code '+str(p.returncode)+':',file=sys.stderr,flush=True)
+                    print(tail,file=sys.stderr,flush=True)
+                raise RuntimeError('Blender rejected operation')
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait(timeout=5)
 
 
 def verify_report(path,spec):

@@ -11,7 +11,9 @@ from desktopPlanning import prepare_plan,digest
 from desktopWorkflows import selected
 from desktopFidelityFields import FIELDS as FIDELITY, VISIBLE as FIDELITY_VISIBLE
 
-NUMERIC=mesh.MEASURES|mesh.FEATURES|FIDELITY
+from desktopStudioFields import FIELDS as STUDIO, VISIBLE as STUDIO_VISIBLE
+
+NUMERIC=mesh.MEASURES|mesh.FEATURES|FIDELITY|STUDIO
 COLORS=set(mesh.COLORS)|{'trim','metal'}
 FACE=('jaw_width','cheek_width','eye_width','eye_height','eye_spacing',
       'nose_width','mouth_width','brow_width','skin','eyes','hair','hair_style','hair_volume')
@@ -23,7 +25,7 @@ VISIBLE={
     'left':('depth','nose_depth','hair_length','hair_volume','hair_style','hair','skin','top','bottom','shoes','trim','metal'),
     'right':('depth','nose_depth','hair_length','hair_volume','hair_style','hair','skin','top','bottom','shoes','trim','metal')
 }
-SET=re.compile(r'BUILD ([a-z_]+)=([#A-Za-z0-9.]+); (.{1,350})')
+SET=re.compile(r'BUILD ([a-z_]+)=([#A-Za-z0-9.\-]+); (.{1,350})')
 ADD=re.compile(r'DETAIL ([a-z]+); (.{1,350})')
 MAX_PER_VIEW=8
 
@@ -32,7 +34,7 @@ def initial(spec):
 
 def value(field,raw):
     if field in NUMERIC:
-        if field=='height' or not re.fullmatch(r'\d{1,2}(?:\.\d{1,3})?',raw): raise ValueError('Not a supported visual estimate')
+        if field=='height' or not re.fullmatch(r'-?\d{1,2}(?:\.\d{1,3})?',raw): raise ValueError('Not a supported visual estimate')
         n=float(raw); low,high,_=NUMERIC[field]
         if not low<=n<=high: raise ValueError('Outside construction range')
         return n
@@ -46,8 +48,18 @@ def group_fields(view,names):
             if not set(parts)&set(names) and (view!='face' or k in ('fringe','earrings'))
             and (view!='back' or k!='fringe')]
 
-def proposals(plan,row,names,fidelity=False):
-    r=row['review']; fields=VISIBLE[row['view']]+(FIDELITY_VISIBLE[row['view']] if fidelity else ())
+def allowed_fields(view,fidelity=False,studio=False):
+    base=VISIBLE[view]
+    extra=FIDELITY_VISIBLE[view] if fidelity else ()
+    if studio:
+        # Front shows many controls; keep the compact endpoint vocabulary within 1000 characters.
+        if view=='front':
+            extra=tuple(k for k in extra if not k.endswith(('_variation','_roughness')) and k not in ('ear_size','foot_length'))
+        extra+=STUDIO_VISIBLE[view]
+    return base+extra
+
+def proposals(plan,row,names,fidelity=False,studio=False):
+    r=row['review']; fields=allowed_fields(row['view'],fidelity,studio)
     if plan.get('status')!='proposed_only' or plan.get('source_hashes')!=[r['reference_preview_sha256'],r['review_preview_sha256']]:
         raise ValueError('Unbound visual proposal')
     choices={}; duplicates=set(); groups=set()
@@ -88,8 +100,8 @@ def merge(ideas,baseline,spec):
         else: held[k]=rows
     shape=dict(baseline,**{k:v for k,v in suggested.items() if k in baseline})
     if shape['hair_style']=='none':
-        for k in ('hair_volume','hair_length','hair_wave','hair_variation','hair_roughness'):
-            if k in suggested: held[k]=support[k];shape[k]=baseline[k]
+        for k in ('hair_volume','hair_length','hair_wave','hair_variation','hair_roughness','hair_flow','hair_ridge'):
+            if k in suggested and k in baseline: held[k]=support[k];shape[k]=baseline[k]
         if 'fringe' in groups: held['fringe']=groups.pop('fringe')
     elif shape['hair_style']!='long' and 'hair_length' in suggested:
         held['hair_length']=support['hair_length'];shape['hair_length']=baseline['hair_length']
@@ -97,7 +109,7 @@ def merge(ideas,baseline,spec):
     except ValueError:
         # Combination may conflict with a valid torso despite individually valid estimates.
         for k in ('heads','legs'):
-            if k in suggested: held[k]=support[k];shape[k]=baseline[k]
+            if k in suggested and k in baseline: held[k]=support[k];shape[k]=baseline[k]
         shape=mesh.checked_plan(shape)
     d=None
     if groups:
@@ -109,31 +121,35 @@ def merge(ideas,baseline,spec):
     return dict(shape=shape,detail=d,support=support,groups=groups,held=held,
                 changes={k:v for k,v in shape.items() if v!=baseline[k]})
 
-def fidelity_goal(view,names):
+def fidelity_goal(view,names,studio=False):
     # Group identical ranges to stay inside the existing 1000-character goal contract.
     bins={}
-    for k in VISIBLE[view]+FIDELITY_VISIBLE[view]:
+    for k in allowed_fields(view,True,studio):
         kind=('%g-%g'%NUMERIC[k][:2] if k in NUMERIC else '#RRGGBB' if k in COLORS else 'short/long/none')
         bins.setdefault(kind,[]).append(k)
     vocabulary='; '.join(','.join(keys)+':'+kind for kind,keys in bins.items())
+    if studio:
+        return ('Compare '+view+' E1 reference/E2 render; max 8 edits observed in both. '
+                'BUILD field=value; reason or DETAIL group; reason. Omit uncertain. Heads=head count. '
+                'Allowed: '+vocabulary+'. DETAIL: '+','.join(group_fields(view,names))+'. No code.')
     return ('Compare '+view+' E1 reference/E2 render. Max 8 edits, observed in both. '
             'Use BUILD field=value; reason or DETAIL group; reason. Omit uncertain. '
             'Variation = synthetic color; roughness = finish; heads = head count; geometry ratios/multipliers. '
             'Allowed: '+vocabulary+'. DETAIL: '+','.join(group_fields(view,names))+'. No code.')
 
-def scan(batch,shape,spec,fetch,active,fidelity=False):
+def scan(batch,shape,spec,fetch,active,fidelity=False,studio=False):
     appearance.check_batch(batch,active)
     names=batch['old']['rig']['manifest']['parts']
     rows={}; reports={}; errors={}
     for row in batch['rows']:
         current(active)
         try:
-            fields=VISIBLE[row['view']]+(FIDELITY_VISIBLE[row['view']] if fidelity else ())
+            fields=allowed_fields(row['view'],fidelity,studio)
             # Compact bounded vocabulary; values never enter Blender as code.
             vocabulary=', '.join(k+':'+str(NUMERIC[k][0])+'-'+str(NUMERIC[k][1])
                 if k in NUMERIC else k+(':#RRGGBB' if k in COLORS else ':short/long/none') for k in fields)
             payload=prepare_plan(row['review']['reference'],row['review']['preview'],
-                fidelity_goal(row['view'],names) if fidelity else
+                fidelity_goal(row['view'],names,studio=studio) if fidelity else
                 'Propose at most eight supported absolute construction values for the '+row['view']+' view. '
                 'Heads=head count; shoulders,hips,legs,depth are fractions of height; other numeric fields are neutral mesh multipliers. Omit uncertain/hidden features. '
                 'Use BUILD field=value; reason or DETAIL group; reason. Allowed BUILD: '+vocabulary+
@@ -142,7 +158,7 @@ def scan(batch,shape,spec,fetch,active,fidelity=False):
             if [digest(x) for x in payload['files']]!=[row['review']['reference_preview_sha256'],row['review']['review_preview_sha256']]:
                 raise ValueError('Preview changed')
             result=fetch(payload)
-            rows[row['id']]=proposals(result,row,names,fidelity=fidelity);reports[row['id']]=result
+            rows[row['id']]=proposals(result,row,names,fidelity=fidelity,studio=studio);reports[row['id']]=result
         except PermissionError: raise
         except Exception as e: errors[row['id']]=type(e).__name__
     appearance.check_batch(batch,active)

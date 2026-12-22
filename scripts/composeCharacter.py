@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from animateCharacter import (rig,scene,meshes,mode,req,output,report,inspect_clip,
     neutral,manifest,verify,fail_if,positions,movement)
 from desktopCharacterMotion import FPS
+from animationCompat import bound_curves,bind_action
 from desktopCharacterAnimationEdit import META,revision_plan
 from desktopChoreography import ACTION,timeline,samples,expected,diagnostics,plan_digest
 
@@ -39,7 +40,7 @@ if operation=='compose':
             fail_if(not bone.keyframe_insert(data_path='rotation_euler',frame=f,group=n),'Key insertion failed')
     act=rig.animation_data.action; act.name=ACTION; act.use_fake_user=True
     lookup={rig.pose.bones[n].path_from_id('rotation_euler'):v for n,v in t['tracks'].items()}
-    for f in act.fcurves: handles(f,[v[f.array_index] for v in lookup[f.data_path]])
+    for f in bound_curves(rig,act): handles(f,[v[f.array_index] for v in lookup[f.data_path]])
     scene.frame_start=1; scene.frame_end=t['end']; scene.render.fps=FPS; scene.render.fps_base=1
     scene.timeline_markers.clear()
     for name,frame in markers: scene.timeline_markers.new(name,frame=frame)
@@ -53,7 +54,8 @@ fail_if(not a or a.name!=ACTION or not a.use_fake_user or len(bpy.data.actions)!
         scene.render.fps_base!=1 or sorted((m.name,m.frame) for m in scene.timeline_markers)!=sorted(markers),
         'Wrong action or timeline')
 lookup={(rig.pose.bones[n].path_from_id('rotation_euler'),i):(n,i) for n in t['tracks'] for i in range(3)}
-curves=list(a.fcurves)
+slot=getattr(ad,'action_slot',None)
+curves=list(bound_curves(rig,a))
 fail_if(len(curves)!=len(lookup) or {(f.data_path,f.array_index) for f in curves}!=set(lookup),'Wrong curves')
 for f in curves:
     n,axis=lookup[f.data_path,f.array_index]; keys=f.keyframe_points
@@ -83,7 +85,7 @@ scene.frame_set(1)
 rig.animation_data_clear(); neutral()
 m=manifest(True); fail_if(m!=req['manifest'],'Rest geometry changed')
 verified=verify(m)
-rig.animation_data_create().action=a; scene.frame_set(1)
+bind_action(rig,a,slot); scene.frame_set(1)
 if operation=='compose':
     fail_if(verified['weights']!=baseline['weights'],'Skin weights changed')
     bpy.context.preferences.filepaths.save_version=0

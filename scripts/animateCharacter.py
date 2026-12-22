@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from rigCharacter import (mode,req,scene,meshes,report,output,RIG,H,manifest,verify,
                           fail_if,positions,movement)
 from desktopCharacterMotion import clip_plan,sample_frames,FPS,verify_clip
+from animationCompat import bound_curves,bind_action
 
 rig=scene.objects.get(RIG)
 fail_if(not rig or rig.type!='ARMATURE','Select the verified Athena rig')
@@ -33,7 +34,7 @@ def create(p):
                     'Keyframe insertion failed')
     ad=rig.animation_data; action=ad.action
     action.name=p['action']; action.use_fake_user=True
-    for f in action.fcurves:
+    for f in bound_curves(rig,action):
         for k in f.keyframe_points: k.interpolation='LINEAR'
         f.update()
     scene.frame_set(1)
@@ -49,7 +50,8 @@ def inspect_clip(p,single_action=True):
             'Wrong animation timing or action')
     expected={(rig.pose.bones[n].path_from_id('rotation_euler'),i):(n,i)
               for n in p['tracks'] for i in range(3)}
-    curves=list(a.fcurves)
+    slot=getattr(ad,'action_slot',None)
+    curves=list(bound_curves(rig,a))
     fail_if(len(curves)!=len(expected) or {(f.data_path,f.array_index) for f in curves}!=set(expected),
             'Unexpected animation curves')
     for f in curves:
@@ -85,7 +87,7 @@ def inspect_clip(p,single_action=True):
     m=manifest(True)
     fail_if(req['manifest'] is not None and m!=req['manifest'],'Rest geometry or references changed')
     verified=verify(m)
-    rig.animation_data_create().action=a
+    bind_action(rig,a,slot)
     scene.frame_set(1)
     return dict(rig=verified,action=a.name,fps=FPS,frames=p['frames'],
         samples=samples,mesh_motion={n:round(v,6) for n,v in motion.items()},curves=len(curves))
