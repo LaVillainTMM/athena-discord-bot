@@ -221,14 +221,39 @@ export function registerTaskHandoff(app,auth,json,db,env=process.env){
       return res.sendStatus(e instanceof Fault?e.code:503);
     }
   });
+  const androidDiagnosticTimes=new Map();
+  const androidDiagnostic=reason=>{
+    const now=Date.now();
+    if(now-(androidDiagnosticTimes.get(reason)??-Infinity)<60000) return;
+    androidDiagnosticTimes.set(reason,now);
+    console.info('[AndroidTaskService]',reason);
+  };
   app.post('/api/client/android/tasks',auth,json({limit:'4kb',inflate:false}),async(req,res)=>{
-    if(env.ATHENA_ANDROID_ENABLED!=='true'||env.ATHENA_TASK_HANDOFF_ENABLED!=='true'||
-       env.ATHENA_DEVICE_REGISTRY!=='true'||!key(env.ATHENA_TASK_HANDOFF_KEY))
+    if(env.ATHENA_ANDROID_ENABLED!=='true'||env.ATHENA_DEVICE_REGISTRY!=='true'){
+      androidDiagnostic('android_or_registry_disabled');
       return res.sendStatus(403);
+    }
+    const d=req.athenaClient?.device;
+    if(!mobile(d)||!d.scopes?.includes('android_actions')){
+      androidDiagnostic('task_access_denied');
+      return res.sendStatus(403);
+    }
+    // A task service outage is not an identity rejection. The existing APK
+    // preserves its authenticated state on 503, but still cannot access jobs.
+    if(env.ATHENA_TASK_HANDOFF_ENABLED!=='true'){
+      androidDiagnostic('handoff_disabled');
+      return res.sendStatus(503);
+    }
+    if(!key(env.ATHENA_TASK_HANDOFF_KEY)){
+      androidDiagnostic('handoff_key_missing_or_invalid');
+      return res.sendStatus(503);
+    }
     try{
       return res.json(await handleAndroidTask(db,req.athenaClient,req.body,env.ATHENA_TASK_HANDOFF_KEY));
     }catch(e){
-      return res.sendStatus(e instanceof Fault?e.code:503);
+      const status=e instanceof Fault?e.code:503;
+      androidDiagnostic(status===403?'task_access_denied':status===503?'task_store_unavailable':'task_request_rejected');
+      return res.sendStatus(status);
     }
   });
 

@@ -70,6 +70,21 @@ function registerClientRoutes(app) {
     (id === process.env.ATHENA_DESKTOP_OWNER_ID ||
      (process.env.ATHENA_DESKTOP_ALLOWED_IDS || "").split(",").map(s=>s.trim()).includes(id));
 
+  // Bounded, credential-free diagnostics; no headers, tokens or account IDs.
+  const deviceDiagnosticTimes=new Map();
+  const deviceDiagnostic=(req,reason)=>{
+    const route=req.path==='/api/client/me'?'identity':
+      req.path==='/api/client/android/tasks'?'android_tasks':'other';
+    const k=route+':'+reason,now=Date.now();
+    if(now-(deviceDiagnosticTimes.get(k)??-Infinity)<60000) return;
+    deviceDiagnosticTimes.set(k,now);
+    console.info('[RegisteredDeviceAuth]',route,reason);
+  };
+  const deviceDenied=(req,res,reason)=>{
+    deviceDiagnostic(req,reason);
+    return res.sendStatus(403);
+  };
+
   // DISCORD OAUTH AUTHENTICATION
 
   const auth = async (req, res, next) => {
@@ -97,23 +112,25 @@ function registerClientRoutes(app) {
       if (token.startsWith("athena_registered_")) {
 
         if (process.env.ATHENA_DEVICE_REGISTRY !== "true") {
-          return res.sendStatus(403);
+          return deviceDenied(req,res,'registry_disabled');
         }
 
         const parsed=/^athena_registered_([a-f0-9]{24})\.[a-f0-9]{64}$/.exec(token);
-        if (!parsed) return res.sendStatus(403);
+        if (!parsed) return deviceDenied(req,res,'invalid_token_format');
         const stored=(await firestore.collection(COLLECTION).doc(parsed[1]).get()).data();
-        if (!accountAllowed(stored?.owner)) return res.sendStatus(403);
+        if (!stored) return deviceDenied(req,res,'device_not_found');
+        if (!accountAllowed(stored.owner)) return deviceDenied(req,res,'owner_not_allowed');
         if (stored.platform==='android'&&process.env.ATHENA_ANDROID_ENABLED!=='true')
-          return res.sendStatus(403);
+          return deviceDenied(req,res,'android_disabled');
         const registeredOwner=stored.owner;
         const device = await authenticateRegisteredDevice(token,registeredOwner,async()=>stored);
 
-        if (!device) return res.sendStatus(403);
-
+        if (!device) return deviceDenied(req,res,'credential_or_enrollment_rejected');
         const identity = await getAthenaUserIdForDiscordId(registeredOwner);
 
         if (!identity) return res.sendStatus(409);
+        if (device.platform==='android'&&req.path==='/api/client/me')
+          deviceDiagnostic(req,'android_identity_verified');
 
         req.athenaClient = {
           owner:registeredOwner,

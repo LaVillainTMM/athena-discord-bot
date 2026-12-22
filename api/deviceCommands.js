@@ -1,10 +1,13 @@
 import {createHash} from 'node:crypto';
 import {handleTask} from './taskHandoff.js';
 import {androidEnrollment} from './androidEnrollment.js';
+import {COLLECTION} from './deviceRegistryPolicy.js';
+import {deviceView} from './desktopProfilePolicy.js';
 
 export function deviceCommand(input){
   if(typeof input!=='string'||input.length>220) return null;
   if(/^athena[, ]+devices[.!]?$/i.test(input)) return {action:'devices'};
+  if(/^athena[, ]+android status[.!]?$/i.test(input)) return {action:'android_status'};
   if(/^athena[, ]+device tasks[.!]?$/i.test(input)) return {action:'list'};
   const pair=/^athena[, ]+pair android ([a-f0-9]{24}) ([a-f0-9]{64}) ([A-Za-z0-9 _.-]{1,48})$/i.exec(input);
   if(pair) return {action:'pair_android',id:pair[1].toLowerCase(),digest:pair[2].toLowerCase(),label:pair[3].trim()};
@@ -32,6 +35,27 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   const identity=await identityFor(owner);
   if(!identity) return 'No verified Athena account.';
   if(['pair_android','revoke_android'].includes(req.action)) return androidEnrollment(db,owner,req,env);
+  if(req.action==='android_status'){
+    const flag=k=>env[k]==='true'?'enabled':'disabled';
+    const keyStatus=!env.ATHENA_TASK_HANDOFF_KEY?'missing':
+      /^[a-f0-9]{64}$/.test(env.ATHENA_TASK_HANDOFF_KEY)?'configured':'invalid format';
+    const lines=[
+      'Android authorization diagnostics (private):',
+      'Device registry: '+flag('ATHENA_DEVICE_REGISTRY'),
+      'Android access: '+flag('ATHENA_ANDROID_ENABLED'),
+      'Task handoff: '+flag('ATHENA_TASK_HANDOFF_ENABLED'),
+      'Task encryption key: '+keyStatus
+    ];
+    if(env.ATHENA_DEVICE_REGISTRY==='true'){
+      const page=await db.collection(COLLECTION).where('owner','==',owner).limit(25).get();
+      const phones=page.docs.map(x=>x.data()).filter(d=>d.platform==='android')
+        .map(d=>deviceView(d)).filter(Boolean);
+      lines.push(...phones.map(d=>(d.label||'Android')+' | '+d.status+' | '+(d.authorized?'registry eligible':'registry blocked')));
+      if(!phones.length) lines.push('No Android device records found.');
+      if(page.docs.length===25) lines.push('Device listing limited to 25 records.');
+    }
+    return lines.join('\n').slice(0,1800);
+  }
   if(env.ATHENA_TASK_HANDOFF_ENABLED!=='true'||env.ATHENA_DEVICE_REGISTRY!=='true') return 'Device task handoff is disabled.';
   const a={owner,identity,authKind:'discord'};
   const call=b=>task(db,a,b,env.ATHENA_TASK_HANDOFF_KEY,undefined,env.ATHENA_ANDROID_ENABLED==='true');
