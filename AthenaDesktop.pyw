@@ -62,6 +62,7 @@ from desktopCharacterReview import (VIEWS as review_views,prepare_review as revi
 from desktopCharacterRefine import (FIELDS as refine_fields,parse_plan as refine_parse,
     prepare_refinement as refine_prepare,refine_copy as refine_build)
 import desktopAppearance as appearance
+import desktopAutoRefine as auto_refine
 import desktopProduction as production
 import desktopDeployment as deployment
 import desktopDetail as character_detail
@@ -5802,7 +5803,7 @@ def character_detail_dialog(spec,names,initial,parent):
     return DetailDialog(parent,'Athena - Approve character details').result
 
 
-def character_appearance_task(detail_mode=False):
+def character_appearance_task(detail_mode=False, automatic=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Sign in and authorize this Windows device before appearance refinement.')
         return
@@ -6034,7 +6035,76 @@ def character_appearance_task(detail_mode=False):
                     work(execute,finished,'execute',daemon=False)
                 if prior is not None: propose(prior)
                 else: analyze(batch,'baseline',propose)
-            if detail_mode: add_details()
+            def auto_cycle():
+                import queue
+                limit=(auto_refine.MAX_PASSES+1)*len(original['rows'])
+                if not resource_dialog(messagebox.askyesno,'Authorize autonomous appearance session',
+                    'Athena will compare the selected neutral rig against the saved references, '
+                    'create up to TWO separate verified geometry copies and re-render the same views. '
+                    'Approve up to '+str(limit)+' normalized reference/render pair requests '
+                    'to Athena and Gemini (provider retention may apply). '
+                    'At most five factors per pass; no downloads, original overwrites, '
+                    'uploads of Blender files or original images, automatic acceptance or activation. '
+                    'This is a bounded appearance correction, not a guaranteed exact likeness. '
+                    'You can reject the candidates or stop Athena at any time.'):
+                    show('Athena: Autonomous appearance session not authorized.')
+                    return
+                if not valid(): return
+                events=queue.Queue()
+                ended=threading.Event()
+                def pump():
+                    if not valid(): return
+                    while True:
+                        try: message=events.get_nowait()
+                        except queue.Empty: break
+                        show('Athena: '+message)
+                    if not ended.is_set(): root.after(300,pump)
+                def execute():
+                    try:
+                        return auto_refine.run(exe,spec,paths,views,original,fetch,active,
+                                               unchanged,notify=events.put)
+                    finally: ended.set()
+                def completed(value):
+                    if not valid(): return
+                    show('Athena: Autonomous appearance session ended: '+value['reason']+
+                        ' | Visual requests '+str(value['calls'])+'/'+str(value['limit']))
+                    if not value['history']:
+                        report(value['final_analysis'])
+                        show('No geometry changed. Use the existing manual appearance or production workflow.')
+                        return
+                    for row in value['history']:
+                        result=row['result']
+                        show('Candidate: '+result['candidate']['path']+
+                             '\nHeld factors: '+str(row['held']))
+                        if row.get('receipt'): show('Provisional receipt: '+row['receipt'])
+                        for sheet in result.get('sheets',[]):
+                            if not valid(): return
+                            resource_dialog(character_review_preview,sheet['path'])
+                    last=value['history'][-1]
+                    result=last['result']
+                    residual=last['residual']
+                    if result['status']!='awaiting_owner_review' or residual is None or residual['errors']:
+                        show('No automatic continuation: final visual review incomplete. Copies retained for manual inspection.')
+                        return
+                    report(residual)
+                    choice=resource_dialog(simpledialog.askinteger,'Final appearance decision',
+                        '1. Accept the last candidate for optional animation and export workflow.\n'
+                        '2. Reject it. Cancel = defer. No original or installed avatar will change.',
+                        minvalue=1,maxvalue=2)
+                    if not valid(): return
+                    decision={1:'accepted',2:'rejected',None:'deferred'}[choice]
+                    def save():
+                        unchanged()
+                        return appearance.finish(result,residual,decision,active,last['initial'])
+                    def saved(path):
+                        if not valid(): return
+                        show('Athena: Appearance decision recorded: '+path)
+                        if decision=='accepted': rebuild(result['after'],path)
+                    work(save,saved,'execute',daemon=False)
+                work(execute,completed,'execute',daemon=False)
+                root.after(100,pump)
+            if automatic: auto_cycle()
+            elif detail_mode: add_details()
             else: cycle(original,1)
         work(baseline,ready,'execute',daemon=False)
     work(load,loaded)
@@ -6829,6 +6899,7 @@ def desktop_intent_task(intent):
             'blender_character_detail':lambda:character_appearance_task(detail_mode=True),
             'blender_character_choreography':character_choreography_task,
             'blender_production':character_production_task,
+            'blender_auto_refine':lambda:character_appearance_task(automatic=True),
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -7222,8 +7293,15 @@ def send(event=None):
         else: show('Use the detail workflow without an evidence attachment.')
         return
 
+    if key in ('autonomously refine your appearance','autonomously refine character in blender',
+               'automatically refine your character','auto refine character','desktop task auto refine character'):
+        entry.delete(0,'end')
+        if image is None and not busy: character_appearance_task(automatic=True)
+        else: show('Use autonomous appearance review without an evidence attachment.')
+        return
+
     if key in ('refine your appearance across references','refine appearance across references',
-               'autonomously refine your appearance','desktop task refine appearance across references'):
+               'desktop task refine appearance across references'):
         entry.delete(0,'end')
         if image is None and not busy: character_appearance_task()
         else: show('Use appearance review without an evidence attachment.')
