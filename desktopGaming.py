@@ -6,6 +6,7 @@ XInput slot numbers are not verified in-game player identities.
 import copy,hashlib,importlib.util,json,os,re,subprocess,sys,tempfile,time
 from pathlib import Path
 import desktopCombat as combat
+import desktopGameLive as live
 from desktopExperience import ExperienceStore,scope_key,protect,unprotect
 from desktopGameAI import capture_client
 from desktopPlayer2 import Player2Error,check,target_path,foreground_target,xinput_reader,next_slot
@@ -19,6 +20,9 @@ ENDINGS=set(combat.ENDINGS)|{'transition_unknown'}
 COMMANDS={
     'detect local game':'inspect','inspect game controllers':'inspect',
     'observe local game':'probe','test gameplay recognition':'probe',
+    'calibrate live local game':'live_calibrate','capture gameplay calibration':'live_calibrate',
+    'diagnose gameplay recognition':'audit','audit local game recognition':'audit',
+    'play tactical local game':'play',
     'configure adaptive local game':'configure','calibrate adaptive local game':'calibrate',
     'recalibrate adaptive local game':'calibrate','configure gameplay goals':'configure',
     'join adaptive local game':'play','play adaptive local game':'play',
@@ -27,6 +31,8 @@ COMMANDS={
     'play with me':'play','play as next available player':'play','join as next available player':'play',
     'join the game and play me as player 2':'play','join the game and play me as player two':'play',
     'play against me':'play','join me in a local match':'play',
+    'play as player 2':'play','join as player 2':'play','join me as player 2':'play',
+    'play as player two':'play','join as player two':'play','join me as player two':'play',
     'gameplay learning report':'report','forget gameplay learning':'forget',
 }
 def command(key): return COMMANDS.get(key)
@@ -151,12 +157,12 @@ def learning_store(api,owner,device,game,p):
     key='|'.join((scope_key(api,owner,device),target_path(game),p['mode'],str(p['slot']),profile_id(p)))
     return LearningStore(Path(os.environ['LOCALAPPDATA'])/'Athena',hashlib.sha256(key.encode()).hexdigest(),p)
 
-def choice(p,data,state,local):
+def choice(p,data,state,local,exclude=()):
     ratings=p['states'][state]['ratings'];rows=local[state]
     candidates=[]
     for i,(g,b) in enumerate(ratings):
         hit,other,unknown,good,bad=rows[i]
-        if g+good==0 and b+bad>=2: continue
+        if i in exclude or (g+good==0 and b+bad>=2): continue
         # Owner feedback outranks observed target-state transitions.
         human=(g+good+1)/(g+b+good+bad+2)
         transition=(hit+1)/(hit+other+2)
@@ -165,6 +171,25 @@ def choice(p,data,state,local):
         unseen=not(g+b+hit+other+unknown+good+bad)
         candidates.append(((int(unseen),.75*human+.25*(evidence*transition+(1-evidence)*.5),-i),i))
     return max(candidates)[1] if candidates else None
+
+def tactical_choice(p,data,state,local,history):
+    """Escape repeated, measured stagnation without adding any controls.
+
+    Only a configured transition goal makes an unchanged live label evidence
+    of stagnation. Never override the existing owner-rating veto.
+    """
+    preferred=choice(p,data,state,local)
+    if preferred is None or not data['goals'][state] or len(history)<2:
+        return preferred
+    recent=history[-2:]
+    i=recent[0]['action']
+    if all(r['state']==state and r['action']==i and r['after']==state
+           and r['steps']==len(p['states'][state]['actions'][i]) for r in recent):
+        alternative=choice(p,data,state,local,exclude=(i,))
+        if alternative is not None:
+            return alternative
+    return preferred
+
 
 def transition(data,state,after,steps,full):
     if not data['goals'][state] or after is None or after=='halt' or steps!=full:
@@ -224,9 +249,14 @@ def summarize(p,data,r=None):
         s,i,n,after=(row[k] for k in ('state','action','steps','after'))
         full=len(p['states'][s]['actions'][i]);partial+=int(n!=full)
         counts[transition(data,s,after,n,full)]+=1
+    switches=sum(a['state']==b['state'] and a['action']!=b['action']
+                 for a,b in zip(r['decisions'],r['decisions'][1:]))
+    coverage=sorted({row['state'] for row in r['decisions']})
     return ('Local session ended: '+r['reason']+' | XInput slot '+str(r['slot'])+' release observed.\n'+
         str(r['observations'])+' observations; '+str(len(r['decisions']))+' decisions; '+str(r['verified_pulses'])+' verified pulses including join.\n'+
-        str(counts[0])+' desired transitions, '+str(counts[1])+' other transitions, '+str(counts[2])+' unmeasured; '+str(partial)+' partial sequences.\nNo match winner or success claim inferred.')
+        str(counts[0])+' desired transitions, '+str(counts[1])+' other transitions, '+str(counts[2])+' unmeasured; '+str(partial)+' partial sequences.\n'+
+        'Tactical states acted on: '+(', '.join(coverage) or 'none')+'; same-state action switches: '+str(switches)+'.\n'
+        'No match winner or success claim inferred.')
 
 def adaptive(p,data,target,guard,pulse,seconds,clock,sleep,capture=None):
     combat.validate(p);validate_learning(data,p)
@@ -254,7 +284,7 @@ def adaptive(p,data,target,guard,pulse,seconds,clock,sleep,capture=None):
         s=observe()
         if s=='halt': reason='halt';break
         if s is None: reason='unknown';break
-        i=choice(p,data,s,local)
+        i=tactical_choice(p,data,s,local,rows)
         if i is None: reason='policy_unavailable';break
         seq=p['states'][s]['actions'][i]
         n=0;after=s
@@ -324,6 +354,20 @@ def validate_probe(r,p):
 def run_probe(s,p,active):
     validate_snapshot(s);profile_id(p)
     return call_worker(dict(snapshot=s,profile=p,operation='probe'),active,25,lambda r:validate_probe(r,p))
+
+def run_samples(s,regions,count,active):
+    validate_snapshot(s);live.checked_regions(regions)
+    if type(count) is not int or count not in live.SAMPLE_COUNTS:
+        raise ValueError('Choose two or three samples')
+    return call_worker(dict(snapshot=s,regions=regions,count=count,operation='samples'),
+                       active,12+count*25+8,lambda r:live.validate_samples(r,count))
+
+
+def run_audit(s,p,active):
+    validate_snapshot(s);profile_id(p)
+    return call_worker(dict(snapshot=s,profile=p,operation='audit'),active,35,
+                       lambda r:live.validate_audit(r,p))
+
 
 def run(s,p,data,seconds,active):
     validate_snapshot(s);validate_learning(data,p);check(active)

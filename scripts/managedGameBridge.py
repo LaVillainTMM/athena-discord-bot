@@ -20,6 +20,14 @@ def main():
         if set(r)=={'snapshot','profile','operation'} and r['operation']=='probe':
             result=gaming.probe_session(r['snapshot'],r['profile'],lambda:not stop.is_set() and not emergency_key(),
                 foreground_target,xinput_reader(detailed=True))
+        elif set(r)=={'snapshot','regions','count','operation'} and r['operation']=='samples':
+            result=gaming.live.sample_session(r['snapshot'],r['regions'],r['count'],
+                lambda:not stop.is_set() and not emergency_key(),
+                foreground_target,xinput_reader(detailed=True),confirm_key)
+        elif set(r)=={'snapshot','profile','operation'} and r['operation']=='audit':
+            result=gaming.live.audit_session(r['snapshot'],r['profile'],
+                lambda:not stop.is_set() and not emergency_key(),
+                foreground_target,xinput_reader(detailed=True))
         elif set(r)=={'snapshot','profile','learning','seconds'}:
             result=gaming.session(r['snapshot'],r['profile'],r['learning'],r['seconds'],lambda:not stop.is_set(),
                 foreground_target,xinput_reader(detailed=True),VirtualPad,confirm_key,emergency_key)

@@ -4764,7 +4764,7 @@ def managed_game_task(action):
         def load():
             authorize()
             p=profile_store().load()
-            return (p,gaming.learning_store(API,owner,device,game,p).load()) if p else (None,None)
+            return (p,gaming.learning_store(API,owner,device,game,p).load()) if p and action!='live_calibrate' else (p,None)
         def stores(p):
             authorize()
             current=profile_store().load()
@@ -4798,9 +4798,95 @@ def managed_game_task(action):
             work(lambda:stores(p).load(),lambda old:configure_goals(p,old))
         def calibrate():
             if active(): combat_task('configure_'+mode,selected_game=game,selected_slot=slot,on_configured=after_calibration)
+        def live_calibrate(previous):
+            if not active(): return
+            if not resource_dialog(messagebox.askyesno,'Guided live game calibration',
+                'Capture reduced HUD and cue features directly from the exact game client. '
+                'You control the game and bring each requested state into view; Athena sends NO controller inputs. '
+                'Use the intended player HUD, including a local menu or round-end halt state. '
+                'Keep the game visible on the primary screen without private overlays. '
+                'Press Ctrl+Alt+Shift+F9 for each distinct sample; release between captures. '
+                'Ctrl+Alt+Shift+F10 stops. No raw screenshot files or uploads. '
+                'Existing calibration remains unchanged until final approval. Continue?'):
+                return
+            defaults='follow,assist,revive,avoid' if mode=='coop' else 'approach,attack,defend'
+            value=resource_dialog(simpledialog.askstring,'Live tactical states',
+                'Enter 2–6 recognizable state names, separated by commas; halt is added automatically.',
+                initialvalue=defaults)
+            if value is None or not active(): return
+            try: labels=local_states([x.strip().lower() for x in value.split(',')])
+            except ValueError as e: info(str(e));return
+            count=resource_dialog(simpledialog.askinteger,'Samples per state',
+                'Capture two or three DISTINCT views for every state including halt. '
+                'Three is recommended for variation.',minvalue=2,maxvalue=3,initialvalue=3)
+            if count is None or not active(): return
+            regions={};mappings={};samples={}
+            for field,default,prompt in (
+                ('hud','0,0,100,22','Match-only HUD that separates gameplay from halt'),
+                ('cue','10,22,90,95','Area that distinguishes the intended player tactical states')):
+                value=resource_dialog(simpledialog.askstring,'Live '+field+' region',
+                    prompt+'. Left,top,right,bottom as client percentages.',initialvalue=default)
+                if value is None or not active(): return
+                try: regions[field]=combat_region(value)
+                except ValueError as e: info(str(e));return
+            for state in labels[:-1]:
+                value=resource_dialog(simpledialog.askstring,'Approved '+state+' sequences',
+                    'Enter the ACTUAL controller bindings for this game and intended player. '
+                    'Example syntax X@160,A+RB@120;B@100 (not verified game controls). '
+                    'Up to two alternatives, three steps each, 80–300 ms per pulse. '
+                    'A/B/X/Y/LB/RB/LT/RT, D-pad UP/DOWN/LEFT/RIGHT, LS or RS directions.')
+                if not value or not active(): return
+                try: mappings[state]=combat_parse(value)
+                except ValueError as e: info(str(e));return
+            def next_state(index):
+                if not active(): return
+                if index==len(labels):
+                    try: candidate=gaming.live.build_profile(samples,mappings,regions,mode,slot)
+                    except ValueError as e:
+                        info('Live calibration rejected: '+str(e)+'. Existing profile preserved.');return
+                    bindings='\n'.join(state+': '+' OR '.join(combat_text(seq) for seq in mappings[state])
+                                       for state in labels[:-1])
+                    if not resource_dialog(messagebox.askyesno,'Approve validated live profile',
+                        game+' | '+mode+' / XInput '+str(slot)+'\n'+bindings+
+                        '\nAll distinct samples passed held-out recognition. This is not proof of live gameplay. '
+                        'Save this exact profile in owner/device-scoped encrypted local storage? '
+                        'Previous profile remains if you decline; learning is isolated by calibration identity.'):
+                        return
+                    def save_profile():
+                        authorize()
+                        profile_store().save(candidate,previous,active)
+                        return candidate
+                    def saved(p):
+                        if not active(): return
+                        info('Live calibration saved. Say Athena, diagnose gameplay recognition, then verify the labels before playing.')
+                        after_calibration(p)
+                    work(save_profile,saved);return
+                state=labels[index]
+                if not resource_dialog(messagebox.askyesno,'Capture state: '+state,
+                    'State '+str(index+1)+'/'+str(len(labels))+': '+state+
+                    '\nAfter approval switch to the same game within 12 seconds. '
+                    'Bring the requested '+('menu, round end or no-match' if state=='halt' else state)+
+                    ' into view. Press Ctrl+Alt+Shift+F9 for each of '+str(count)+
+                    ' distinct samples; release between presses. Each fresh press has 25 seconds. '
+                    'Focus or controller changes cancel capture. No input is sent. Ready?'):
+                    return
+                def collect():
+                    authorize()
+                    return gaming.run_samples(s,regions,count,active)
+                def collected(r):
+                    if not active(): return
+                    if r['status']!='sampled':
+                        info('Live capture stopped: '+r.get('reason','Capture unavailable')+
+                             '. Existing profile preserved.');return
+                    samples[state]=r
+                    next_state(index+1)
+                work(collect,collected)
+            next_state(0)
         def prepared(value):
             if not active(): return
             p,old=value
+            if action=='live_calibrate':
+                live_calibrate(p);return
             if action=='calibrate':
                 calibrate();return
             if p is None:
@@ -4811,6 +4897,21 @@ def managed_game_task(action):
                 else: info('No local game calibration for that exact mode and slot.')
                 return
             data=old if old is not None else gaming.new_learning(p)
+            if action=='audit':
+                if not resource_dialog(messagebox.askyesno,'Read-only gameplay recognition audit',
+                    'Capture 12 reduced observations from the same approved game; switch back within 12 seconds. '
+                    'Report HUD/cue errors, ambiguity and latency. No controller, raw screenshot storage or uploads. '
+                    'Keep the game visible on the primary display. Ctrl+Alt+Shift+F10 cancels.'):
+                    return
+                def audit():
+                    stores(p)
+                    return gaming.run_audit(s,p,active)
+                def audited(r):
+                    if not active(): return
+                    if r['status']!='audited':
+                        info('Recognition audit stopped: '+r.get('reason','Capture unavailable'));return
+                    info(gaming.live.audit_summary(r,p))
+                work(audit,audited);return
             if action=='probe':
                 if not resource_dialog(messagebox.askyesno,'Read-only live recognition test',
                     'Capture five frames of this exact local game client in the calibrated HUD and cue regions. '
@@ -4858,7 +4959,7 @@ def managed_game_task(action):
                 '3. Verify that Athena occupies ONLY the intended in-game player position, not any human player. '
                 'Enter the calibrated local arena. Press Ctrl+Alt+Shift+F9 again. '
                 'If either gate fails, no tactical input. Up to '+str(seconds)+' seconds and 48 matched decisions. '
-                'Fresh visual observations between pulses; unknown or halt stops. Athena may adapt among these exact approved bindings based on local observations. Ctrl+Alt+Shift+F10 stops immediately '
+                'Fresh visual observations between pulses; unknown or halt stops. Athena may adapt among these exact approved bindings based on local observations, including switching after repeated unchanged measured states. Ctrl+Alt+Shift+F10 stops immediately '
                 'at the next worker check. No game hooks, online automation, uploads or installs. Proceed?'):
                 return
             if not active(): return
@@ -7769,6 +7870,8 @@ def desktop_intent_task(intent):
             'game_managed_inspect':lambda:managed_game_task('inspect'),
             'game_managed_configure':lambda:managed_game_task('configure'),
             'game_managed_play':lambda:managed_game_task('play'),
+            'game_live_calibrate':lambda:managed_game_task('live_calibrate'),
+            'game_recognition_audit':lambda:managed_game_task('audit'),
 
             'window_inspect':lambda:window_task('inspect'),
             'window_navigate':navigation_task,
