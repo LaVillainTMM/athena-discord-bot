@@ -72,6 +72,54 @@ def verify_package(root,state,row,active):
     return receipt
 
 
+def inspect_existing(exe,source,spec,paths,active,authorize,
+                     rig_check=prepare_refinement, blockout_check=prepare_rig,
+                     inventory=None, notify=lambda _:None):
+    """Read-only classification against the verified production formats."""
+    from desktopRigging import inspect_rigs
+    inventory=inventory or inspect_rigs
+    current(active); authorize()
+    baseline=fingerprint(source,active)
+    refs,_=bind_references(spec,paths,active)
+    expected={r['id']:r['preview_hash'] for r in refs}
+    errors=[]
+
+    def unchanged(stamp=None):
+        current(active)
+        if fingerprint(source,active)!=baseline or (stamp is not None and stamp!=baseline):
+            raise PermissionError('Selected project changed during preflight')
+
+    for mode,check in (
+        ('rig',lambda:rig_check(exe,source,spec,paths,active)),
+        ('blockout',lambda:blockout_check(exe,source,spec,active))
+    ):
+        authorize(); unchanged()
+        notify('Checking compatible '+mode+' format')
+        try:
+            stamp,data=check()
+            manifest=data['rig']['manifest'] if mode=='rig' else data
+            if manifest['references']!=expected:
+                raise ValueError('Reference gallery does not match')
+        except (ValueError,RuntimeError,TimeoutError) as e:
+            unchanged()
+            errors.append(mode+': '+type(e).__name__)
+            continue
+        unchanged(stamp); authorize(); current(active)
+        return mode,stamp,manifest,None
+
+    authorize(); unchanged()
+    notify('Inspecting existing armatures without edits')
+    try:
+        stamp,data=inventory(exe,source,active)
+    except (ValueError,RuntimeError,TimeoutError) as e:
+        unchanged()
+        data={'error':type(e).__name__}
+    else:
+        unchanged(stamp)
+    authorize(); current(active)
+    return None,None,None,dict(checks=errors,inventory=data)
+
+
 def plan_for(spec,mode,shape,detail,sides,advanced):
     validate(spec)
     if mode not in MODES or type(advanced) is not bool: raise ValueError('Invalid production options')

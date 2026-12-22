@@ -5213,7 +5213,7 @@ def character_dialog(spec, edit=False, parent=None):
     return Review(parent,'Athena - Character specification').result
 
 
-def character_task(action):
+def character_task(action,on_saved=None,local_only=False):
     if busy or approving or not device_ready():
         show('Use your authenticated and registered desktop for character references.')
         return
@@ -5269,6 +5269,8 @@ def character_task(action):
             def saved(_):
                 show(character_report(spec))
                 show('Athena: Your private character specification is saved. No Blender file was changed.')
+                if on_saved is not None and active():
+                    on_saved(tuple(paths))
             work(save,saved,daemon=False)
 
         if action=='edit':
@@ -5294,10 +5296,17 @@ def character_task(action):
             try:
                 paths=auto_motion.numbered_references(folder)
             except (ValueError,OSError) as e:
-                show('Athena: '+str(e)+'. Use Character reference setup to select images manually.')
-                return
+                show('Athena: '+str(e)+'. Select the five original images manually if their names differ.')
+                if on_saved is None:
+                    return
+                paths=resource_dialog(filedialog.askopenfilenames,title='Select exactly five original references',
+                    initialdir=folder,filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                if not paths or not active(): return
+                if len(paths)!=5:
+                    show('Athena: Expected exactly five references. No Blender edits made.')
+                    return
             if not resource_dialog(messagebox.askyesno,'Confirm five numbered references',
-                'Use these five local files in numeric order? Label each actual viewpoint next.\n'+
+                'Use these five local files in the listed order? Label each actual viewpoint next.\n'+
                 '\n'.join(paths)):
                 return
         else:
@@ -5320,6 +5329,9 @@ def character_task(action):
             rows,previews=result
             spec=character_draft(rows)
             if not active(): return
+            if local_only:
+                review(spec)
+                return
             if not resource_dialog(messagebox.askyesno,'Optional semantic visual analysis',
                 'Ask the configured cloud visual model to analyze up to three selected reference previews? '
                 'The previews are resized JPEGs without original file metadata. The model may be wrong. '
@@ -6933,7 +6945,8 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False, atelier=False):
+def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False, atelier=False,
+                              guided=False, prefer_existing=False, numbered=False, selected_refs=None):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -6956,6 +6969,25 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
     def loaded(value):
         if not valid(): return
         owner,spec=value
+        if guided and (spec is None or not any(r['view']=='front' for r in spec['references'])
+                       or (numbered and len(spec['references'])!=5)):
+            if selected_refs is not None:
+                info('Athena: The saved specification must include a front view'+
+                     (' and exactly five references.' if numbered else '.'))
+                return
+            if not resource_dialog(messagebox.askyesno,'Prepare local reference specification',
+                'Register your original reference images first, without cloud visual analysis? '
+                'Replacing the saved specification can prevent an older project from matching. '
+                'The original images and Blender project will not be modified.'):
+                info('Athena: Reference registration paused. No Blender edits made.')
+                return
+            def continue_after_save(paths):
+                if valid():
+                    character_production_task(studio=studio,atelier=atelier,guided=True,
+                        prefer_existing=prefer_existing,numbered=numbered,selected_refs=paths)
+            character_task('numbered' if numbered else 'setup',
+                           on_saved=continue_after_save,local_only=True)
+            return
         if spec is None:
             info('Athena: Save your approved character specification first using Character reference setup.')
             return
@@ -6968,9 +7000,19 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
         exe=find_blender() or resource_dialog(filedialog.askopenfilename,
             title='Select trusted installed Blender',filetypes=[('Blender executable','blender.exe')])
         if not exe or not valid(): return
-        paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL original saved character references',
-            filetypes=[('PNG/JPEG reference','*.png *.jpg *.jpeg')])
-        if not paths or not valid(): return
+        paths=selected_refs
+        if paths is None:
+            kwargs={}
+            if numbered and (Path.home()/'Desktop').is_dir():
+                kwargs['initialdir']=str(Path.home()/'Desktop')
+            paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL original saved character references',
+                filetypes=[('PNG/JPEG reference','*.png *.jpg *.jpeg')],**kwargs)
+        if not paths or not valid():
+            if guided: info('Athena: Reference selection paused. No Blender edits made.')
+            return
+        if numbered and len(paths)!=5:
+            info('Athena: Select all five saved original reference pictures.')
+            return
 
         def authorize():
             if auth()!=owner or character_store(API,owner,device).load()!=spec:
@@ -7020,12 +7062,16 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 'This can require 30–60 CPU renders, in addition to clip inspection and rig verification. '
                 'Original projects are preserved. No avatar export or activation until separately approved.'):
                 return
-            cloud=resource_dialog(messagebox.askyesnocancel,'Optional visual animation planning',
-                'Send up to 12 pairs of generated key-pose contact sheets (before and after corrections) '
-                'to the configured Athena/Gemini visual endpoint? No original reference images or Blender '
-                'projects sent. Provider retention and charges may apply. Suggestions are provisional. '
-                'Yes = AI-assisted review; No = local timing optimization; Cancel = stop.')
-            if cloud is None or not valid(): return
+            if guided:
+                cloud=False
+                info('Athena: Using local timing optimization, without cloud visual requests.')
+            else:
+                cloud=resource_dialog(messagebox.askyesnocancel,'Optional visual animation planning',
+                    'Send up to 12 pairs of generated key-pose contact sheets (before and after corrections) '
+                    'to the configured Athena/Gemini visual endpoint? No original reference images or Blender '
+                    'projects sent. Provider retention and charges may apply. Suggestions are provisional. '
+                    'Yes = AI-assisted review; No = local timing optimization; Cancel = stop.')
+                if cloud is None or not valid(): return
             import queue
             events=queue.Queue()
             ended=threading.Event()
@@ -7161,11 +7207,15 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     names=part_roles(sculpt_shape)
                     sculpt_detail=resource_dialog(character_detail_dialog,spec,names,character_detail.suggested(spec,names))
                     if sculpt_detail is None or not valid(): return
-                cloud=resource_dialog(messagebox.askyesnocancel,'Optional reference-guided AI sculpting',
-                    'Yes = up to '+str(3*count)+' normalized reference/render pairs sent to the configured Athena/Gemini service '
-                    'for two independent sculpt reconstruction rounds. Provider retention and charges may apply. '
-                    'No = local-only sculpt and matched reference renders, with no model requests. Cancel = stop.')
-                if cloud is None or not valid(): return
+                if guided:
+                    cloud=False
+                    info('Athena: Using local-only sculpt and reference rendering.')
+                else:
+                    cloud=resource_dialog(messagebox.askyesnocancel,'Optional reference-guided AI sculpting',
+                        'Yes = up to '+str(3*count)+' normalized reference/render pairs sent to the configured Athena/Gemini service '
+                        'for two independent sculpt reconstruction rounds. Provider retention and charges may apply. '
+                        'No = local-only sculpt and matched reference renders, with no model requests. Cancel = stop.')
+                    if cloud is None or not valid(): return
             if not resource_dialog(messagebox.askyesno,'Authorize reference-guided construction',
                 (('Build with Stage 2AH25 articulated hands, additional face controls and a local reference coverage sheet. ' if atelier else '')+'Build a new Studio contoured character with denser editable geometry, sculpted facial relief, '
                  'hair flow, fabric contours, verified rig and matched camera views. '
@@ -7276,23 +7326,31 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             work(recover,lambda state:review_or_run(folder,state))
             return
 
-        choice=resource_dialog(simpledialog.askinteger,'Choose production starting point',
-            '1. Build new stylized character from saved reference specification\n'
-            '2. Continue matching Athena-generated unrigged blockout\n'
-            '3. Continue matching Athena-generated neutral rig (no animation)\n\n'
-            'Existing unsupported legacy or arbitrary Blender models are not converted or overwritten.',
-            minvalue=1,maxvalue=3,initialvalue=3)
-        if choice is None or not valid(): return
-        mode=production.MODES[choice-1]
+        if prefer_existing:
+            mode='auto'
+            info('Athena: Select your partially finished saved Blender project. '
+                 'I will inspect the exact file first and never replace it with a new character automatically.')
+        else:
+            choice=resource_dialog(simpledialog.askinteger,'Choose production starting point',
+                '1. Build new stylized character from saved reference specification\n'
+                '2. Continue matching Athena-generated unrigged blockout\n'
+                '3. Continue matching Athena-generated neutral rig (no animation)\n\n'
+                'Existing unsupported legacy or arbitrary Blender models are not converted or overwritten.',
+                minvalue=1,maxvalue=3,initialvalue=3)
+            if choice is None or not valid(): return
+            mode=production.MODES[choice-1]
         source=None
         shape=None
         if mode=='new':
             shape=resource_dialog(mesh_plan_dialog,spec)
             if shape is None or not valid(): return
         else:
-            source=resource_dialog(filedialog.askopenfilename,title='Select trusted compatible '+mode+' project',
+            source=resource_dialog(filedialog.askopenfilename,title='Select your saved Blender project' if mode=='auto'
+                else 'Select trusted compatible '+mode+' project',
                 filetypes=[('Blender project','*.blend')])
-            if not source or not valid(): return
+            if not source or not valid():
+                if guided: info('Athena: Existing project selection paused. No Blender edits made.')
+                return
 
         sides={}
         for r in spec['references']:
@@ -7311,24 +7369,36 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             authorize(); mesh_bind(spec,paths,active); appearance.view_map(spec,paths,sides,active)
             if mode=='new':
                 from desktopMesh import part_roles
-                return None,part_roles(shape)
+                return mode,None,part_roles(shape),None
+            if mode=='auto':
+                return production.inspect_existing(exe,source,spec,paths,active,authorize)
             try:
-                if mode=='blockout': return character_rig_prepare(exe,source,spec,active)
+                if mode=='blockout':
+                    stamp,manifest=character_rig_prepare(exe,source,spec,active)
+                    return mode,stamp,manifest,None
                 from desktopCharacterRefine import prepare_refinement
                 stamp,old=prepare_refinement(exe,source,spec,paths,active)
-                return stamp,old['rig']['manifest']
+                return mode,stamp,old['rig']['manifest'],None
             except (ValueError,RuntimeError,TimeoutError):
-                return None,None
+                return None,None,None,None
 
         def prepared(value):
             if not valid(): return
-            stamp,manifest=value
+            verified_mode,stamp,manifest,diagnostic=value
+            if diagnostic is not None:
+                inventory=diagnostic['inventory']
+                info('Athena: Existing project is not a verified reference-bound blockout or neutral rig. '
+                     'Original preserved. Read-only rig inspection: '+json.dumps(inventory)[:3000]+
+                     '\nAn arbitrary or already animated model needs a separate compatible editing workflow. '
+                     'No new character was substituted.')
+                return
             if manifest is None:
                 info('Athena: Existing project could not be verified as the selected compatible source. '
                      'No edits were made. Use the existing Inspect rig or Plan animation workflow on legacy files, '
                      'or choose the correct packed-reference blockout or neutral rig.')
                 return
-            names=manifest if mode=='new' else manifest['parts']
+            info('Athena: Production starting format verified: '+verified_mode)
+            names=manifest if verified_mode=='new' else manifest['parts']
             details=None
             if not set(names)&set(character_detail.PARTS) and resource_dialog(messagebox.askyesno,
                 'Optional fitted character details','Review and select supported fitted clothing, hair and accessories?'):
@@ -7338,7 +7408,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 'Include the advanced editable 50-binding facial rig in the six-clip export?\n'
                 'Yes: advanced facial rig and sprite fallback. No: six clips and sprite fallback without facial rig. Cancel: stop.')
             if advanced is None or not valid(): return
-            plan=production.plan_for(spec,mode,shape,details,sides,advanced)
+            plan=production.plan_for(spec,verified_mode,shape,details,sides,advanced)
             dest=resource_dialog(filedialog.askdirectory,title='Select parent folder for a separate production workspace')
             if not dest or not valid(): return
             if not resource_dialog(messagebox.askyesno,'Authorize production workspace',
@@ -7352,6 +7422,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 folder=production.create(dest,exe,spec,scope,plan,source,active,source_stamp=stamp)
                 return folder,production.load(folder,spec,scope,active)
             work(create,lambda value:review_or_run(*value),'execute',daemon=False)
+        if guided: info('Athena: Running read-only Blender preflight. This may take several minutes.')
         work(preflight,prepared)
 
     work(lambda:(lambda owner:(owner,character_store(API,owner,device).load()))(auth()),loaded)
@@ -8162,7 +8233,14 @@ def route_desktop_intent(text):
 
     if intent.kind=='blender' and production_request(text):
         show('Athena: I understood your character production request. Let us prepare the reference-bound Blender workflow.')
-        owner_action('Prepare character production plan. No project edits until approval.',character_production_task)
+        from desktopIntent import production_options
+        options=production_options(text)
+        existing=options['prefer_existing']
+        numbered=options['numbered']
+        owner_action('Prepare local character production. Select original references and any existing project. '
+                     'No project edits until approval.',
+            lambda:character_production_task(guided=True,prefer_existing=existing,numbered=numbered,
+                studio=numbered and not existing,atelier=numbered and not existing))
         return True
 
     show('Athena: I understood your '+intent.kind+' request. Review the approval and choose the next workflow.')

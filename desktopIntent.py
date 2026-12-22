@@ -128,6 +128,17 @@ def matching_apps(s):
     }
 
 
+def character_goal(s):
+    """Only explicit character-animation imperatives, not general unprefixed chat."""
+    s=re.sub(r'^(?:hey )?athena +','',s)
+    s=re.sub(r'^(?:plan )?desktop task +','',s)
+    s=re.sub(r"^(?:i want you to|i would like you to|i d like you to|please) +",'',s)
+    return bool(re.match(r'^(?:create|build|make|finish|complete|continue|resume|animate)\b',s)) and (
+        has(s,r'desktop animation') or
+        has(s,r'character') and has(s,r'animation|rig') and has(s,r'blender')
+    )
+
+
 def interpret(text):
     if not isinstance(text,str) or not text.strip():
         return None
@@ -150,17 +161,17 @@ def interpret(text):
 
     if not lead:
         lead=re.match(r'^\s*(?:hey\s+)?athena\b[\s,:-]+',text,re.I)
-    if not lead:
+    if not lead and not character_goal(normalize(text)):
         return None
 
-    goal=text[lead.end():].strip()
+    goal=text[lead.end():].strip() if lead else text.strip()
 
     if not goal or len(goal)>500 or not goal.isprintable():
         return Intent('unsupported') if explicit else None
 
     s=normalize(goal)
 
-    if not explicit and not re.match(
+    if not explicit and not character_goal(s) and not re.match(
         r'^(?:finish|complete|create|build|make|inspect|'
         r'rig|animate|edit|render|plan|fix|repair|'
         r'diagnose|debug|configure|install|import|activate|'
@@ -200,7 +211,7 @@ def interpret(text):
     if has(
         s,r'blender|desktop animation|character reference'
     ) and has(
-        s,r'finish|complete|create|build|make|inspect|rig|animate|edit|render|plan'
+        s,r'finish|complete|create|build|make|inspect|rig|animate|edit|render|plan|continue|resume'
     ):
         kinds.append('blender')
 
@@ -267,9 +278,16 @@ def interpret(text):
 def production_request(text):
     intent=interpret(text)
     if intent is None or intent.kind!='blender': return False
+    return character_goal(normalize(text))
+
+
+def production_options(text):
+    if not production_request(text):
+        raise ValueError('Not a supported character production request')
     s=normalize(text)
-    return has(s,r'finish|complete') and (has(s,r'desktop animation') or
-        has(s,r'character') and has(s,r'animation|rig'))
+    existing=has(s,r'recent projects?|existing|unfinished|partial|partially|already|continue|resume')
+    numbered=has(s,r'5|five') and has(s,r'reference|references|pictures|images') and has(s,r'desktop')
+    return dict(prefer_existing=existing,numbered=numbered)
 
 def options(intent):
     if not isinstance(intent,Intent) or intent.kind not in STEPS:
