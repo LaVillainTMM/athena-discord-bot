@@ -5,7 +5,7 @@ from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from continueExistingRig import snapshot,check_manifest
-from desktopExistingAppearance import role_for,NODE,FACTORS
+from desktopExistingAppearance import role_for,NODE,FACTORS,BLENDS
 from desktopExistingRig import CLIPS,PREFIX
 from desktopEditing import linear_color
 from animationCompat import object_slot,curves_for_action
@@ -42,7 +42,15 @@ def trace_color(root_socket):
         if node.type=='TEX_IMAGE':
             if not node.image or socket.name not in ('Color','Alpha'):
                 raise ValueError('Unsupported image output')
-            images.add(node.image.name)
+            image=node.image
+            if image.source=='FILE' and not image.packed_file:
+                require(
+                    Path(bpy.path.abspath(
+                        image.filepath,library=image.library
+                    )).is_file(),
+                    'Missing original image texture'
+                )
+            images.add(image.name)
             if socket.name=='Color':color_images.add(node.image.name)
         elif node.type in COLOR_NODES:
             for inp in node.inputs:
@@ -121,12 +129,12 @@ def material(row,edit=False):
         require(link_rows(mat)==original,'Original material connections changed')
         require(NODE not in ns and len(base.links)==1 and base.links[0].from_socket==src,'Source shader changed')
         tint=ns.new('ShaderNodeMixRGB');tint.name=NODE;tint.label='Athena reference color - editable'
-        tint.blend_type='COLOR';tint.inputs[0].default_value=row['factor']
+        tint.blend_type=BLENDS[row['role']];tint.inputs[0].default_value=row['factor']
         tint.inputs[2].default_value=rgba
         tint.location=ns[row['shader']].location+Vector((-230,180))
         links.remove(base.links[0]);links.new(src,tint.inputs[1]);links.new(tint.outputs[0],base)
     tint=ns.get(NODE)
-    require(tint and tint.type=='MIX_RGB' and tint.blend_type=='COLOR','Missing editable tint node')
+    require(tint and tint.type=='MIX_RGB' and tint.blend_type==BLENDS[row['role']],'Missing editable tint node')
     require(abs(tint.inputs[0].default_value-row['factor'])<1e-5 and
             all(abs(a-b)<1e-5 for a,b in zip(tint.inputs[2].default_value,rgba)),'Tint value changed')
     require(len(tint.inputs[1].links)==1 and tint.inputs[1].links[0].from_socket==src and
@@ -163,7 +171,10 @@ def render(rig,bound,camera=None):
         light=bpy.data.lights.new('AthenaPreviewLight'+str(i),'AREA');light.energy=90*span*span
         light.size=span;obj=bpy.data.objects.new(light.name,light);scene.collection.objects.link(obj)
         obj.location=center+Vector(offset)*span;obj.rotation_euler=(center-obj.location).to_track_quat('-Z','Y').to_euler()
-    scene.render.engine='CYCLES';scene.cycles.device='CPU';scene.cycles.samples=12
+    scene.render.engine='CYCLES';scene.cycles.device='CPU';scene.cycles.samples=16
+    scene.cycles.seed=0
+    scene.cycles.use_animated_seed=False
+    scene.cycles.use_adaptive_sampling=False
     scene.cycles.use_denoising=False;scene.render.threads_mode='FIXED';scene.render.threads=2
     scene.render.resolution_x=384;scene.render.resolution_y=512;scene.render.resolution_percentage=100
     scene.render.film_transparent=True;scene.render.use_border=False
@@ -192,6 +203,10 @@ try:
                     {k:v for k,v in inv['links'].items() if k not in {r['material'] for r in req['plan']}},'Unapproved shader link changed')
             for row in req['plan']:material(row)
             require(not Path(output).exists() and Path(output).resolve()!=Path(bpy.data.filepath).resolve(),'Refusing overwrite')
+            for screen in bpy.data.screens:
+                for area in screen.areas:
+                    if area.type=='VIEW_3D':
+                        area.spaces.active.shading.type='MATERIAL'
             bpy.context.preferences.filepaths.save_version=0
             require('FINISHED' in bpy.ops.wm.save_as_mainfile(filepath=output,relative_remap=True),'Save failed')
             result=dict(appearance=newinv,materials=new['static']['materials'])
@@ -199,7 +214,19 @@ try:
         require(inv==req['result']['appearance'] and m['static']['materials']==req['result']['materials'],
                 'Reopened material graph or animation changed')
         for row in req['plan']:material(row)
-        render(rig,bound,req['camera']);result={'verified':True}
+        views=[
+            area.spaces.active.shading.type
+            for screen in bpy.data.screens
+            for area in screen.areas
+            if area.type=='VIEW_3D'
+        ]
+        render(rig,bound,req['camera'])
+        result={
+            'verified':True,
+            'viewport':'Material Preview'
+            if views and all(v=='MATERIAL' for v in views)
+            else 'Use Z then Material Preview'
+        }
     else:raise ValueError('Unknown appearance operation')
 except Exception as e:
     result={'error':str(e)[:220] if isinstance(e,ValueError) else type(e).__name__}

@@ -281,13 +281,13 @@ controls = tk.Frame(root)
 controls.pack(fill="x", padx=10, pady=5)
 
 
-def show(text):
+def show(text, speak=True):
 
     log.configure(state="normal")
     log.insert("end", text + "\n\n")
     log.see("end")
     log.configure(state="disabled")
-    if text.startswith("Athena: "):
+    if speak and text.startswith("Athena: "):
         voice_say(text[8:])
 
 
@@ -6986,13 +6986,23 @@ def existing_appearance_task():
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Authorize this registered device before refining the character.');return
     generation,session,device=epoch,oauth_token,device_token
+
+    if not speech_enabled() and not voice_output_prompted:
+        enable_spoken_feedback()
+
     def active(): return generation==epoch and session==oauth_token and device==device_token
     def valid(): return active() and device_ready()
+
+    def feedback(detail,spoken):
+        show('Athena: '+detail,speak=False)
+        voice_say(spoken)
+
     def auth():
         if not active():raise PermissionError('Canceled')
         owner=verify_owner(API,request,device,session)
         if not active():raise PermissionError('Canceled')
         return owner
+
     def loaded(value):
         if not valid():return
         owner,spec=value
@@ -7020,7 +7030,7 @@ def existing_appearance_task():
                 show('Athena: No safely matched texture channels with saved colors. No edits made.\n' +
                      '\n'.join(p['inventory'].get('channels',[])));return
             lines=['Edit only these verified texture channels:']
-            lines.extend(r['role']+' | '+r['material']+' | '+r['color']+' | tint '+str(r['factor']) for r in p['plan'])
+            lines.extend(r['role']+' | '+r['material']+' | '+r['color']+' | '+appearance_edit.BLENDS[r['role']]+' '+str(r['factor']) for r in p['plan'])
             lines.append('Preserve original textures, geometry and actions. Render before and after. '
                          'No hidden geometry reconstruction, downloads, uploads or avatar activation.')
             if not resource_dialog(messagebox.askyesno,'Approve appearance changes','\n'.join(lines)):return
@@ -7034,21 +7044,86 @@ def existing_appearance_task():
             def completed(result):
                 if not valid():return
                 if 'failure' in result:show('Athena: '+result['failure']);return
-                show('Athena: Verified appearance copy: '+result['path']+
-                     '\nEdited roles: '+', '.join(result['roles'])+
-                     '\nFour existing motion clips preserved. Receipt: '+result['receipt'])
+                metrics=result['visual_metrics']
+                verified=metrics['visible_change']
+                percent=str(metrics['changed_percent'])+' percent'
+
+                outcome=(
+                    'Visible material change detected' if verified else
+                    'Visible improvement NOT verified; review only'
+                )
+
+                detail='\n'.join(
+                    r['role']+' | '+r['material']+' | target '+r['color']
+                    for r in result['changes']
+                )
+
+                feedback(
+                    outcome+': '+percent+' of common foreground pixels changed.\n'+detail+
+                    '\nMaterial edits only; geometry and four motion clips preserved.\n'+
+                    'Viewport: '+result['viewport']+
+                    '\nCopy: '+result['path']+
+                    '\nReceipt: '+result['receipt'],
+
+                    'I updated the '+', '.join(result['roles'])+
+                    ' material channels. '+percent+
+                    ' of character pixels changed. '+
+                    (
+                        'Please review the rendered comparison.' if verified else
+                        'I could not verify a visible improvement. This is a review copy only.'
+                    )+
+                    ' I preserved your original and the four motion clips.'
+                )
                 if production.digest_file(result['comparison'],active,8*1024*1024)!=result['comparison_sha256']:
                     show('Comparison file changed; preview stopped.');return
-                resource_dialog(character_review_preview,result['comparison'])
-                if valid() and resource_dialog(messagebox.askyesno,'Open Blender visibly',
-                    'Open the verified refined character in the Blender desktop application? '
-                    'The original remains untouched.'):
-                    work(lambda:appearance_edit.open_verified(exe,result,active,authorize),
-                        lambda _:show('Athena: Visible Blender launch requested. Review the refined character and play its animation.'),
-                        'execute')
-            show('Athena: Rendering before and after and verifying the refined copy. This may take several minutes.')
+                # Nonmodal preview allows ongoing speech playback.
+
+                from PIL import Image,ImageTk
+
+                preview=tk.Toplevel(root)
+                preview.title('Athena - '+outcome)
+
+                with Image.open(result['comparison']) as im:
+                    im.thumbnail((
+                        min(1176,root.winfo_screenwidth()-80),
+                        min(650,root.winfo_screenheight()-160)
+                    ))
+                    preview.photo=ImageTk.PhotoImage(im)
+
+                tk.Label(preview,image=preview.photo).pack()
+
+                def open_copy():
+                    if not valid() or busy:
+                        return
+
+                    work(
+                        lambda:appearance_edit.open_verified(
+                            exe,result,active,authorize
+                        ),
+                        lambda _:show(
+                            'Athena: Blender launch requested. '
+                            'Review the materials and play the existing animation.'
+                        ),
+                        'execute'
+                    )
+
+                tk.Button(
+                    preview,
+                    text='Open review copy in Blender',
+                    command=open_copy
+                ).pack(pady=6)
+
+            feedback(
+                'Rendering before and after and verifying the refined copy. '
+                'This may take several minutes.',
+                'I am now refining the approved material colors and rendering '
+                'both versions for comparison.'
+            )
             work(execute,completed,'execute',daemon=False)
-        show('Athena: Inspecting the saved character and original references.')
+        feedback(
+            'Inspecting the saved character and original references.',
+            'I am inspecting your existing character and reference pictures.'
+        )
         work(prepare,prepared)
     work(lambda:(lambda owner:(owner,character_store(API,owner,device).load()))(auth()),loaded)
 
@@ -8631,9 +8706,21 @@ def send(event=None):
             show('Type enable remote app launch in your authenticated desktop console when idle.')
         return
 
+    if key in ('enable voice feedback','disable voice feedback','test voice'):
+        entry.delete(0,'end')
+
+        if key=='disable voice feedback':
+            disable_spoken_feedback()
+
+        elif not busy and not approving and not voice_dispatching:
+            if enable_spoken_feedback() and key=='test voice':
+                show('Athena: This is my configured Discord voice. Can you hear me?')
+
+        return
+
     if key=='voice status':
         entry.delete(0,'end')
-        show(voice_status.get()+' | Shared speech: '+speech_status)
+        show(voice_status.get()+' | '+speech_playback_status+' | '+speech_status)
         return
     if key == 'lip sync status':
         entry.delete(0,'end')
@@ -9097,6 +9184,8 @@ def send(event=None):
 # HANDS-FREE WINDOWS VOICE
 
 voice_enabled = tk.BooleanVar(value=False)
+voice_output_enabled = tk.BooleanVar(value=False)
+voice_output_prompted = False
 voice_status = tk.StringVar(value='Microphone off — select Enable voice')
 voice_button_text = tk.StringVar(value='Enable voice')
 
@@ -9111,6 +9200,7 @@ remote_launch=False
 voice_dispatching = False
 speech_stream = None
 speech_status = 'No local spoken reply measured yet.'
+speech_playback_status = 'No shared voice playback attempted.'
 
 
 WAKE_SCRIPT = r'''
@@ -9202,7 +9292,23 @@ $payload=[Console]::In.ReadToEnd() | ConvertFrom-Json
 if ($payload.url -notmatch '^https://') { throw 'HTTPS required' }
 if ($payload.token -notmatch '^athena_registered_[a-f0-9]{24}\.[a-f0-9]{64}$') { throw 'Registered device required' }
 $body=@{text=$payload.text} | ConvertTo-Json -Compress
-$reply=Invoke-RestMethod -Method Post -Uri $payload.url -Headers @{Authorization=('Bearer '+$payload.token)} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -MaximumRedirection 0 -TimeoutSec 35
+try {
+    $reply=Invoke-RestMethod -Method Post -Uri $payload.url -Headers @{Authorization=('Bearer '+$payload.token)} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -MaximumRedirection 0 -TimeoutSec 35
+} catch {
+    $http=0
+    if ($_.Exception.Response) {
+        $http=[int]$_.Exception.Response.StatusCode
+    }
+    switch ($http) {
+        400 { exit 40 }
+        401 { exit 41 }
+        403 { exit 43 }
+        404 { exit 44 }
+        429 { exit 49 }
+        503 { exit 53 }
+        default { exit 50 }
+    }
+}
 $audio=[Convert]::FromBase64String($reply.audio)
 if ($audio.Length -lt 100 -or $audio.Length -gt 1000000) { throw 'Invalid audio' }
 Add-Type @'
@@ -9265,7 +9371,8 @@ def voice_stop():
     global voice_pending
 
     voice_enabled.set(False)
-    voice_status.set('Microphone off')
+    voice_output_enabled.set(False)
+    voice_status.set('Microphone and spoken replies off')
     voice_button_text.set('Enable voice')
 
     voice_pending = None
@@ -9311,13 +9418,53 @@ def voice_toggle():
         )
 
 
+def speech_enabled():
+    return voice_enabled.get() or voice_output_enabled.get()
+
+
+def speech_idle_status():
+    return 'Microphone waiting' if voice_enabled.get() else 'Spoken feedback on — microphone off'
+
+
+def enable_spoken_feedback():
+    global voice_output_prompted
+
+    if speech_enabled():
+        return True
+
+    if not device_ready():
+        show('Authorize this device before enabling spoken feedback.')
+        return False
+
+    voice_output_prompted=True
+
+    if resource_dialog(
+        messagebox.askyesno,
+        'Athena spoken feedback',
+        'Speak task updates and replies using the configured Discord speech service? '
+        'Reply text is sent to that service. Your microphone remains off. '
+        'Type disable voice feedback or use Stop Control to stop speech.'
+    ) and device_ready():
+
+        voice_output_enabled.set(True)
+        voice_status.set(speech_idle_status())
+        show('Athena: Spoken feedback is enabled. Your microphone is off.')
+
+    return speech_enabled()
+
+
+def disable_spoken_feedback():
+    voice_stop()
+    show('Spoken feedback and microphone disabled.')
+
+
 # QUEUE SPOKEN RESPONSES
 
 def voice_say(text):
 
     global voice_pending
 
-    if voice_enabled.get() and device_token and re.fullmatch(PATTERN,device_token):
+    if speech_enabled() and device_token and re.fullmatch(PATTERN,device_token):
 
         voice_pending = text[:600]
 
@@ -9331,7 +9478,7 @@ def voice_say(text):
 def voice_start(kind, text=''):
 
     global voice_job, voice_kind
-    global voice_discard, voice_deadline, speech_stream, voice_audio_path
+    global voice_discard, voice_deadline, speech_stream, voice_audio_path, speech_playback_status
 
     script = WAKE_SCRIPT if kind == 'listen' else SHARED_SPEAK_SCRIPT
 
@@ -9376,6 +9523,7 @@ def voice_start(kind, text=''):
         creationflags=subprocess.CREATE_NO_WINDOW
     )
     if kind=='speak':
+        speech_playback_status='Requesting configured Discord voice'
         try:
             voice_job.stdin.write(json.dumps({'url':API+'/api/client/speech','token':device_token,'text':text},ensure_ascii=True).encode('ascii'))
             voice_job.stdin.close()
@@ -9384,7 +9532,7 @@ def voice_start(kind, text=''):
 
     voice_kind = kind
     voice_status.set('Microphone listening — say Athena' if kind=='listen' else
-                     'Athena speaking — microphone resumes afterward')
+                     'Athena speaking — Discord voice')
 
     voice_discard = False
 
@@ -9485,7 +9633,7 @@ def voice_dispatch(text):
 def voice_tick():
 
     global voice_job, voice_kind
-    global voice_pending, voice_next, speech_stream, speech_status, voice_audio_path
+    global voice_pending, voice_next, speech_stream, speech_status, voice_audio_path, speech_playback_status
 
     try:
 
@@ -9509,7 +9657,8 @@ def voice_tick():
                     if voice_kind=='listen':
                         visual_state('reply','Microphone recognition timed out; restarting')
                     else:
-                        show('Shared voice timed out; microphone remains enabled.')
+                        speech_playback_status='Shared Discord speech timed out'
+                        show('Shared Discord voice timed out. Voice status will report the failure.')
 
                 elif voice_kind == 'listen' and (
 
@@ -9546,8 +9695,9 @@ def voice_tick():
 
             voice_next = now + .7
 
-            if discard or not voice_enabled.get():
-                if voice_enabled.get(): voice_status.set('Microphone waiting')
+            if discard or (kind=='listen' and not voice_enabled.get()) or (kind=='speak' and not speech_enabled()):
+                if speech_enabled():
+                    voice_status.set(speech_idle_status())
                 return
 
             if code != 0:
@@ -9558,7 +9708,18 @@ def voice_tick():
                     show('Windows recognition unavailable. Check microphone and installed speech language; re-enable hands-free voice.')
                 else:
                     visual_state('reply','Shared Discord voice unavailable')
-                    show('Shared Discord voice unavailable. Verify the deployed speech endpoint and device credentials. Microphone remains enabled.')
+                    speech_playback_status={
+                        40:'Speech HTTP 400: invalid request',
+                        41:'Speech HTTP 401: authorization failed',
+                        43:'Speech HTTP 403: device permission denied',
+                        44:'Speech HTTP 404: endpoint missing',
+                        49:'Speech HTTP 429: service rate limit',
+                        53:'Speech HTTP 503: Discord voice provider unavailable',
+                        50:'Speech request failed: network or HTTP error'
+                    }.get(code,'Shared Discord audio playback or local speech process failed')
+
+                    voice_status.set(speech_playback_status)
+                    show(speech_playback_status+'. Type Voice status for the result.')
                 return
 
             if (
@@ -9574,18 +9735,19 @@ def voice_tick():
 
                 voice_dispatch(text[:1000])
 
-            elif kind == 'speak' and not busy:
-                visual_state('idle')
+            elif kind == 'speak':
+                speech_playback_status='Discord voice playback completed; audible output requires your confirmation'
+                if not busy:visual_state('idle')
             if kind == 'listen' and not data.strip():
                 voice_status.set('No clear wake phrase heard — listening retries')
-            elif voice_enabled.get():
-                voice_status.set('Microphone waiting')
+            elif speech_enabled():
+                voice_status.set(speech_idle_status())
 
             return
 
         if (
 
-            not voice_enabled.get()
+            not speech_enabled()
             or approving
             or voice_dispatching
             or root.grab_current()
@@ -9601,7 +9763,7 @@ def voice_tick():
 
             voice_start('speak', text)
 
-        elif image is None and not entry.get().strip():
+        elif voice_enabled.get() and image is None and not entry.get().strip():
 
             voice_start('listen')
 
