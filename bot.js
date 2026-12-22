@@ -2289,16 +2289,24 @@ async function deliverRetainedVoiceResponse({
 
     const deadline = Date.now() + 30000;
 
+    let outcome = "failed";
     const completed = await speak(
       guild,
       channel,
       segment,
-      () =>
-        canContinue() &&
-        Date.now() < deadline
+      () => canContinue() && Date.now() < deadline,
+      value => { outcome = value; }
     );
 
-    if (!completed) break;
+    if (!completed) {
+      return {
+        completed: false,
+        deliveredCharacters,
+        outcome: outcome === "interrupted" &&
+          canContinue() && Date.now() < deadline
+          ? "interrupted" : "failed"
+      };
+    }
 
     deliveredCharacters += segment.length;
 

@@ -18,7 +18,7 @@ export function selectActiveMemory(rows, identity, owner, scope, query) {
 export async function loadActiveMemory(identity, owner, scope, query) {
   if (!identity || !owner || !scope) return { history: [], recalled: [] };
   try {
-    const snap = await firestore.collection("messages").where("athena_user_id", "==", identity).orderBy("createdAt", "desc").limit(120).get();
+    const snap = await firestore.collection("messages").where("athena_user_id", "==", identity).where("discord_user_id", "==", owner).orderBy("createdAt", "desc").limit(120).get();
     const result = selectActiveMemory(snap.docs.map(d => d.data()), identity, owner, scope, query);
     console.log("[ActiveMemory]", JSON.stringify({ inspected: snap.size, recent: result.history.length/2, recalled: result.recalled.length, scope: scope.kind }));
     return result;

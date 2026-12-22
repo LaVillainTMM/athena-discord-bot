@@ -13,7 +13,7 @@ export function deviceCommand(input){
   if(pair) return {action:'pair_android',id:pair[1].toLowerCase(),digest:pair[2].toLowerCase(),label:pair[3].trim()};
   const revoke=/^athena[, ]+revoke android ([a-f0-9]{24})$/i.exec(input);
   if(revoke) return {action:'revoke_android',id:revoke[1].toLowerCase()};
-  if(/^athena[, ]+(?:pair|revoke) android/i.test(input)) return {action:'invalid'};
+  if(/^athena[, ]+(?:pair|revoke) android\b/i.test(input)) return {action:'invalid'};
   const m=/^athena[, ]+(?:open|start|launch) (.{1,100}?) on (.{1,48})[.!]?$/i.exec(input);
   if(!m) return null;
   const app=m[1].trim(),label=m[2].trim().replace(/[.!]$/,'');
@@ -62,7 +62,10 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   if(req.action==='invalid') return 'Use an exact installed application name and device label.';
   if(req.action==='list'){
     const r=await call({action:'list'});
-    return r.tasks.slice(-12).map(t=>t.kind+' '+(t.app||'')+' | '+t.status+' | '+(t.outcome?.status||'')+' | '+t.id).join('\n').slice(0,1800)||'No device tasks.';
+    const active=r.tasks.filter(t=>['queued','claimed'].includes(t.status)).length;
+    const summary='Task records: '+r.tasks.length+'/32 | Active: '+active+
+      ' | Retained terminal: '+(r.tasks.length-active);
+    return (summary+'\n'+(r.tasks.slice(-12).map(t=>t.kind+' '+(t.app||'')+' | '+t.status+' | '+(t.outcome?.status||'')+' | '+t.id).join('\n')||'No device tasks.')).slice(0,1800);
   }
   const r=await call({action:'devices'});
   if(req.action==='devices') return r.devices.map(d=>d.label+' | '+(d.platform||'windows')+' | '+d.id).join('\n').slice(0,1800)||'No eligible devices.';

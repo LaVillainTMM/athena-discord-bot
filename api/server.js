@@ -62,9 +62,12 @@ function desktopAction(text) {
   return null;
 }
 
+import {clientPlatform,createChatLane} from "./clientReliability.js";
+
 function registerClientRoutes(app) {
 
-  let active = false;
+  let evidenceActive = false;
+  let enterChat=null;
   let verifying = 0;
   const accountAllowed = id => typeof id === "string" && /^\d{17,20}$/.test(id) &&
     (id === process.env.ATHENA_DESKTOP_OWNER_ID ||
@@ -621,9 +624,9 @@ function registerClientRoutes(app) {
       req.athenaClient.device &&
       !req.athenaClient.device.scopes.includes("owner_evidence")
     ) return res.sendStatus(403);
-    if (active || Date.now() < evidenceNextAt) return res.sendStatus(429);
+    if (evidenceActive || Date.now() < evidenceNextAt) return res.sendStatus(429);
     if (!req.is("application/json")) return res.sendStatus(415);
-    active = true;
+    evidenceActive = true;
     return express.json({limit:"9mb", inflate:false})(req, res, async err => {
       try {
         if (err) return res.sendStatus(err.status === 413 ? 413 : 400);
@@ -712,7 +715,7 @@ function registerClientRoutes(app) {
       } catch {
         console.warn("[MultimodalEvidence] Inspection unavailable");
         if (!res.destroyed && !res.headersSent) res.status(503).json({error:"Evidence analysis unavailable; no findings were saved."});
-      } finally { active = false; }
+      } finally { evidenceActive = false; }
     });
   });
 
@@ -773,16 +776,18 @@ function registerClientRoutes(app) {
         });
       }
 
-      if (active) return res.sendStatus(429);
+      if(!image&&continuityQuestion(text))
+        return res.json({reply:continuityStatus()});
 
-      active = true;
+      const { owner, identity } = req.athenaClient;
+      const releaseChat=(enterChat??=createChatLane())(owner);
+
+      if (!releaseChat)
+        return res.status(429).json({
+          error:"Chat busy; retry after the active conversation request."
+        });
 
       try {
-
-        const { owner, identity } = req.athenaClient;
-
-        if(!image&&continuityQuestion(text))
-          return res.json({reply:continuityStatus()});
 
         if (!image && publicFactQuestion(text)) {
 
@@ -918,7 +923,7 @@ function registerClientRoutes(app) {
             { mode: "full" }
           );
 
-        const model = new GoogleGenerativeAI(
+        const model = cloudChatReady() ? new GoogleGenerativeAI(
           process.env.GOOGLE_GENAI_API_KEY
         ).getGenerativeModel({
 
@@ -933,7 +938,7 @@ function registerClientRoutes(app) {
             "Do not emit executable actions; only the separate allowlisted dispatcher can do that.\n" +
             EVENT_REASONING_INSTRUCTIONS
 
-        }, { timeout: 25000 });
+        }, { timeout: 25000 }) : null;
 
         const publicEvidence=await lookupPublicEvidence(firestore,!image?ordinaryEvidenceTopic(text):null);
         const parts = [{
@@ -967,11 +972,12 @@ function registerClientRoutes(app) {
 
         try{
 
-          const result=await geminiCall(
-            ()=>model.generateContent(parts)
-          );
-
-          reply=result.response.text().trim();
+          if (model) {
+            const result=await geminiCall(
+              ()=>model.generateContent(parts)
+            );
+            reply=result.response.text().trim();
+          }
 
         }catch(error){
 
@@ -982,12 +988,10 @@ function registerClientRoutes(app) {
 
           if(image)return res.sendStatus(503);
 
-          if(publicEvidence.rows.length)
-            return res.json({
-              reply:formatPublicEvidence(publicEvidence)
-            });
-
-          reply=await localAnswer(
+          if(publicEvidence.rows.length) {
+            reply=formatPublicEvidence(publicEvidence);
+          } else {
+            reply=await localAnswer(
 
             text,
 
@@ -997,7 +1001,8 @@ function registerClientRoutes(app) {
               history:history.slice(-8),
               recalled:memory.recalled
             })
-          );
+            );
+          }
 
           if(!reply)
             return res.json({
@@ -1008,23 +1013,30 @@ function registerClientRoutes(app) {
         // Preserve private text conversations.
         // Do not persist uploaded images or image-derived replies.
 
+        let historySaved=null;
         if (!image) {
 
-          await firestore.collection("messages").add({
+          try {
+            await firestore.collection("messages").add({
 
             athena_user_id: identity,
             discord_user_id: owner,
             text,
             response: reply,
-            platform: "desktop",
+            platform: clientPlatform(device),
             is_ai_response: true,
             conversation_scope: "private_dm",
             createdAt: admin.firestore.FieldValue.serverTimestamp()
 
-          });
+            });
+            historySaved=true;
+          } catch {
+            historySaved=false;
+            console.warn("[ClientChat] Reply generated; private history write failed");
+          }
         }
 
-        res.json({ reply });
+        res.json({ reply, historySaved });
 
       } catch {
 
@@ -1033,7 +1045,7 @@ function registerClientRoutes(app) {
 
       } finally {
 
-        active = false;
+        releaseChat();
       }
     }
   );

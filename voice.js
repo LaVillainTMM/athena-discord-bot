@@ -68,28 +68,14 @@ export function isChannelEvicted(channelId) {
 }
 
 /* ── Azure TTS config (mirrors audioMessage.js) ── */
-const AZURE_VOICE         = "en-GB-SoniaNeural";
-const AZURE_OUTPUT_FORMAT = "audio-24khz-160kbitrate-mono-mp3";
-
-function escapeXml(text) {
-  return text
-    .replace(/&/g,  "&amp;")
-    .replace(/</g,  "&lt;")
-    .replace(/>/g,  "&gt;")
-    .replace(/"/g,  "&quot;")
-    .replace(/'/g,  "&apos;");
-}
+import {AZURE_VOICE,AZURE_OUTPUT_FORMAT,speechSSML} from "./core/voiceProfile.js";
 
 /* ── Generate MP3 to a temp file via Azure TTS ── */
 async function azureTtsToFile(text, filepath) {
   const key    = process.env.AZURE_SPEECH_KEY;
   const region = process.env.AZURE_SPEECH_REGION || "eastus";
 
-  const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-GB'>
-  <voice name='${AZURE_VOICE}'>
-    <prosody rate='-5%' pitch='+2%'>${escapeXml(text)}</prosody>
-  </voice>
-</speak>`;
+  const ssml = speechSSML(text);
 
   const response = await fetch(
     `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`,

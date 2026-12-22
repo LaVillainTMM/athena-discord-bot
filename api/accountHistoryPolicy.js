@@ -1,5 +1,6 @@
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const MAX=25;
+const MAX_PAGES=4;
 
 export function historyRow(data,account){
 
@@ -58,13 +59,34 @@ export async function accountHistory(db,account,cursor){
     q=q.startAfter(doc);
   }
 
-  const page=await q.get();
+  const messages=[];
+  let nextCursor=null;
 
-  return {
-    messages:page.docs
-      .map(x=>historyRow(x.data(),account))
-      .filter(Boolean),
-    nextCursor:page.size===MAX
-      ?page.docs.at(-1).id:null
-  };
+  for(let block=0;block<MAX_PAGES;block++){
+    const page=await q.get();
+
+    for(let i=0;i<page.docs.length;i++){
+      const doc=page.docs[i];
+      const row=historyRow(doc.data(),account);
+
+      if(row) messages.push(row);
+
+      if(messages.length===MAX){
+        return {
+          messages,
+          nextCursor:i+1<page.docs.length||page.size===MAX
+            ?doc.id:null
+        };
+      }
+    }
+
+    if(page.size<MAX)
+      return {messages,nextCursor:null};
+
+    const last=page.docs.at(-1);
+    nextCursor=last.id;
+    q=q.startAfter(last);
+  }
+
+  return {messages,nextCursor};
 }

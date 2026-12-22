@@ -138,6 +138,10 @@ async function processDelivery({
       result.outcome === "interrupted" &&
       mode === "voice"
     ) {
+      if (record.deliveryAttempts >= 4) {
+        holdVoiceRequest(guildId, responseId, "interruption_limit");
+        return "held";
+      }
       deferVoiceResponse(
         guildId,
         responseId

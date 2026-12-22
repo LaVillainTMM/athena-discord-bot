@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createSttWorker} from './localSpeechWorker.js';
+import {voiceProfileStatus} from './voiceProfile.js';
 
 const run=promisify(execFile);
 const hour=3600000;
@@ -255,7 +256,7 @@ export function continuityStatus(){
      process.env.ATHENA_LOCAL_CHAT_MODEL
        ?'configured':'not configured')+
 
-    '. Configuration does not prove provider health.';
+    '. Configuration does not prove provider health. '+voiceProfileStatus();
 }
 
 export function continuityQuestion(text){

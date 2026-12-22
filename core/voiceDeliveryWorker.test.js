@@ -55,6 +55,7 @@ const firstDelivery = startVoiceDeliveryWorker({
   authorizeDelivery,
   deliverResponse: async () => ({
     completed: false,
+    outcome: "interrupted",
     deliveredCharacters: 8
   })
 });
@@ -131,55 +132,53 @@ console.log(
 const retryResponseId =
   prepareResponse("user-3");
 
-for (let attempt = 1; attempt <= 10; attempt++) {
-  const outcome = await startVoiceDeliveryWorker({
-    guildId,
-
-    authorizeDelivery: async () => ({
-      allowed: true,
-      mode: "dm"
-    }),
-
-    deliverResponse: async () => ({
-      completed: false,
-      deliveredCharacters: 0
-    })
-  });
-
-  assert.equal(
-    outcome,
-    attempt < 10 ? "deferred" : "held"
-  );
-}
-
-const heldResponse = getVoiceResponseRecord(
+const failed = await startVoiceDeliveryWorker({
   guildId,
-  retryResponseId
-);
+  authorizeDelivery: async () => ({allowed:true,mode:"dm"}),
+  deliverResponse: async () => ({
+    completed:false,
+    deliveredCharacters:0,
+    outcome:"failed"
+  })
+});
 
-assert.equal(
-  heldResponse.status,
-  "held"
-);
+assert.equal(failed,"held");
+
+const heldResponse=getVoiceResponseRecord(guildId,retryResponseId);
 
 assert.equal(
   heldResponse.holdReason,
-  "delivery_retry_limit"
+  "delivery_failed_single_attempt"
 );
 
-assert.equal(
-  heldResponse.deliveryAttempts,
-  10
-);
+assert.equal(heldResponse.deliveryAttempts,1);
 
 assert.equal(
-  getRemainingVoiceResponse(
-    guildId,
-    retryResponseId
-  ),
+  getRemainingVoiceResponse(guildId,retryResponseId),
   answer
 );
 
-console.log(
-  "PASS: Retry limit enforced without losing response"
+const interrupted = prepareResponse("user-4");
+
+for(let attempt=1;attempt<=4;attempt++){
+  assert.equal(await startVoiceDeliveryWorker({
+    guildId,authorizeDelivery,
+    deliverResponse:async()=>({
+      completed:false,
+      deliveredCharacters:0,
+      outcome:"interrupted"
+    })
+  }), attempt<4?"deferred":"held");
+}
+
+assert.equal(
+  getVoiceResponseRecord(guildId,interrupted).holdReason,
+  "interruption_limit"
 );
+
+assert.equal(
+  getRemainingVoiceResponse(guildId,interrupted),
+  answer
+);
+
+console.log("PASS: Actual failures held; conversational deferrals bounded");

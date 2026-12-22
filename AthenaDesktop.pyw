@@ -759,7 +759,7 @@ def history_task(reset=False):
                 lines.append('[Long message truncated]')
 
         if not page['messages']:
-            lines.append('No displayable indexed conversation pairs on this page. Type Discord DM history to read direct messages from Discord.')
+            lines.append('No displayable account conversation pairs in this bounded scan. This does not prove your history is empty. Type Discord DM history to read your direct conversation with Athena.')
 
         lines.append(
             'Enter Older history for the next page.'
@@ -8329,6 +8329,13 @@ def send(event=None):
     if key.startswith('hey athena '): key=key[4:]
     if key.startswith('athena '): key=key[7:]
 
+    from desktopReliability import task_status
+    local_status=task_status(key,busy,approving)
+    if local_status is not None and image is None:
+        entry.delete(0,'end')
+        show('Athena: '+local_status)
+        return
+
     phone_app=mobile_launch_intent(text)
     if phone_app is not None:
         entry.delete(0,'end')
@@ -8650,7 +8657,7 @@ def send(event=None):
         return
 
     if busy:
-        show('Another request is active; please retry after it finishes.')
+        show('Athena: I received your request. It has not been executed because another task is active. Your draft is retained.')
         return
 
     if not text:
@@ -8790,6 +8797,8 @@ def send(event=None):
             show("Private synthesis:\n" + result["reply"])
         else:
             show("Athena: " + result["reply"])
+            if result.get('historySaved') is False:
+                show('Conversation reply received; private history storage was not confirmed.')
             visual_state("reply", result["reply"])
 
     work(
@@ -9134,9 +9143,13 @@ def voice_dispatch(text):
 
     voice_pending=None
     voice_status.set('Wake phrase heard — processing')
+    from desktopReliability import task_status
+    local_status=task_status(key[7:],busy,globals().get('approving',False))
+    if local_status is not None:
+        show('Athena: '+local_status)
+        return
     if busy or image is not None or entry.get().strip():
-        visual_state('reply','Command not run: task or draft in progress')
-        show('Athena: I heard you. Please retry after the active task or draft is finished.')
+        show('Athena: I heard you. This instruction was not executed. Please retry after the active task or draft is finished.')
         return
 
     voice_dispatching = True

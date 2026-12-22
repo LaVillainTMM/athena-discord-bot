@@ -16,6 +16,8 @@ import {
   rankKnowledgeRecords
 } from "./knowledgeSearchPolicy.js";
 
+import {candidateWindow} from "./searchCandidateWindow.js";
+
 const MAX_QUERY_TERMS = 10;
 const MAX_CANDIDATES = 30;
 const MAX_RESULTS = 5;
@@ -50,22 +52,12 @@ export async function searchKnowledge(
   }
 
   try {
-    const snapshot = await firestore
-      .collection(COLLECTIONS.knowledge)
-      .where(
-        "searchTerms",
-        "array-contains-any",
-        terms
-      )
-      .limit(MAX_CANDIDATES)
-      .get();
-
-    const candidates = snapshot.docs
-      .map(doc => ({
-        ...doc.data(),
-        knowledgeId: doc.id
-      }))
-      .filter(isSearchableKnowledge);
+    const window=await candidateWindow(
+      firestore.collection(COLLECTIONS.knowledge)
+        .where("searchTerms","array-contains-any",terms)
+        .limit(MAX_CANDIDATES),MAX_CANDIDATES
+    );
+    const {candidates, ...scan}=window;
 
     // Keep a bounded reserve of candidates in case a top match
     // is no longer authorized or its revision changed.
@@ -113,10 +105,11 @@ export async function searchKnowledge(
     const result = {
       status: records.length > 0
         ? "found"
-        : failures > 0
+        : failures > 0 || scan.secondPageFailed
           ? "unavailable"
           : "no_matching_knowledge",
       candidateCount: candidates.length,
+      ...scan,
       checked,
       failures,
       records,
@@ -130,6 +123,7 @@ export async function searchKnowledge(
         status: result.status,
         candidateCount:
           result.candidateCount,
+        ...scan,
         checked: result.checked,
         failures: result.failures,
         returned: records.length,
