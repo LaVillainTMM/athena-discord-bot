@@ -6,6 +6,7 @@ from desktopWorkflows import selected
 
 VIEWS=('front','side','back','face','detail','other')
 FIELDS=('proportions','face','eyes','hair','skin','outfit','accessories','materials','style')
+REFERENCE_FORMATS={'.png':'PNG','.jpg':'JPEG','.jpeg':'JPEG','.webp':'WEBP'}
 MAX_IMAGES=6
 MAX_FILE=10*1024*1024
 MAX_TOTAL=30*1024*1024
@@ -43,8 +44,8 @@ def inspect_references(choices,active):
         if view not in VIEWS: raise ValueError('Select a view label')
         p=selected(path,False)
         ext=p.suffix.lower()
-        if ext not in ('.png','.jpg','.jpeg'):
-            raise ValueError('PNG or JPEG required')
+        if ext not in REFERENCE_FORMATS:
+            raise ValueError('Still PNG, JPEG or WebP required')
         with p.open('rb') as f:
             raw=f.read(min(MAX_FILE,MAX_TOTAL-total)+1)
         total+=len(raw)
@@ -53,7 +54,7 @@ def inspect_references(choices,active):
         sha=hashlib.sha256(raw).hexdigest()
         if sha in seen: raise ValueError('Duplicate reference bytes')
         seen.add(sha)
-        expected='PNG' if ext=='.png' else 'JPEG'
+        expected=REFERENCE_FORMATS[ext]
         with Image.open(io.BytesIO(raw)) as im:
             if im.format!=expected or im.width*im.height>MAX_PIXELS or getattr(im,'n_frames',1)!=1:
                 raise ValueError('Unsupported image or pixel budget')

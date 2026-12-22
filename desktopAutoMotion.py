@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 import desktopProduction as production
 import desktopMotionReview as motion
-from desktopCharacter import inspect_references
+from desktopCharacter import inspect_references,REFERENCE_FORMATS
 from desktopCharacterAnimationEdit import checked_revision
 from desktopCharacterMotion import CLIPS
 from desktopAvatar import prepare_avatar, export_avatar, package_info, FACE_BLEND
@@ -38,14 +38,14 @@ def safe_candidate(original, proposed=None):
 
 
 def numbered_references(folder):
-    """Return exactly one PNG/JPEG numbered 1-5, never infer viewpoints."""
+    """Return exactly one PNG/JPEG/WebP numbered 1-5, never infer viewpoints."""
     folder = selected(folder, True)
     matches = []
     entries = list(folder.iterdir())
     for i in range(1, 6):
-        found = [p for p in entries if p.stem == str(i) and p.suffix.lower() in ('.png','.jpg','.jpeg')]
+        found = [p for p in entries if p.stem == str(i) and p.suffix.lower() in REFERENCE_FORMATS]
         if len(found) != 1:
-            raise ValueError('Expected exactly one PNG/JPEG named '+str(i))
+            raise ValueError('Expected exactly one PNG/JPEG/WebP named '+str(i))
         matches.append(str(selected(found[0], False)))
     return tuple(matches)
 

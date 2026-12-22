@@ -5285,7 +5285,7 @@ def character_task(action,on_saved=None,local_only=False):
             return
 
         if not resource_dialog(messagebox.askyesno,'Inspect character references',
-            'Select one to six artwork images you are authorized to use. Athena will read local PNG/JPEG bytes, '
+            'Select one to six artwork images you are authorized to use. Athena will read local PNG/JPEG/WebP bytes, '
             'verify image decoding and extract an overall color palette. Any optional cloud analysis requires '
             'a separate approval. No files will be modified.'):
             return
@@ -5300,7 +5300,7 @@ def character_task(action,on_saved=None,local_only=False):
                 if on_saved is None:
                     return
                 paths=resource_dialog(filedialog.askopenfilenames,title='Select exactly five original references',
-                    initialdir=folder,filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                    initialdir=folder,filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
                 if not paths or not active(): return
                 if len(paths)!=5:
                     show('Athena: Expected exactly five references. No Blender edits made.')
@@ -5311,7 +5311,7 @@ def character_task(action,on_saved=None,local_only=False):
                 return
         else:
             paths=resource_dialog(filedialog.askopenfilenames,title='Select up to six character references',
-                                  filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                                  filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not active(): return
         if len(paths)>6:
             show('Select at most six references.')
@@ -5462,7 +5462,7 @@ def character_mesh_task():
             return
 
         paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all saved reference images',
-                              filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                              filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
 
         if not paths or not valid(): return
 
@@ -5478,7 +5478,7 @@ def character_mesh_task():
             bound,error=result
 
             if error:
-                info('Reference verification failed: '+error+'. Select all exact original PNG/JPEG images.')
+                info('Reference verification failed: '+error+'. Select all exact original PNG/JPEG/WebP images.')
                 return
 
             refs,images=bound
@@ -5752,7 +5752,7 @@ def character_visual_task():
             if side is None or not valid(): return
             view=('left','right')[side-1]
         path=resource_dialog(filedialog.askopenfilename,title='Reselect exact original '+ref['id'],
-                             filetypes=[('PNG or JPEG','*.png *.jpg *.jpeg')])
+                             filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not path or not valid(): return
         source=resource_dialog(filedialog.askopenfilename,title='Select trusted Athena character Blender project',
                                filetypes=[('Blender project','*.blend')])
@@ -5909,7 +5909,7 @@ def character_refine_task(source_hint=None):
         if not source or not valid(): return
         paths=resource_dialog(filedialog.askopenfilenames,
             title='Reselect all exact original saved reference images',
-            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+            filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not valid(): return
         if not resource_dialog(messagebox.askyesno,'Authorize local geometry inspection',
             'Inspect '+source+' and validate all original reference hashes and packed previews? '
@@ -5999,10 +5999,10 @@ def character_iteration_task():
         if not source or not valid(): return
         paths=resource_dialog(filedialog.askopenfilenames,
             title='Select all original character references',
-            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+            filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not valid(): return
         refpath=resource_dialog(filedialog.askopenfilename,title='Select exact original '+ref['id'],
-            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+            filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not refpath or not valid(): return
         exe=find_blender()
         if not exe:
@@ -6158,7 +6158,7 @@ def character_appearance_task(detail_mode=False, automatic=False):
             filetypes=[('Blender project','*.blend')])
         if not source or not valid(): return
         paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL exact original reference images',
-            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+            filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not valid(): return
         sides={}
         for r in spec['references']:
@@ -6492,7 +6492,7 @@ def character_animation_edit_task():
                                 filetypes=[('Blender project','*.blend')])
         if not source or not valid(): return
         paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all exact original saved references',
-                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                               filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not valid(): return
         if not resource_dialog(messagebox.askyesno,'Authorize animation inspection',
             'Inspect '+source+' and validate every existing keyframe, sampled pose, rig and packed reference? '
@@ -6578,7 +6578,7 @@ def character_choreography_task():
             if not source or not valid(): return
             sources.append(source)
         refs=resource_dialog(filedialog.askopenfilenames,title='Reselect all original character references',
-                            filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                            filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not refs or not valid(): return
         hold=resource_dialog(simpledialog.askinteger,'Neutral transition pause',
             'Frames to pause between movements at 24 FPS (0-24):',minvalue=0,maxvalue=24,initialvalue=6)
@@ -6670,10 +6670,10 @@ def character_motion_review_task():
                                 filetypes=[('Blender project','*.blend')])
         if not source or not valid(): return
         paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved references',
-                               filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                               filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not paths or not valid(): return
         refpath=resource_dialog(filedialog.askopenfilename,title='Reselect exact '+ref['id'],
-                                filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                                filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
         if not refpath or not valid(): return
         if not resource_dialog(messagebox.askyesno,'Authorize motion review',
             'Verify the existing animation and render all five key poses in a fixed full-body camera? '
@@ -6902,7 +6902,7 @@ def character_avatar_task(mode='build'):
                 sources[name]=source
 
             paths=resource_dialog(filedialog.askopenfilenames,title='Reselect all original saved character references',
-                                   filetypes=[('PNG and JPEG','*.png *.jpg *.jpeg')])
+                                   filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')])
             if not paths or not valid(): return
 
             if not resource_dialog(messagebox.askyesno,'Authorize avatar inspection',
@@ -7006,7 +7006,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             if numbered and (Path.home()/'Desktop').is_dir():
                 kwargs['initialdir']=str(Path.home()/'Desktop')
             paths=resource_dialog(filedialog.askopenfilenames,title='Select ALL original saved character references',
-                filetypes=[('PNG/JPEG reference','*.png *.jpg *.jpeg')],**kwargs)
+                filetypes=[('PNG, JPEG, WebP','*.png *.jpg *.jpeg *.webp')],**kwargs)
         if not paths or not valid():
             if guided: info('Athena: Reference selection paused. No Blender edits made.')
             return
