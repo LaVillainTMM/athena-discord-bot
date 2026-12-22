@@ -2,6 +2,7 @@
 import hashlib,json,math,tempfile,re
 from pathlib import Path
 from desktopCharacter import validate
+from desktopAtelier import names as finger_names
 from desktopMesh import part_roles
 from desktopDetail import detail_roles,detail_targets,PARTS as DETAIL_PARTS
 from desktopEditing import current,fingerprint,run_stage
@@ -28,6 +29,34 @@ PROBES={
     'eye.R':(('Iris.R','Pupil.R'),('Head','Iris.L'))
 }
 
+ATELIER_PARENTS=dict(PARENTS)
+
+for side in ('L','R'):
+    previous='hand.'+side
+
+    for i,name in enumerate(finger_names(side)):
+        ATELIER_PARENTS[name]='hand.'+side if i%3==0 else previous
+        previous=name
+
+def parents_for(bones):
+    if set(bones)==set(PARENTS):
+        return PARENTS
+    if set(bones)==set(ATELIER_PARENTS):
+        return ATELIER_PARENTS
+    raise ValueError('Wrong skeleton')
+
+def probes_for(bones):
+    if parents_for(bones) is PARENTS:
+        return PROBES
+
+    probes=dict(PROBES)
+
+    for side,other in (('L','R'),('R','L')):
+        for n in finger_names(side)[::3]:
+            probes[n]=(('Hand.'+side,),('Hand.'+other,'Pelvis'))
+
+    return probes
+
 def spec_hash(spec):
     validate(spec)
     return hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
@@ -38,7 +67,10 @@ def expected_parts(names):
     if set(names)!=set(roles): raise ValueError('Not a supported Stage 2AH6D blockout')
     return roles
 
-def targets(name):
+def targets(name,bones=None):
+    if name in ('Hand.L','Hand.R') and bones is not None and parents_for(bones) is ATELIER_PARENTS:
+        side=name[-1]
+        return ('hand.'+side,*finger_names(side))
     if name in DETAIL_PARTS: return detail_targets(name)
     if name=='Torso': return ('spine','chest')
     if name=='Pelvis': return ('pelvis',)
@@ -71,9 +103,9 @@ def checked_manifest(m,digest):
     refs=m['references']
     if not isinstance(refs,dict) or not 1<=len(refs)<=6 or set(refs)!={'R'+str(i+1) for i in range(len(refs))} or any(not HEX.fullmatch(v) for v in refs.values()):
         raise ValueError('Wrong packed reference set')
-    if set(m['bones'])!=set(PARENTS): raise ValueError('Wrong skeleton')
+    parents=parents_for(m['bones'])
     for name,b in m['bones'].items():
-        if (set(b)!={'parent','head','tail'} or b['parent']!=PARENTS[name] or
+        if (set(b)!={'parent','head','tail'} or b['parent']!=parents[name] or
             not point(b['head']) or not point(b['tail']) or
             math.dist(b['head'],b['tail'])<.003*h):
             raise ValueError('Invalid bone definition')
@@ -90,16 +122,17 @@ def checked_result(r,m):
     if set(r['weights'])!=set(m['parts']): raise ValueError('Missing mesh weights')
     for name,w in r['weights'].items():
         if (set(w)!={'vertices','mixed','groups','digest'} or w['vertices']!=m['parts'][name]['vertices'] or
-            w['groups']!=list(targets(name)) or not HEX.fullmatch(w['digest']) or type(w['mixed']) is not int or
+            w['groups']!=list(targets(name,m['bones'])) or not HEX.fullmatch(w['digest']) or type(w['mixed']) is not int or
             not 0<=w['mixed']<=w['vertices'] or (name in ('Torso','DetailJacket') and w['mixed']==0)):
             raise ValueError('Invalid weight attachment')
     e=r['rest_error']
     if type(e) not in (float,int) or not math.isfinite(e) or not 0<=e<=.00005:
         raise ValueError('Rest shape changed')
-    if set(r['motion'])!=set(PROBES): raise ValueError('Missing movement checks')
+    probes=probes_for(m['bones'])
+    if set(r['motion'])!=set(probes): raise ValueError('Missing movement checks')
     for name,v in r['motion'].items():
         if (set(v)!={'moving','stationary'} or not isinstance(v['moving'],list) or
-            len(v['moving'])!=len(PROBES[name][0]) or
+            len(v['moving'])!=len(probes[name][0]) or
             any(type(n) not in (int,float) or not math.isfinite(n) or n<.001 or n>2 for n in v['moving']) or
             type(v['stationary']) not in (int,float) or not math.isfinite(v['stationary']) or
             not 0<=v['stationary']<=.00005):

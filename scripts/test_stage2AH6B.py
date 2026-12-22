@@ -177,7 +177,9 @@ class IntentTests(unittest.TestCase):
 
         self.assertEqual(select(intent,23)[0],'blender_studio')
 
-        for bad in (0,24,True,'1'):
+        self.assertEqual(select(intent,24)[0],'blender_atelier')
+
+        for bad in (0,25,True,'1'):
             with self.assertRaises(ValueError):
                 select(intent,bad)
 

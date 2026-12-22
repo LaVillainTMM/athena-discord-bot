@@ -3,7 +3,7 @@ import hashlib,json,math,os,re,shutil,struct,tempfile
 from pathlib import Path
 from desktopCharacterAnimationEdit import (checked_revision,prepare_revision,revision_plan)
 from desktopCharacterMotion import FPS,sample_frames,expected_sample
-from desktopCharacterRig import PARENTS,read_report,spec_hash,expected_parts
+from desktopCharacterRig import PARENTS,parents_for,read_report,spec_hash,expected_parts
 from desktopCharacterReview import prepare_review,render_pixels,adapter as review_adapter
 from desktopCharacter import inspect_references
 from desktopEditing import fingerprint,current,run_stage
@@ -86,7 +86,7 @@ def euler_angle(v):
     w=math.cos(x)*math.cos(y)*math.cos(z)+math.sin(x)*math.sin(y)*math.sin(z)
     return 2*math.acos(min(1,abs(w)))
 
-def verify_glb(raw,revisions,parts,facial=False,advanced=False):
+def verify_glb(raw,revisions,parts,facial=False,advanced=False,expected_bones=None):
     if not 0<len(raw)<=MAX_GL: raise ValueError('GLB size limit')
     revisions=checked_revisions(revisions); expected_parts(parts)
     doc,data=glb_data(raw)
@@ -103,8 +103,14 @@ def verify_glb(raw,revisions,parts,facial=False,advanced=False):
     mesh_nodes=[n for n in nodes if 'mesh' in n]
     if {n.get('name') for n in mesh_nodes}!=set(parts) or any('skin' not in n for n in mesh_nodes):
         raise ValueError('Wrong skinned mesh nodes')
+    joints=set(names[i] for i in skins[0]['joints'])
+    parents_for(joints)
+
+    if expected_bones is not None and joints!=set(expected_bones):
+        raise ValueError('Exported skeleton changed')
+
     for s in skins:
-        if {names[i] for i in s['joints']}!=set(PARENTS):
+        if {names[i] for i in s['joints']}!=joints:
             raise ValueError('Wrong skin joints')
     names_map=clip_names(revisions)
     animations=doc.get('animations',[])
@@ -231,7 +237,7 @@ def export_avatar(exe,prepared,active,runner=run_stage,facial=False,advanced=Fal
             raise ValueError('Wrong export report')
         report.unlink()
         raw=bounded(folder/GL,MAX_GL); parts=sorted(m['parts'])
-        result=verify_glb(raw,revisions,parts,facial,advanced)
+        result=verify_glb(raw,revisions,parts,facial,advanced,expected_bones=m['bones'])
         if facial:
             face_file=folder/FACE_BLEND
             face_stamp=fingerprint(face_file,active)

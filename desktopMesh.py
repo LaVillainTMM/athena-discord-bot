@@ -7,6 +7,7 @@ from desktopRigging import blender_path
 from desktopWorkflows import selected
 from desktopFidelityFields import FIELDS as FIDELITY
 from desktopStudioFields import FIELDS as STUDIO
+from desktopAtelier import FIELDS as ATELIER
 
 MEASURES={
     'height':(1.4,2.2,1.7),'heads':(5.5,9,7),
@@ -32,12 +33,14 @@ FIXED={'white':'#F6F2EE','dark':'#17151B','mouth':'#80544F'}
 def checked_plan(plan):
     legacy=set(MEASURES)|set(COLORS)|{'hair_style'}
     if not isinstance(plan,dict) or set(plan) not in (legacy,legacy|set(FEATURES),legacy|set(FEATURES)|set(FIDELITY),
-            legacy|set(FEATURES)|set(FIDELITY)|set(STUDIO)):
+            legacy|set(FEATURES)|set(FIDELITY)|set(STUDIO),
+            legacy|set(FEATURES)|set(FIDELITY)|set(STUDIO)|set(ATELIER)):
         raise ValueError('Invalid mesh plan fields')
     p=dict(plan)
     measures=MEASURES if set(p)==legacy else MEASURES|FEATURES
     if set(FIDELITY)<=set(p): measures=measures|FIDELITY
     if set(STUDIO)<=set(p): measures=measures|STUDIO
+    if set(ATELIER)<=set(p): measures=measures|ATELIER
     for k,(lo,hi,_) in measures.items():
         v=p[k]
         if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:
@@ -82,7 +85,7 @@ def parse_plan(text):
         if not line.strip(): continue
         k,sep,v=line.strip().partition('=')
         if not sep or k in p: raise ValueError('Use one field=value per line')
-        p[k]=float(v) if k in MEASURES or k in FEATURES or k in FIDELITY or k in STUDIO else v.strip()
+        p[k]=float(v) if k in MEASURES or k in FEATURES or k in FIDELITY or k in STUDIO or k in ATELIER else v.strip()
     return checked_plan(p)
 
 def bind_references(spec,paths,active):

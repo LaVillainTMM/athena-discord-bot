@@ -3,7 +3,7 @@ import bpy,hashlib,json,math,sys
 from pathlib import Path
 from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from desktopCharacterRig import expected_parts,RIG
+from desktopCharacterRig import expected_parts,RIG,parents_for
 from desktopCharacterReview import DIMS,checked_camera
 from desktopCharacterMotion import CLIPS
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -41,7 +41,7 @@ def inspect():
                     o.data.packed_file and o.hide_render and not o.animation_data,'Unexpected reference')
             refs[o.name[len('Reference_'):]]=hashlib.sha256(o.data.packed_file.data).hexdigest()
         elif o.type=='ARMATURE':
-            require(o.name==RIG and not o.data.library and len(o.data.bones)==22,'Unsupported rig')
+            require(o.name==RIG and not o.data.library and bool(parents_for(o.data.bones.keys())),'Unsupported rig')
             arms+=1
             if o.animation_data:
                 ad=o.animation_data

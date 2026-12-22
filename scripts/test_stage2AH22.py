@@ -125,7 +125,7 @@ class StudioTests(unittest.TestCase):
         src=Path('AthenaDesktop.pyw').read_text(encoding='utf-8-sig')
         self.assertIn('character_production_task(studio=True)',src)
         self.assertIn('fetch if cloud else None',src)
-        self.assertIn('mesh_plan_text(fidelity_build.initial(spec,studio=True)),True,mesh_parse',src)
+        self.assertIn('mesh_plan_text(fidelity_build.initial(spec,studio=True,atelier=atelier)),True,mesh_parse',src)
         self.assertIn('review_or_run(folder,state)',src)
 
 if __name__=='__main__': unittest.main()

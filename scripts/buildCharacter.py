@@ -7,6 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopMesh import checked_request,part_roles,COLORS,FIXED,FEATURES
 from desktopEditing import linear_color
 from desktopFidelityFields import FIELDS as FIDELITY
+from desktopAtelier import FIELDS as ATELIER, HAND_KEYS, hand_mesh
 from desktopStudioFields import FIELDS as STUDIO, profile, head_relief, hair_displacement, limb_surface, RING_SEGMENTS
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from fidelityMaterial import attach,payload,colors,strength_key
@@ -14,9 +15,10 @@ from fidelityMaterial import attach,payload,colors,strength_key
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=checked_request(json.loads(Path(request).read_text(encoding='utf-8')))
 p=req['plan']; H=p['height']; roles=part_roles(p)
-f={k:p.get(k,default) for k,(_,_,default) in (FEATURES|FIDELITY|STUDIO).items()}
+f={k:p.get(k,default) for k,(_,_,default) in (FEATURES|FIDELITY|STUDIO|ATELIER).items()}
 fidelity=set(FIDELITY)<=set(p)
 studio=set(STUDIO)<=set(p)
+atelier=set(ATELIER)<=set(p)
 scene=bpy.context.scene
 
 def make_material(role,color):
@@ -103,6 +105,47 @@ def build():
                 v.co.z*=.55+.45*(1-u*u)
                 v.co.z+=height*f['lip_cupid']*(math.exp(-((u-.28)/.20)**2)-.6*math.exp(-(u/.12)**2))*(1-u)
             obj.data.update()
+        if atelier:
+            for v in obj.data.vertices:
+                if name=='Nose':
+                    v.co.y*=1+(f['nose_tip']-1)*max(0.,-v.co.z/(H*scale[2]))
+                elif name=='Mouth':
+                    v.co.y*=f['lip_fullness']
+                elif name.startswith('Brow.'):
+                    v.co.z+=v.co.x*f['brow_tilt']*(1 if name.endswith('.L') else -1)
+            obj.data.update()
+        return finish(obj,name)
+
+    def hand(side,wrist,end):
+        import bmesh
+        name='Hand.'+side
+        values=[f[k] for k in HAND_KEYS]
+        coords,faces=hand_mesh(values,side)
+        data=bpy.data.meshes.new(name+'Mesh')
+        data.from_pydata([tuple(H*x for x in v) for v in coords],[],faces)
+        data.update()
+
+        bm=bmesh.new()
+        bm.from_mesh(data)
+        bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+        bm.to_mesh(data)
+        bm.free()
+
+        obj=bpy.data.objects.new(name,data)
+        parts.objects.link(obj)
+        obj.location=Vector(wrist)*H
+        obj.rotation_mode='QUATERNION'
+        obj.rotation_quaternion=(Vector(end)-Vector(wrist)).to_track_quat('Z','Y')
+        obj['athena_hand25']=values
+
+        bpy.ops.object.select_all(action='DESELECT')
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active=obj
+
+        mod=obj.modifiers.new('Hand surface smoothing','SUBSURF')
+        mod.levels=1
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
         return finish(obj,name)
 
     def limb(name,a,b,rx,ry,overlap=.014):
@@ -166,7 +209,8 @@ def build():
 
         limb('UpperArm.'+side,a,b,.035*f['arm_width'],.035*f['arm_width'],.022)
         limb('Forearm.'+side,b,c,.026*f['arm_width'],.026*f['arm_width'],.013)
-        limb('Hand.'+side,c,d,.024,.017,.01)
+        if atelier: hand(side,c,d)
+        else: limb('Hand.'+side,c,d,.024,.017,.01)
 
         a=(x(hw*.25),0,hip)
         b=(x(hw*.27),0,.085+(hip-.085)*.53)
@@ -229,6 +273,7 @@ def build():
                 region.view_rotation=cam.rotation_euler.to_quaternion()
 
     scene['athena_spec_hash']=req['spec_hash']
+    if atelier: scene['athena_atelier']=1
     if fidelity:
         scene['athena_fidelity']=1
         if studio: scene['athena_studio_sculpt']=1
@@ -239,7 +284,7 @@ def build():
         raise RuntimeError('Character save failed')
 
 def inspect():
-    if (scene.get('athena_spec_hash')!=req['spec_hash'] or bool(scene.get('athena_fidelity'))!=fidelity or bool(scene.get('athena_studio_sculpt'))!=studio):
+    if (scene.get('athena_spec_hash')!=req['spec_hash'] or bool(scene.get('athena_fidelity'))!=fidelity or bool(scene.get('athena_studio_sculpt'))!=studio or bool(scene.get('athena_atelier'))!=atelier):
         raise ValueError('Wrong specification')
 
     meshes=[o for o in scene.objects if o.type=='MESH']

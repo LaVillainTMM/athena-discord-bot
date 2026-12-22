@@ -6933,7 +6933,7 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False):
+def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False, studio=False, atelier=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -6962,6 +6962,8 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
         if not any(r['view']=='front' for r in spec['references']):
             info('Athena: A saved front reference is required for the avatar.')
             return
+        if atelier and len(spec['references'])!=5:
+            info('Athena: Save all five reference images in Character reference setup first.');return
         scope=deployment_scope(API,owner,device)
         exe=find_blender() or resource_dialog(filedialog.askopenfilename,
             title='Select trusted installed Blender',filetypes=[('Blender executable','blender.exe')])
@@ -7146,10 +7148,10 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 sculpt_shape=resource_dialog(app_text_dialog,'Studio sculpt controls',
                     'Review the initial editable geometry and color values. Each field=value is a bounded artist control, not a true measurement. '
                     'You can keep the defaults or make exact adjustments; originals are preserved.',
-                    mesh_plan_text(fidelity_build.initial(spec,studio=True)),True,mesh_parse)
+                    mesh_plan_text(fidelity_build.initial(spec,studio=True,atelier=atelier)),True,mesh_parse)
                 if not sculpt_shape or not valid(): return
-                if set(sculpt_shape)!=set(fidelity_build.initial(spec,studio=True)):
-                    info('Stage 2AH22 requires the complete studio sculpt control set.');return
+                if set(sculpt_shape)!=set(fidelity_build.initial(spec,studio=True,atelier=atelier)):
+                    info('The complete selected sculpt control set is required.');return
                 choice=resource_dialog(messagebox.askyesnocancel,'Optional initial fitted details',
                     'Choose supported fitted clothing, layered hair locks and accessories for the initial candidate? '
                     'Yes = select groups and colors. No = leave plain. Cancel = stop.')
@@ -7165,7 +7167,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     'No = local-only sculpt and matched reference renders, with no model requests. Cancel = stop.')
                 if cloud is None or not valid(): return
             if not resource_dialog(messagebox.askyesno,'Authorize reference-guided construction',
-                ('Build a new Stage 2AH22 contoured character with denser editable geometry, sculpted facial relief, '
+                (('Build with Stage 2AH25 articulated hands, additional face controls and a local reference coverage sheet. ' if atelier else '')+'Build a new Studio contoured character with denser editable geometry, sculpted facial relief, '
                  'hair flow, fabric contours, verified rig and matched camera views. '
                  +('Approved AI sculpt passes may propose further supported changes. ' if cloud else 'No cloud visual requests. ')
                  +'No exact likeness, unified-body retopology, downloaded assets, original edits or automatic activation. '
@@ -7205,7 +7207,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 try:
                     if studio:
                         return fidelity_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch if cloud else None,
-                                                  active,authorize,notify=events.put,studio=True,initial_shape=sculpt_shape,initial_detail=sculpt_detail)
+                                                  active,authorize,notify=events.put,studio=True,initial_shape=sculpt_shape,initial_detail=sculpt_detail,atelier=atelier)
                     if fidelity:
                         return fidelity_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch,
                                                   active,authorize,notify=events.put)
@@ -7223,6 +7225,20 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 if result.get('candidate'):
                     info('Candidate rig: '+result['candidate']+'\nProduction checkpoint: '+result['checkpoint'])
                 if result.get('review_receipt'): info('Review receipt: '+result['review_receipt'])
+                coverage=result.get('coverage')
+
+                if coverage:
+                    info('Assigned views missing: '+str(coverage['missing'])+
+                         ' | Not an automatic likeness score.')
+
+                    if production.digest_file(
+                        coverage['path'],active,8*1024*1024
+                    )!=coverage['sha256']:
+                        info('Reference sheet changed; review stopped.')
+                        return
+
+                    resource_dialog(character_review_preview,coverage['path'])
+
                 for row in result.get('sheets',[]):
                     if not valid(): return
                     if production.digest_file(row['path'],active,8*1024*1024)!=row['sha256']:
@@ -8067,6 +8083,7 @@ def desktop_intent_task(intent):
             'blender_auto_motion':lambda:character_production_task(resume=True,optimize=True),
             'blender_fidelity':lambda:character_production_task(fidelity=True),
             'blender_studio':lambda:character_production_task(studio=True),
+            'blender_atelier':lambda:character_production_task(studio=True,atelier=True),
             'blender_scene_task':scene_task,
     
             'repair_inventory':lambda:task_plan_ui('repair'),
@@ -8430,6 +8447,20 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in (
+        'build production character',
+        'build production character from references',
+        'desktop task build production character'
+    ):
+        entry.delete(0,'end')
+
+        if image is None and not busy:
+            character_production_task(studio=True,atelier=True)
+        else:
+            show('Use saved references, without an evidence attachment.')
+
+        return
 
     if key in ('build studio character from references','build studio character','sculpt character from references',
                'desktop task build studio character'):

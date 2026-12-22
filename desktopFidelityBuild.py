@@ -10,12 +10,14 @@ from desktopCharacterRig import spec_hash
 from desktopEditing import current
 from desktopFidelityFields import FIELDS
 from desktopStudioFields import defaults as studio_defaults
+from desktopAtelier import defaults as atelier_defaults,reference_sheet
 from desktopWorkflows import selected
 
 MAX_REBUILDS=2
 
-def initial(spec,studio=False):
-    return mesh.checked_plan(dict(reference.initial(spec),**{k:v[2] for k,v in FIELDS.items()},**(studio_defaults() if studio else {})))
+def initial(spec,studio=False,atelier=False):
+    if atelier and not studio: raise ValueError('Atelier requires studio mode')
+    return mesh.checked_plan(dict(reference.initial(spec),**{k:v[2] for k,v in FIELDS.items()},**(studio_defaults() if studio else {}),**(atelier_defaults() if atelier else {})))
 
 def next_plan(design,shape,old_detail,spec):
     """Carry forward accepted geometry/detail; only new, supported changes.
@@ -54,14 +56,16 @@ def combine(batches,spec,active):
     appearance.check_batch(batch,active)
     return batch
 
-def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify=lambda _:None,studio=False,initial_shape=None,initial_detail=None):
+def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify=lambda _:None,studio=False,initial_shape=None,initial_detail=None,atelier=False):
     current(active);authorize()
     if fetch is None and not studio: raise ValueError('Legacy fidelity construction requires visual analysis')
     if type(studio) is not bool or fetch is not None and not callable(fetch): raise ValueError('Invalid sculpt review mode')
     if not isinstance(scope,str) or not re.fullmatch(r'[a-f0-9]{64}',scope):
         raise PermissionError('No authenticated scope')
     parent=selected(parent,True).resolve(strict=True)
-    shape=initial(spec,studio)
+    if atelier and len(spec['references'])!=5:
+        raise ValueError('Five saved references required')
+    shape=initial(spec,studio,atelier)
     if initial_shape is not None:
         proposed=mesh.checked_plan(initial_shape)
         if set(proposed)!=set(shape): raise ValueError('Wrong initial sculpt schema')
@@ -70,10 +74,12 @@ def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify
         if not studio: raise ValueError('Initial fitted components require Studio mode')
         initial_detail=detail.checked_plan(initial_detail,mesh.part_roles(shape))
     production.plan_for(spec,'new',shape,initial_detail,sides,advanced)
-    mesh.bind_references(spec,paths,active)
+    refs,images=mesh.bind_references(spec,paths,active)
     views=appearance.view_map(spec,paths,sides,active)
     folder=Path(tempfile.mkdtemp(prefix='Athena-fidelity-',dir=parent))
     notify('Fidelity workspace: '+str(folder))
+    coverage=reference_sheet(folder,refs,images) if atelier else None
+    if coverage: notify('Assigned reference views missing: '+str(coverage['missing']))
     calls=0; limit=(MAX_REBUILDS+1)*len(views) if fetch is not None else 0
 
     def guard():
@@ -165,4 +171,4 @@ def run(parent,exe,spec,scope,paths,sides,advanced,fetch,active,authorize,notify
         candidate=str(source),checkpoint=str(root/production.CHECKPOINT),review_receipt=review,
         design=dict(changes={k:v for k,v in shape.items() if v!=starting_shape[k]},
                     groups=(d or {}).get('groups',[]),held=last['held']),residual=last,
-        sheets=sheets,calls=calls,limit=limit)
+        sheets=sheets,calls=calls,limit=limit,coverage=coverage)

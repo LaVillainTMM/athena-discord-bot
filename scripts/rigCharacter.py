@@ -4,9 +4,10 @@ from pathlib import Path
 from mathutils import Vector
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from desktopCharacterRig import RIG,PARENTS,PROBES,expected_parts,targets,checked_manifest,checked_result
+from desktopCharacterRig import RIG,PARENTS,ATELIER_PARENTS,parents_for,probes_for,expected_parts,targets,checked_manifest,checked_result
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from fidelityMaterial import payload as fidelity_payload
+from desktopAtelier import controls,segments,weights as hand_weights
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=json.loads(Path(request).read_text(encoding='utf-8'))
@@ -38,14 +39,21 @@ def join(a,b):
 
 def layout():
     result={}
+    parents=ATELIER_PARENTS if scene.get('athena_atelier')==1 else PARENTS
     def bone(name,a,b):
-        result[name]=dict(parent=PARENTS[name],head=vec(a),tail=vec(b))
+        result[name]=dict(parent=parents[name],head=vec(a),tail=vec(b))
     def z(v): return Vector((0,0,v))
     chains={}
     for s in ('L','R'):
         a,b=segment('UpperArm.'+s,.022)
         c,d=segment('Forearm.'+s,.013)
-        e,f=segment('Hand.'+s,.01)
+        if parents is ATELIER_PARENTS:
+            hand=meshes['Hand.'+s]
+            controls(list(hand['athena_hand25']))
+            e=hand.matrix_world.translation.copy()
+            f=hand.matrix_world@Vector((0,0,.036*H))
+        else:
+            e,f=segment('Hand.'+s,.01)
         g,h=segment('Thigh.'+s,.033)
         i,j=segment('Shin.'+s,.018)
         chains[s]=(a,join(b,c),join(d,e),f,g,join(h,i),j)
@@ -60,6 +68,12 @@ def layout():
     for s,(a,b,c,d,g,h,j) in chains.items():
         bone('clavicle.'+s,z(shoulder),a); bone('upper_arm.'+s,a,b)
         bone('forearm.'+s,b,c); bone('hand.'+s,c,d)
+        if parents is ATELIER_PARENTS:
+            hand=meshes['Hand.'+s]
+
+            for n,u,v in segments(list(hand['athena_hand25']),s):
+                bone(n,hand.matrix_world@(Vector(u)*H),hand.matrix_world@(Vector(v)*H))
+
         bone('thigh.'+s,g,h); bone('shin.'+s,h,j)
         bone('foot.'+s,j,center('Foot.'+s)+Vector((0,-.035*H,0)))
         eye=center('Eye.'+s); bone('eye.'+s,eye,eye+Vector((0,-.04*H,0)))
@@ -104,7 +118,7 @@ def create(m):
     rig.select_set(True); bpy.context.view_layer.objects.active=rig
     rig.show_in_front=True; arm.display_type='OCTAHEDRAL'
     bpy.ops.object.mode_set(mode='EDIT')
-    for name,parent in PARENTS.items():
+    for name,parent in parents_for(m['bones']).items():
         b=arm.edit_bones.new(name); b.head=m['bones'][name]['head']; b.tail=m['bones'][name]['tail']
         b.use_deform=name!='root'
         if parent:
@@ -113,8 +127,16 @@ def create(m):
     bpy.ops.object.mode_set(mode='OBJECT')
     for pb in rig.pose.bones: pb.rotation_mode='XYZ'
     for name,o in meshes.items():
-        groups={n:o.vertex_groups.new(name=n) for n in targets(name)}
-        if name=='Torso':
+        groups={n:o.vertex_groups.new(name=n) for n in targets(name,m['bones'])}
+        if name.startswith('Hand.') and len(groups)>1:
+            for v in o.data.vertices:
+                for n,w in hand_weights(
+                    v.co.x/H,v.co.z/H,
+                    list(o['athena_hand25']),name[-1]
+                ).items():
+                    groups[n].add([v.index],w,'REPLACE')
+
+        elif name=='Torso':
             pivot=m['bones']['spine']['tail'][2]
             for v in o.data.vertices:
                 w=max(0,min(1,((o.matrix_world@v.co).z-pivot+.06*H)/(.12*H)))
@@ -138,9 +160,9 @@ def movement(a,b):
 
 def verify(m):
     rig=bpy.data.objects.get(RIG)
-    fail_if(not rig or rig.type!='ARMATURE' or rig.animation_data or set(rig.data.bones.keys())!=set(PARENTS),'Invalid rig')
+    fail_if(not rig or rig.type!='ARMATURE' or rig.animation_data or set(rig.data.bones.keys())!=set(m['bones']),'Invalid rig')
     weights={}
-    for name,parent in PARENTS.items():
+    for name,parent in parents_for(m['bones']).items():
         b=rig.data.bones[name]; pb=rig.pose.bones[name]
         fail_if((b.parent.name if b.parent else None)!=parent or b.use_deform!=(name!='root') or
             (b.head_local-Vector(m['bones'][name]['head'])).length>.00001 or
@@ -152,7 +174,7 @@ def verify(m):
     for name,o in meshes.items():
         fail_if(o.parent!=rig or len(o.modifiers)!=1 or o.modifiers[0].type!='ARMATURE' or
             o.modifiers[0].object!=rig or not o.modifiers[0].use_vertex_groups or o.modifiers[0].use_bone_envelopes,'Wrong armature attachment')
-        allowed=targets(name); mixed=0; weight_rows=[]
+        allowed=targets(name,m['bones']); mixed=0; weight_rows=[]
         fail_if(set(g.name for g in o.vertex_groups)!=set(allowed),'Wrong weight groups')
         for v in o.data.vertices:
             groups=[g for g in v.groups if g.weight>0]
@@ -160,12 +182,17 @@ def verify(m):
                 abs(sum(g.weight for g in groups)-1)>1e-5,'Unnormalized vertex weights')
             mixed+=len(groups)>1
             weight_rows.append(sorted((o.vertex_groups[g.group].name,round(g.weight,6)) for g in groups))
+        if name.startswith('Hand.') and len(allowed)>1:
+            fail_if(
+                set(n for row in weight_rows for n,w in row if w>0)!=set(allowed),
+                'Unweighted finger bone'
+            )
         weights[name]=dict(vertices=len(o.data.vertices),mixed=mixed,groups=list(allowed),digest=digest(weight_rows))
         raw[name]=[o.matrix_world@v.co for v in o.data.vertices]
         rest[name]=positions(o)
     rest_error=max(movement(raw[n],rest[n]) for n in meshes)
     moves={}
-    for name,(moving,stationary) in PROBES.items():
+    for name,(moving,stationary) in probes_for(m['bones']).items():
         pb=rig.pose.bones[name]
         try:
             if name=='root': pb.location.x=.04*H
