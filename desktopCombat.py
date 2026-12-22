@@ -350,7 +350,8 @@ def emergency_key():
     return all(get(k)&0x8000 for k in (0x11,0x12,0x10,0x79))
 
 def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
-                  clock=time.monotonic,sleep=time.sleep,capture=None):
+                  clock=time.monotonic,sleep=time.sleep,capture=None,
+                  strict_snapshot=None,policy_runner=policy,receipt_validator=verify_receipt):
     validate(p)
     if type(seconds) is not int or not 15<=seconds<=MAX_SECONDS: raise ValueError('15-90 seconds')
     def allowed():
@@ -360,13 +361,18 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
     until=clock()+12; target=None
     while clock()<until:
         allowed(); now=foreground()
-        if now and now[0]==game: target=now; break
+        if now and now[0]==game:
+            if strict_snapshot is not None and tuple(strict_snapshot['target'])!=now:
+                raise Player2Error('Approved game window or process changed; inspect again')
+            target=now; break
         pause()
     if target is None: raise Player2Error('Approved game did not become foreground')
     def focus():
         allowed()
         if foreground()!=target: raise Player2Error('Game focus or process identity changed')
     focus(); before=set(read())
+    if strict_snapshot is not None and before!=set(strict_snapshot['slots']):
+        raise Player2Error('Approved controller inventory changed; inspect again')
     expected=next_slot(before)
     if p['version']==3 and expected!=p['slot']:
         raise Player2Error('Controller count changed; select calibration for next available slot')
@@ -412,21 +418,27 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
             neutral()
             if not seen: raise Player2Error('Expected controller state not observed')
             pulses+=1
+        def wait_confirmation(message):
+            until=clock()+25; released=False
+            while clock()<until:
+                if guard()!=ZERO: raise Player2Error('Controller not neutral during confirmation')
+                pressed=confirm()
+                if not pressed: released=True
+                elif released: return
+                pause()
+            raise Player2Error(message)
+        if strict_snapshot is not None:
+            # First fresh chord explicitly permits the single join/calibration pulse.
+            wait_confirmation('Owner did not confirm offline join screen; no join input sent')
         pulse((BUTTONS['A'],0,0,0,0,0,0),.16)
-        until=clock()+25; released=False; confirmed=False
-        while clock()<until:
-            if guard()!=ZERO: raise Player2Error('Controller not neutral during confirmation')
-            pressed=confirm()
-            if not pressed: released=True
-            elif released: confirmed=True; break
-            pause()
-        if not confirmed: raise Player2Error('Owner did not confirm assigned player mapping and local arena')
+        # In strict mode the first chord must be released before a second is accepted.
+        wait_confirmation('Owner did not confirm assigned player mapping and local arena')
         deadline=clock()+seconds
-        result=policy(p,target,guard,pulse,seconds,clock,sleep,capture)
+        result=policy_runner(p,target,guard,pulse,seconds,clock,sleep,capture)
         result.update(status='completed',slot=new,verified_pulses=pulses)
     finally:
         pad.close()
         until=clock()+1.5
         while clock()<until and set(read())!=before: pause()
         if set(read())!=before: raise Player2Error('Controller release not confirmed; check Windows controller list')
-    return verify_receipt(result,p)
+    return receipt_validator(result,p)

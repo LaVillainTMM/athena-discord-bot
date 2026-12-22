@@ -68,6 +68,7 @@ import desktopReferenceBuild as reference_build
 import desktopFidelityBuild as fidelity_build
 import desktopSceneTask as scene_tasks
 import desktopNavigation as navigation
+import desktopGaming as gaming
 import desktopAutoMotion as auto_motion
 import desktopDeployment as deployment
 import desktopDetail as character_detail
@@ -4558,7 +4559,7 @@ def game_ai_task(action):
 
 
 
-def combat_task(action):
+def combat_task(action,selected_game=None,selected_slot=None,on_configured=None):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Sign in and authorize this Windows device for local combat.')
         return
@@ -4573,7 +4574,7 @@ def combat_task(action):
     def info(text):
         if valid():
             show(text); resource_dialog(messagebox.showinfo,'Athena local combat',text)
-    game=resource_dialog(filedialog.askopenfilename,title='Select installed local game executable',
+    game=selected_game or resource_dialog(filedialog.askopenfilename,title='Select installed local game executable',
                          filetypes=[('Game executable','*.exe')])
     if not game or not valid(): return
     action,_,mode=action.partition('_')
@@ -4589,7 +4590,7 @@ def combat_task(action):
             try: slot=next_slot(xinput_reader()())
             except Exception as e: info(str(e)); return
         else:
-            slot=resource_dialog(simpledialog.askinteger,'Calibrated controller slot',
+            slot=selected_slot if selected_slot is not None else resource_dialog(simpledialog.askinteger,'Calibrated controller slot',
                 'XInput slot Athena will occupy (2, 3 or 4). Match the game HUD to that player.',
                 minvalue=2,maxvalue=4,initialvalue=2)
         if slot is None or not valid(): return
@@ -4651,8 +4652,9 @@ def combat_task(action):
             store=profile_store(); old=store.load()
             p=combat_build(paths,mappings,regions,active,identity)
             store.save(p,old,active)
+            if on_configured is not None: return p
             return 'Calibration passed. Say Athena, '+('play local '+('co op' if mode=='coop' else 'versus') if identity else 'play local match')+'.'
-        work(configure,info)
+        work(configure,on_configured if on_configured is not None else info)
         return
     def load():
         return profile_store().load()
@@ -4707,6 +4709,189 @@ def combat_task(action):
                 if valid(): work(retain,info)
         work(execute,completed,'execute',daemon=False)
     work(load,prepared)
+
+
+def managed_game_task(action):
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Use an authenticated registered Windows device when no other task is active.')
+        return
+    generation,session,device=epoch,oauth_token,device_token
+    def active(): return (generation,session,device)==(epoch,oauth_token,device_token) and device_ready()
+    def auth():
+        if not active(): raise PermissionError('Canceled')
+        owner=verify_owner(API,request,device,session)
+        if not active(): raise PermissionError('Canceled')
+        return owner
+    def info(text):
+        if active():
+            show(text)
+            resource_dialog(messagebox.showinfo,'Athena local gaming',text)
+    if not resource_dialog(messagebox.askyesno,'Inspect running local game',
+        'Read only the foreground executable identity and connected XInput slot numbers locally. '
+        'No controller input, screen capture, driver installation or game launch. '
+        'After approval switch to the running offline game within five seconds and keep it foreground.'):
+        return
+    def scan():
+        owner=auth()
+        return owner,gaming.detect(active)
+    def detected(value):
+        if not active(): return
+        owner,s=value; game=s['target'][0]; next_player=s['next']
+        label='Detected foreground: '+game+'\nOccupied XInput slots: '+str(s['slots'])+              '\nNext candidate XInput slot: '+str(next_player if next_player is not None else 'unavailable')+              '\nExisting vgamepad package detected: '+str(s['adapter'])+              '\nWindows slot numbers do not prove physical controller identity or in-game player assignment.'
+        show(label)
+        if action=='inspect': info(label);return
+        if not resource_dialog(messagebox.askyesno,'Confirm detected game',
+            label+'\nIs this the exact permitted offline local game you intend Athena to use?'):
+            return
+        if action=='play' and (next_player is None or not s['adapter']):
+            info('No eligible next XInput slot or existing virtual controller package. Connect 1–3 controllers in contiguous slots starting at 1. '
+                 'An installed compatible adapter and driver are required; no installation attempted.');return
+        mode=resource_dialog(simpledialog.askstring,'Local game mode',
+            'Type versus or coop. Only local/offline modes where automated accessibility/controller input is permitted.',initialvalue='versus')
+        if not mode or not active(): return
+        mode=mode.strip().lower()
+        if mode not in ('versus','coop'): info('Choose versus or coop.');return
+        slot=next_player if action=='play' else resource_dialog(simpledialog.askinteger,'Profile controller slot',
+            'Choose the XInput slot to calibrate or review. In-game player assignment must be verified separately.',
+            minvalue=2,maxvalue=4,initialvalue=next_player or 2)
+        if slot is None or not active(): return
+        def authorize():
+            if auth()!=owner: raise PermissionError('Owner changed')
+        def profile_store():
+            return combat_store(API,owner,device,game,(mode,slot))
+        def load():
+            authorize()
+            p=profile_store().load()
+            return (p,gaming.learning_store(API,owner,device,game,p).load()) if p else (None,None)
+        def stores(p):
+            authorize()
+            current=profile_store().load()
+            if current!=p: raise ValueError('Calibration changed; start again')
+            return gaming.learning_store(API,owner,device,game,p)
+        def configure_goals(p,old):
+            if not active(): return
+            labels=profile_states(p)[:-1]; goals={}
+            for state in labels:
+                available=', '.join(x for x in labels if x!=state)
+                g=resource_dialog(simpledialog.askstring,'Optional desired visual transitions',
+                    'After actions in '+state+', which DIFFERENT calibrated live states indicate a useful transition? '
+                    'Choose up to three from: '+available+'. Use commas or leave blank for no automatic transition measurement. '
+                    'These are visual state labels, not wins or objective completion.',
+                    initialvalue=', '.join(old['goals'][state]) if old else '')
+                if g is None or not active(): return
+                goals[state]=[x.strip().lower() for x in g.split(',') if x.strip()]
+            try: new=gaming.with_goals(p,old,goals)
+            except ValueError as e: info(str(e));return
+            if not resource_dialog(messagebox.askyesno,'Save local gameplay learning goals',
+                str(goals)+'\nSave goals for this exact game/mode/slot calibration? '
+                'Changing a goal clears its old transition counts but preserves reviewed helpful/unhelpful ratings. '
+                'No screenshots or gameplay outcomes sent to the cloud.'):
+                return
+            def save():
+                stores(p).save(new,old,active)
+                return 'Gameplay goals saved. Say "Athena, play adaptive local game" while the game is running.'
+            work(save,info)
+        def after_calibration(p):
+            if not active(): return
+            work(lambda:stores(p).load(),lambda old:configure_goals(p,old))
+        def calibrate():
+            if active(): combat_task('configure_'+mode,selected_game=game,selected_slot=slot,on_configured=after_calibration)
+        def prepared(value):
+            if not active(): return
+            p,old=value
+            if action=='calibrate':
+                calibrate();return
+            if p is None:
+                if action in ('configure','play') and resource_dialog(messagebox.askyesno,'Calibration required',
+                    'No saved profile for '+mode+' / XInput slot '+str(slot)+'. '
+                    'Calibrate 2–6 visual states plus halt, with 2–3 screenshots per state and approved controller bindings now?'):
+                    calibrate()
+                else: info('No local game calibration for that exact mode and slot.')
+                return
+            data=old if old is not None else gaming.new_learning(p)
+            if action=='probe':
+                if not resource_dialog(messagebox.askyesno,'Read-only live recognition test',
+                    'Capture five frames of this exact local game client in the calibrated HUD and cue regions. '
+                    'Switch back to the game now. Keep the local arena visible with no private overlays. '
+                    'No virtual controller, inputs, screenshot storage or uploads.'):
+                    return
+                def observe():
+                    stores(p)
+                    return gaming.run_probe(s,p,active)
+                def observed(r):
+                    if not active(): return
+                    if r['status']!='observed':
+                        info('Read-only recognition test ended: '+r.get('reason','Adapter unavailable'));return
+                    text='Read-only recognition: '+', '.join(x or 'unknown' for x in r['labels'])
+                    text+='\nCapture/feature latency (ms): '+str(r['latency_ms'])
+                    info(text+'\nVerify these labels against the actual scene. Unknown or wrong labels need recalibration. No inputs sent.')
+                work(observe,observed);return
+            if action=='report':
+                info(gaming.summarize(p,data));return
+            if action=='forget':
+                if old is None: info('No learning saved for this calibration.');return
+                if resource_dialog(messagebox.askyesno,'Forget local gameplay learning',
+                    'Delete only the transition counts, goals and feedback for this exact current calibration? '
+                    'Existing controller bindings and combat profiles remain.'):
+                    def forget():
+                        store=stores(p)
+                        if store.load()!=old: raise ValueError('Learning changed')
+                        store.forget(active)
+                        return 'Current calibration learning deleted.'
+                    work(forget,info)
+                return
+            if action=='configure':
+                configure_goals(p,old);return
+            if action!='play': return
+            seconds=resource_dialog(simpledialog.askinteger,'Approved local session duration',
+                'Maximum seconds after the second in-game confirmation (15–90):',minvalue=15,maxvalue=90,initialvalue=60)
+            if seconds is None or not active(): return
+            bindings='\n'.join(state+': '+' OR '.join(combat_text(seq) for seq in p['states'][state]['actions'])
+                             for state in profile_states(p)[:-1])
+            if not resource_dialog(messagebox.askyesno,'Approve adaptive local game session',
+                'Game: '+game+'\nMode: '+mode+' | candidate XInput slot '+str(slot)+'\n'+bindings+
+                '\n\nFor permitted OFFLINE local play only. Keep the game visible on the primary display, with no private overlays. '
+                '1. Open the local join screen and switch back to that same game window. '
+                '2. Press Ctrl+Alt+Shift+F9 once to permit ONE A join/calibration pulse. Release the keys. '
+                '3. Verify that Athena occupies ONLY the intended in-game player position, not any human player. '
+                'Enter the calibrated local arena. Press Ctrl+Alt+Shift+F9 again. '
+                'If either gate fails, no tactical input. Up to '+str(seconds)+' seconds and 48 matched decisions. '
+                'Fresh visual observations between pulses; unknown or halt stops. Athena may adapt among these exact approved bindings based on local observations. Ctrl+Alt+Shift+F10 stops immediately '
+                'at the next worker check. No game hooks, online automation, uploads or installs. Proceed?'):
+                return
+            if not active(): return
+            def execute():
+                store=stores(p)
+                if store.load()!=old: raise ValueError('Learning changed; restart approval')
+                return gaming.run(s,p,data,seconds,active)
+            def completed(r):
+                if not active(): return
+                if r['status']!='completed':
+                    info('Local game session ended without a verified completion: '+r.get('reason','Adapter failed')+
+                         '. No automatic retry. Check that the virtual controller was released.');return
+                report=gaming.summarize(p,data,r)
+                info(report)
+                if not r['decisions'] or not active(): return
+                reviews=[]
+                used=sorted({(row['state'],row['action']) for row in r['decisions']})
+                for state,i in used:
+                    if not active(): return
+                    result=resource_dialog(messagebox.askyesnocancel,'Review Athena action',
+                        state+' | '+combat_text(p['states'][state]['actions'][i])+
+                        '\nDid this classification and action help overall? Yes=helpful, No=unhelpful, Cancel=skip.')
+                    if result is not None: reviews.append((state,i,'good' if result else 'bad'))
+                if not active(): return
+                new=gaming.learn(p,data,r,reviews)
+                if resource_dialog(messagebox.askyesno,'Retain approved gameplay feedback',
+                    'Save aggregate observed goal transitions and your optional helpful/unhelpful ratings for this calibration? '
+                    'Only encrypted counts are retained locally. No screenshots, controller recordings or win claims.'):
+                    def save():
+                        stores(p).save(new,old,active)
+                        return 'Gameplay feedback saved. Future approved sessions can adapt among the same bindings.'
+                    work(save,info)
+            work(execute,completed,'execute',daemon=False)
+        work(load,prepared)
+    work(scan,detected)
 
 
 def mobile_launch_task(app):
@@ -7295,6 +7480,9 @@ def desktop_intent_task(intent):
             'game_local_versus_play':lambda:combat_task('play_versus'),
             'game_local_coop_configure':lambda:combat_task('configure_coop'),
             'game_local_coop_play':lambda:combat_task('play_coop'),
+            'game_managed_inspect':lambda:managed_game_task('inspect'),
+            'game_managed_configure':lambda:managed_game_task('configure'),
+            'game_managed_play':lambda:managed_game_task('play'),
 
             'window_inspect':lambda:window_task('inspect'),
             'window_navigate':navigation_task,
@@ -7396,6 +7584,8 @@ def device_command(text):
         action = lambda: task_plan_ui(orchestration_command(s))
     elif window_command(s):
         action = lambda: window_task(window_command(s))
+    elif gaming.command(s):
+        action = lambda: managed_game_task(gaming.command(s))
     elif combat_command(s):
         action = lambda: combat_task(combat_command(s))
     elif game_ai_command(s):
@@ -7833,7 +8023,7 @@ def send(event=None):
 
     if not text:
         return
-    if not image and combat_command(key):
+    if not image and (gaming.command(key) or combat_command(key)):
         entry.delete(0,'end')
         device_command(text)
         return
