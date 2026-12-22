@@ -16,9 +16,47 @@ scene=bpy.context.scene
 def require(ok,msg):
     if not ok:raise ValueError(msg)
 def digest(v):return hashlib.sha256(json.dumps(v,sort_keys=True).encode()).hexdigest()
+def link_rows(mat):
+    return sorted([l.from_node.name,l.from_socket.identifier,l.to_node.name,l.to_socket.identifier]
+                  for l in mat.node_tree.links) if mat.node_tree else []
+
 def graphs():
-    return {m.name:digest(sorted((l.from_node.name,l.from_socket.identifier,l.to_node.name,l.to_socket.identifier)
-             for l in m.node_tree.links) if m.node_tree else []) for m in bpy.data.materials}
+    return {m.name:digest(link_rows(m)) for m in bpy.data.materials}
+
+COLOR_NODES={'MIX_RGB','MIX','VALTORGB','HUE_SAT','RGB','VALUE','GAMMA',
+             'BRIGHTCONTRAST','INVERT','RGBTOBW','REROUTE'}
+
+def trace_color(root_socket):
+    """Follow only bounded upstream color links; stop at image inputs."""
+    seen=set(); visiting=set(); nodes=set(); images=set(); color_images=set(); edges=0
+    def walk(socket,depth):
+        nonlocal edges
+        node=socket.node
+        key=(node.name,socket.identifier)
+        if key in visiting:raise ValueError('Cyclic color graph')
+        if key in seen:return
+        if depth>12 or len(seen)>=48:raise ValueError('Color graph exceeds inspection budget')
+        seen.add(key);visiting.add(key)
+        nodes.add((node.name,node.type,socket.identifier))
+        if node.mute:raise ValueError('Muted color node')
+        if node.type=='TEX_IMAGE':
+            if not node.image or socket.name not in ('Color','Alpha'):
+                raise ValueError('Unsupported image output')
+            images.add(node.image.name)
+            if socket.name=='Color':color_images.add(node.image.name)
+        elif node.type in COLOR_NODES:
+            for inp in node.inputs:
+                for link in inp.links:
+                    edges+=1
+                    if edges>96 or not link.is_valid or link.is_muted:
+                        raise ValueError('Unsupported or excessive color links')
+                    walk(link.from_socket,depth+1)
+        else:raise ValueError('Unsupported upstream node: '+node.type)
+        visiting.remove(key)
+    walk(root_socket,0)
+    if len(images)!=1 or color_images!=images:
+        raise ValueError('Expected one identifiable base-color image')
+    return dict(images=sorted(images),nodes=[list(n) for n in sorted(nodes)])
 
 def inspect():
     scene.frame_set(scene.frame_start)
@@ -43,14 +81,24 @@ def inspect():
         shaders=[n for n in ns if n.type=='BSDF_PRINCIPLED']
         if len(shaders)!=1 or NODE in ns:continue
         shader=shaders[0]; links=shader.inputs['Base Color'].links
-        channels.append(mat.name+' | '+(', '.join(l.from_node.type+': '+l.from_node.name for l in links) or 'unlinked'))
-        if len(links)!=1:continue
+        label=mat.name+' | '+(', '.join(l.from_node.type+': '+l.from_node.name for l in links) or 'unlinked')
+        if len(links)!=1:
+            channels.append(label+' | held: no single color source');continue
         link=links[0]
-        # Do not tint a combined skin/eye atlas or arbitrary multi-texture graph.
-        if link.from_node.type!='TEX_IMAGE' or not link.from_node.image or link.from_socket.name!='Color':continue
-        role=role_for(mat.name,users,[link.from_node.image.name])
-        if role:targets.append(dict(role=role,material=mat.name,shader=shader.name,
-                  node=link.from_node.name,socket=link.from_socket.identifier))
+        try:
+            if not link.is_valid or link.is_muted or link.from_socket.type!='RGBA':
+                raise ValueError('Unsupported base-color connection')
+            trace=trace_color(link.from_socket)
+            role=role_for(mat.name,users,trace['images'])
+            if not role:raise ValueError('No unambiguous character part')
+            original=link_rows(mat)
+            if len(original)>128:raise ValueError('Material link budget exceeded')
+        except ValueError as e:
+            channels.append(label+' | held: '+str(e));continue
+        channels.append(label+' | '+role+' | '+', '.join(trace['images']))
+        targets.append(dict(role=role,material=mat.name,shader=shader.name,
+            node=link.from_node.name,socket=link.from_socket.identifier,
+            trace=trace,links=original))
     return rig,bound,m,dict(actions=actions,links=graphs(),targets=sorted(targets,key=lambda t:t['material']),channels=sorted(channels))
 
 def unchanged(m,original,edited=False):
@@ -65,7 +113,12 @@ def material(row,edit=False):
     base=ns[row['shader']].inputs['Base Color']
     src=next(s for s in ns[row['node']].outputs if s.identifier==row['socket'])
     rgba=linear_color(row['color'])
+    require(trace_color(src)==row['trace'],'Original upstream color graph changed')
+    original=row['links']
+    prior=[row['node'],row['socket'],row['shader'],base.identifier]
+    require(original.count(prior)==1,'Original shader link missing')
     if edit:
+        require(link_rows(mat)==original,'Original material connections changed')
         require(NODE not in ns and len(base.links)==1 and base.links[0].from_socket==src,'Source shader changed')
         tint=ns.new('ShaderNodeMixRGB');tint.name=NODE;tint.label='Athena reference color - editable'
         tint.blend_type='COLOR';tint.inputs[0].default_value=row['factor']
@@ -78,6 +131,10 @@ def material(row,edit=False):
             all(abs(a-b)<1e-5 for a,b in zip(tint.inputs[2].default_value,rgba)),'Tint value changed')
     require(len(tint.inputs[1].links)==1 and tint.inputs[1].links[0].from_socket==src and
             len(base.links)==1 and base.links[0].from_node==tint,'Texture connection changed')
+    expected=[l for l in original if l!=prior]
+    expected.extend([[row['node'],row['socket'],tint.name,tint.inputs[1].identifier],
+                     [tint.name,tint.outputs[0].identifier,row['shader'],base.identifier]])
+    require(link_rows(mat)==sorted(expected),'Non-target material connection changed')
 
 def render(rig,bound,camera=None):
     visible=[o for o in bound if not o.hide_render]

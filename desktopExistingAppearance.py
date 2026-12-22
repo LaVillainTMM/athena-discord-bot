@@ -19,15 +19,18 @@ def colors(spec):
 
 def role_for(material,objects,textures):
     name=material.lower()
-    obs=' '.join(objects).lower()
-    tex=' '.join(textures).lower()
-    # Require both an appropriate mesh/material and unambiguous base-color source.
-    if ('long01' in obs or 'hair' in obs) and ('long01_diffuse' in tex or 'hair' in name):
+    obs=[o.lower() for o in objects]
+    images={t.lower() for t in textures}
+    if not obs or len(images)!=1: return None
+    tex=next(iter(images))
+    if all('long01' in o or 'hair' in o for o in obs) and ('long01_diffuse' in tex or ('hair' in name and 'hair' in tex)):
         return 'hair'
-    if ('dress' in obs or 'outfit' in obs or 'clothing' in obs) and ('dress' in tex or 'dress' in name):
+    if all(any(k in o for k in ('dress','outfit','clothing')) for o in obs) and 'dress' in tex:
         return 'outfit'
-    if 'female_diffuse' in tex and ('human' in obs or 'body' in obs) and 'eye' not in tex: return 'skin'
-    if 'iris' in name and 'iris' in obs and 'skin' not in tex: return 'eyes'
+    if 'female_diffuse' in tex and all(o=='human' or 'body' in o for o in obs) and 'eye' not in tex:
+        return 'skin'
+    if 'iris' in name and all('iris' in o for o in obs) and 'iris' in tex:
+        return 'eyes'
     return None
 
 def plan_for(spec,inventory):

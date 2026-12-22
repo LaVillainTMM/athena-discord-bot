@@ -7017,7 +7017,7 @@ def existing_appearance_task():
             if not valid():return
             if 'failure' in p:show('Athena: '+p['failure']);return
             if not p['plan']:
-                show('Athena: No safely matched direct texture channels with saved colors. No edits made.\n' +
+                show('Athena: No safely matched texture channels with saved colors. No edits made.\n' +
                      '\n'.join(p['inventory'].get('channels',[])));return
             lines=['Edit only these verified texture channels:']
             lines.extend(r['role']+' | '+r['material']+' | '+r['color']+' | tint '+str(r['factor']) for r in p['plan'])

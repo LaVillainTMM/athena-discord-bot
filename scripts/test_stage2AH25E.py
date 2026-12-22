@@ -14,6 +14,14 @@ class ExistingAppearanceTests(unittest.TestCase):
         self.assertIsNone(role_for('Eye',['Human'],['blue_eye.png']))
         inv={'targets':[{'role':'hair','material':'Hair'},{'role':'eyes','material':'Eye'}]}
         self.assertEqual(plan_for({'fields':fields},inv),[{'role':'hair','material':'Hair','color':'#A64024','factor':.40}])
+    def test_indirect_texture_role_selection(self):
+        self.assertEqual(role_for('Human.body',['Human'],['young_lightskinned_female_diffuse6.png']),'skin')
+        self.assertEqual(role_for('Human.elvs_goddess_dress6',['Human.elvs_goddess_dress6'],['goddessdress6tex1.png']),'outfit')
+        self.assertEqual(role_for('makeskinmaterial.002',['Human.long01'],['long01_diffuse.png']),'hair')
+        self.assertIsNone(role_for('makeskinmaterial.001',['Human.high-poly'],['blue_eye.png']))
+        self.assertIsNone(role_for('Human.body',['Human','Human.long01'],['young_lightskinned_female_diffuse6.png']))
+        self.assertIsNone(role_for('Human.elvs_goddess_dress6',['Human.elvs_goddess_dress6'],['goddessdress6tex1.png','normals.png']))
+
     def test_receipt_rejects_changed_source(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/'Athena_Styled_Continued.blend';p.write_bytes(b'copy')
