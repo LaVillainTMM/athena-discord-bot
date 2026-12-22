@@ -172,7 +172,7 @@ def report(root,state,spec):
         review=[str(root/state['done'][s]['path']) for s in order if s.startswith('review_') and s in state['done']],
         avatar=str(root/state['done']['avatar']['path']) if 'avatar' in state['done'] else None)
 
-def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=False,expected=None,stop_after_clips=False):
+def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=False,expected=None,stop_after_clips=False,review_baseline=None,review_sink=None):
     """Stop before motion unless caller explicitly approves the rendered appearance.
     Reopen and fingerprint each source through its existing domain verifier."""
     root=selected(root,True).resolve(strict=True); exe=blender_path(exe); state=load(root,spec,scope,active)
@@ -203,8 +203,14 @@ def run(root,exe,spec,scope,paths,active,authorize,notify=lambda s:None,finish=F
             detail=check_detail(plan['detail'],old['rig']['manifest']['parts'])
             result=detail_copy(exe,src,stamp,old,detail,active)['path']
         elif step.startswith('review_'):
-            batch=capture(exe,neutral(),spec,paths,[views[step[7:]]],active)
+            baseline=None
+            if review_baseline is not None:
+                baseline=dict(review_baseline,rows=[r for r in review_baseline['rows'] if r['id']==step[7:]])
+            batch=capture(exe,neutral(),spec,paths,[views[step[7:]]],active,
+                          baseline=baseline,added=baseline is not None) if baseline is not None else capture(
+                          exe,neutral(),spec,paths,[views[step[7:]]],active)
             result=batch['rows'][0]['review']['sheet']
+            if review_sink is not None: review_sink.append(batch)
         elif step.startswith('clip_'):
             src=neutral(); stamp,baseline=prepare_motion(exe,src,spec,active)
             result=motion_copy(exe,src,stamp,baseline,step[5:],active)['path']

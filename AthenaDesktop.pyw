@@ -65,6 +65,7 @@ import desktopAppearance as appearance
 import desktopAutoRefine as auto_refine
 import desktopProduction as production
 import desktopReferenceBuild as reference_build
+import desktopFidelityBuild as fidelity_build
 import desktopAutoMotion as auto_motion
 import desktopDeployment as deployment
 import desktopDetail as character_detail
@@ -6640,7 +6641,7 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
-def character_production_task(resume=False, reference_driven=False, optimize=False):
+def character_production_task(resume=False, reference_driven=False, optimize=False, fidelity=False):
     if busy or approving or not device_ready() or not oauth_token or not device_token:
         show('Athena: Sign in and authorize this Windows device before character production.')
         return
@@ -6831,7 +6832,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     return
                 if valid(): run_phase(folder,state,False)
 
-        if reference_driven:
+        if reference_driven or fidelity:
             sides={}
             for r in spec['references']:
                 if r['view']=='side':
@@ -6847,6 +6848,14 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             if not dest or not valid(): return
             count=sum(r['view'] in review_views for r in spec['references'])
             if not resource_dialog(messagebox.askyesno,'Authorize reference-guided construction',
+                ('Build and rig a new higher-resolution character, create synthetic editable surface colors, '
+                 'and run up to TWO independent reconstruction rounds with fixed-camera comparisons. '
+                 'Approve up to '+str(3*count)+' normalized reference/render pair requests to Athena and Gemini. '
+                 'Detail/other images remain in the local reference gallery; matching front/back/side/face views '
+                 'are used for visual comparison. Provider retention and charges may apply. No original image '
+                 'files or Blender projects sent, no downloads or original project edits. No exact likeness, '
+                 'photographic texture extraction, or automatic export/activation. This can take considerable '
+                 'time. Motion needs separate approval.') if fidelity else
                 'Build and rig a new baseline, compare the saved references, construct up to ONE new '
                 'reference-guided candidate with bounded facial/body geometry, colors and fitted components, '
                 'then render and re-evaluate it. Approve up to '+str(2*count)+' normalized reference/render '
@@ -6872,6 +6881,9 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 return fetch_plan(API,request,device,session,payload,active,verify_owner)
             def execute_design():
                 try:
+                    if fidelity:
+                        return fidelity_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch,
+                                                  active,authorize,notify=events.put)
                     return reference_build.run(dest,exe,spec,scope,paths,sides,advanced,fetch,
                                                active,authorize,notify=events.put)
                 finally: ended.set()
@@ -7079,6 +7091,7 @@ def desktop_intent_task(intent):
             'blender_auto_refine':lambda:character_appearance_task(automatic=True),
             'blender_reference_build':lambda:character_production_task(reference_driven=True),
             'blender_auto_motion':lambda:character_production_task(resume=True,optimize=True),
+            'blender_fidelity':lambda:character_production_task(fidelity=True),
     
             'repair_inventory':lambda:task_plan_ui('repair'),
             'repair_diagnose':lambda:repair_source_task('diagnose'),
@@ -7411,6 +7424,15 @@ def send(event=None):
             shortcuts[key]()
             return
 
+
+    if key in ('refine character fidelity','build high fidelity character','build high fidelity character from references',
+               'desktop task refine character fidelity'):
+        entry.delete(0,'end')
+        if image is None and not busy:
+            character_production_task(fidelity=True)
+        else:
+            show('Use the fidelity construction workflow without an evidence attachment.')
+        return
 
     if key in ('build character from references','create your character from reference images in blender',
                'create your character from references','construct your character from references',

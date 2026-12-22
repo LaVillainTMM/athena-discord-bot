@@ -3,7 +3,7 @@ import bpy,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from animateCharacter import (rig,scene,mode,req,output,report,inspect_clip,create,neutral,fail_if)
-from desktopAvatar import clip_names,checked_revisions,FACE_BLEND
+from desktopAvatar import clip_names,checked_revisions,FACE_BLEND,glb_data
 from faceRig import build_face,inspect_face
 from desktopCharacterAnimationEdit import revision_plan
 from desktopCharacterMotion import verify_motion_report
@@ -97,6 +97,11 @@ status=bpy.ops.export_scene.gltf(
     export_draco_mesh_compression_enable=False)
 
 fail_if('FINISHED' not in status,'GLB export failed')
+if scene.get('athena_fidelity')==1:
+    doc,_=glb_data(Path(output).read_bytes())
+    fail_if(not doc.get('meshes') or any('COLOR_0' not in prim.get('attributes',{})
+            for mesh in doc['meshes'] for prim in mesh['primitives']),
+            'Fidelity surface colors absent from GLB')
 
 with open(report,'x',encoding='utf-8') as f:
     result=dict(revisions=revisions,clips=list(names.values()))

@@ -5,6 +5,8 @@ from mathutils import Vector
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopCharacterRig import RIG,PARENTS,PROBES,expected_parts,targets,checked_manifest,checked_result
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from fidelityMaterial import payload as fidelity_payload
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=json.loads(Path(request).read_text(encoding='utf-8'))
@@ -75,12 +77,13 @@ def manifest(rigged):
             mat=o.data.materials[0]
             fail_if(not mat or mat.name!='Athena_'+roles[o.name] or not mat.use_nodes,'Unexpected mesh material')
             bsdf=mat.node_tree.nodes.get('Principled BSDF')
-            fail_if(not bsdf or bsdf.inputs['Base Color'].is_linked or bsdf.inputs['Roughness'].is_linked,'Unsupported material')
+            surface=fidelity_payload(o) if scene.get('athena_fidelity')==1 else None
+            fail_if(not bsdf or (surface is None and bsdf.inputs['Base Color'].is_linked) or bsdf.inputs['Roughness'].is_linked,'Unsupported material')
             coords=[vec(v.co) for v in o.data.vertices]
             faces=[list(f.vertices) for f in o.data.polygons]
             transform=[vec(row[:3])+[round(float(row[3]),6)] for row in o.matrix_world]
             shader=[list(mat.diffuse_color),list(bsdf.inputs['Base Color'].default_value),bsdf.inputs['Roughness'].default_value]
-            parts[o.name]=dict(vertices=len(coords),faces=len(faces),material=mat.name,digest=digest([coords,faces,transform,shader]))
+            parts[o.name]=dict(vertices=len(coords),faces=len(faces),material=mat.name,digest=digest([coords,faces,transform,shader]+([surface] if surface else [])))
         elif o.type=='EMPTY':
             match=re.fullmatch(r'Reference_(R[1-6])_(front|side|back|face|detail|other)',o.name)
             fail_if(not match or o.empty_display_type!='IMAGE' or not o.data or not o.data.packed_file or not o.hide_render,'Unexpected reference')

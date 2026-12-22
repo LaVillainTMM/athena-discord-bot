@@ -5,6 +5,7 @@ from desktopCharacter import validate,inspect_references,VIEWS
 from desktopEditing import current,fingerprint,linear_color,run_stage
 from desktopRigging import blender_path
 from desktopWorkflows import selected
+from desktopFidelityFields import FIELDS as FIDELITY
 
 MEASURES={
     'height':(1.4,2.2,1.7),'heads':(5.5,9,7),
@@ -29,10 +30,11 @@ FIXED={'white':'#F6F2EE','dark':'#17151B','mouth':'#80544F'}
 
 def checked_plan(plan):
     legacy=set(MEASURES)|set(COLORS)|{'hair_style'}
-    if not isinstance(plan,dict) or set(plan) not in (legacy,legacy|set(FEATURES)):
+    if not isinstance(plan,dict) or set(plan) not in (legacy,legacy|set(FEATURES),legacy|set(FEATURES)|set(FIDELITY)):
         raise ValueError('Invalid mesh plan fields')
     p=dict(plan)
     measures=MEASURES if set(p)==legacy else MEASURES|FEATURES
+    if set(FIDELITY)<=set(p): measures=measures|FIDELITY
     for k,(lo,hi,_) in measures.items():
         v=p[k]
         if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi:
@@ -77,7 +79,7 @@ def parse_plan(text):
         if not line.strip(): continue
         k,sep,v=line.strip().partition('=')
         if not sep or k in p: raise ValueError('Use one field=value per line')
-        p[k]=float(v) if k in MEASURES or k in FEATURES else v.strip()
+        p[k]=float(v) if k in MEASURES or k in FEATURES or k in FIDELITY else v.strip()
     return checked_plan(p)
 
 def bind_references(spec,paths,active):

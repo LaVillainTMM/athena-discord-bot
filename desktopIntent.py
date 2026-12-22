@@ -40,7 +40,8 @@ STEPS={
         ('blender_production','Run resumable character production with appearance review, six clips and avatar export'),
         ('blender_auto_refine','Run two bounded autonomous appearance passes with final owner review'),
         ('blender_reference_build','Construct a reference-guided character, rig, detail and matched review candidate'),
-        ('blender_auto_motion','Review and refine all six production actions before approved export')
+        ('blender_auto_motion','Review and refine all six production actions before approved export'),
+        ('blender_fidelity','Build higher-resolution reference-driven character with two reviewed fidelity rounds')
     ),
     'repair':(
         ('repair_inventory','Inspect selected application project'),

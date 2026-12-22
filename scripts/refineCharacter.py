@@ -5,6 +5,7 @@ from mathutils import Matrix,Vector
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from rigCharacter import (mode,req,output,report,scene,meshes,RIG,H,
     manifest,verify,vec,digest,fail_if)
+from fidelityMaterial import payload as fidelity_payload
 from desktopCharacterRefine import (checked_plan,checked_record,verify_change,FACE,ARMS,LEGS)
 
 rig=scene.objects.get(RIG)
@@ -22,7 +23,7 @@ def record():
         mat=o.data.materials[0]; bsdf=mat.node_tree.nodes.get('Principled BSDF')
         protected[n]=digest([[list(f.vertices) for f in o.data.polygons],
             mat.name,list(mat.diffuse_color),list(bsdf.inputs['Base Color'].default_value),
-            bsdf.inputs['Roughness'].default_value])
+            bsdf.inputs['Roughness'].default_value]+([fidelity_payload(o)] if scene.get('athena_fidelity')==1 else []))
         points=[o.matrix_world@v.co for v in o.data.vertices]
         bounds[n]=[[round(f(v[i] for v in points),6) for i in range(3)] for f in (min,max)]
     return checked_record(dict(rig=r,protected=protected,bounds=bounds),m['spec_hash'])

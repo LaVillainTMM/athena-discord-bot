@@ -6,11 +6,15 @@ from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopMesh import checked_request,part_roles,COLORS,FIXED,FEATURES
 from desktopEditing import linear_color
+from desktopFidelityFields import FIELDS as FIDELITY
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from fidelityMaterial import attach,payload,colors,strength_key
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=checked_request(json.loads(Path(request).read_text(encoding='utf-8')))
 p=req['plan']; H=p['height']; roles=part_roles(p)
-f={k:p.get(k,default) for k,(_,_,default) in FEATURES.items()}
+f={k:p.get(k,default) for k,(_,_,default) in (FEATURES|FIDELITY).items()}
+fidelity=set(FIDELITY)<=set(p)
 scene=bpy.context.scene
 
 def make_material(role,color):
@@ -20,7 +24,9 @@ def make_material(role,color):
     mat.use_nodes=True
     bsdf=mat.node_tree.nodes.get('Principled BSDF')
     bsdf.inputs['Base Color'].default_value=rgba
-    bsdf.inputs['Roughness'].default_value=.58
+    bsdf.inputs['Roughness'].default_value=(f['skin_roughness'] if role=='skin' else
+        f['hair_roughness'] if role=='hair' else f['cloth_roughness'] if role in ('top','bottom','shoes')
+        else .38 if role=='eyes' else .58) if fidelity else .58
     return mat
 
 def move_to(obj,collection):
@@ -41,16 +47,23 @@ def build():
         move_to(obj,parts)
         obj.data.materials.append(mats[roles[name]])
         for face in obj.data.polygons: face.use_smooth=True
+        if fidelity: attach(obj,roles[name],f.get(strength_key(roles[name]),0.))
         return obj
 
     def ball(name,loc,scale,rotation=None):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=12,
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48 if fidelity else 24,ring_count=24 if fidelity else 12,
             location=tuple(H*x for x in loc))
         obj=bpy.context.object
         obj.scale=tuple(H*x for x in scale)
         if rotation is not None:
             obj.rotation_mode='QUATERNION'; obj.rotation_quaternion=rotation
         bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
+        if fidelity and name in ('HairCap','HairBack'):
+            for v in obj.data.vertices:
+                angle=math.atan2(v.co.y,v.co.x)
+                wave=1+f['hair_wave']*math.cos(8*angle+v.co.z/H*12)
+                v.co.x*=wave;v.co.y*=wave
+            obj.data.update()
         return finish(obj,name)
 
     def limb(name,a,b,rx,ry,overlap=.014):
@@ -59,7 +72,7 @@ def build():
         return ball(name,loc,(rx,ry,delta.length*.5+overlap),delta.to_track_quat('Z','Y'))
 
     def loft(name,rings):
-        n=24; verts=[]; faces=[]
+        n=48 if fidelity else 24; verts=[]; faces=[]
         for z,rx,ry,cy in rings:
             for i in range(n):
                 angle=2*math.pi*i/n
@@ -81,20 +94,20 @@ def build():
     waist=hip+.09; chest=shoulder-.065
 
     loft('Torso',[(hip+.025,hw*.43,depth*.48,0),(waist,hw*.38*f['waist_width'],depth*.43,0),
-        (chest,sw*.46,depth*.52,0),(shoulder-.023,sw*.49,depth*.44,0),
+        (chest,sw*.46*f['chest_width'],depth*.52*f['chest_depth'],0),(shoulder-.023,sw*.49,depth*.44,0),
         (shoulder+.005,sw*.36,depth*.32,0)])
 
     ball('Pelvis',(0,0,hip+.012),(hw*.5,depth*.53,.073))
     ball('Neck',(0,0,shoulder+.042),(.034,.032,.055))
 
-    loft('Head',[(1-hh,.024,hh*.22,-.006),(1-hh+hh*.12,hh*.24*f['jaw_width'],hh*.3,-.004),
-        (hz-hh*.11,hh*.34*f['cheek_width'],hh*.36,0),(hz+hh*.08,hh*.35,hh*.38,.004),
-        (hz+hh*.29,hh*.30,hh*.33,.007),(1-hh*.03,hh*.13,hh*.16,.005),
+    loft('Head',[(1-hh,.024*f['chin_width'],hh*.22*f['face_depth'],-.006),(1-hh+hh*.12,hh*.24*f['jaw_width'],hh*.3*f['face_depth'],-.004),
+        (hz-hh*.11,hh*.34*f['cheek_width'],hh*.36*f['face_depth'],0),(hz+hh*.08,hh*.35*f['forehead_width'],hh*.38*f['face_depth'],.004),
+        (hz+hh*.29,hh*.30*f['forehead_width'],hh*.33*f['face_depth'],.007),(1-hh*.03,hh*.13,hh*.16,.005),
         (1,hh*.012,hh*.014,.005)])
 
-    face_y=-hh*.35
-    ball('Nose',(0,face_y-.008,hz-.008),(hh*.067*f['nose_width'],hh*.10*f['nose_depth'],hh*.10))
-    ball('Mouth',(0,face_y+.004,hz-hh*.21),(hh*.13*f['mouth_width'],.004,hh*.027))
+    face_y=-hh*.35*f['face_depth']
+    ball('Nose',(0,face_y-.008,hz-.008),(hh*.067*f['nose_width'],hh*.10*f['nose_depth'],hh*.10*f['nose_height']))
+    ball('Mouth',(0,face_y+.004,hz-hh*.21),(hh*.13*f['mouth_width'],.004,hh*.027*f['mouth_height']))
 
     for side,sign in [('L',1),('R',-1)]:
         x=lambda v:sign*v
@@ -113,15 +126,15 @@ def build():
 
         limb('Thigh.'+side,a,b,.052*f['leg_width'],.049*f['leg_width'],.033)
         limb('Shin.'+side,b,c,.036*f['leg_width'],.033*f['leg_width'],.018)
-        ball('Foot.'+side,(c[0],-.039,.043),(.038,.073,.043))
+        ball('Foot.'+side,(c[0],-.039,.043),(.038,.073*f['foot_length'],.043))
 
-        ball('Ear.'+side,(x(hh*.335),0,hz-.004),(hh*.07,hh*.08,hh*.13))
+        ball('Ear.'+side,(x(hh*.335),0,hz-.004),(hh*.07*f['ear_size'],hh*.08*f['ear_size'],hh*.13*f['ear_size']))
 
-        ex=x(hh*.15*f['eye_spacing']); ez=hz+hh*.045
+        ex=x(hh*.15*f['eye_spacing']); ez=hz+hh*.045*f['eye_level']
         ball('Eye.'+side,(ex,face_y,ez),(hh*.105*f['eye_width'],hh*.046,hh*.065*f['eye_height']))
-        ball('Iris.'+side,(ex,face_y-hh*.041,ez),(hh*.045*f['eye_width'],hh*.017,hh*.046*f['eye_height']))
-        ball('Pupil.'+side,(ex,face_y-hh*.055,ez),(hh*.022*f['eye_width'],hh*.009,hh*.025*f['eye_height']))
-        ball('Brow.'+side,(ex,face_y+.004,ez+hh*.105),(hh*.11*f['brow_width'],.007,hh*.024))
+        ball('Iris.'+side,(ex,face_y-hh*.041,ez),(hh*.045*f['eye_width']*f['iris_size'],hh*.017,hh*.046*f['eye_height']*f['iris_size']))
+        ball('Pupil.'+side,(ex,face_y-hh*.055,ez),(hh*.022*f['eye_width']*f['iris_size'],hh*.009,hh*.025*f['eye_height']*f['iris_size']))
+        ball('Brow.'+side,(ex,face_y+.004,ez+hh*.105),(hh*.11*f['brow_width'],.007,hh*.024*f['brow_height']))
 
     if p['hair_style']!='none':
         ball('HairCap',(0,hh*.075,hz+hh*.23),(hh*.385*f['hair_volume'],hh*.42*f['hair_volume'],hh*.31))
@@ -156,25 +169,28 @@ def build():
     scene.render.resolution_x=640
     scene.render.resolution_y=800
     scene.render.resolution_percentage=100
-    scene.display.shading.color_type='MATERIAL'
+    scene.display.shading.color_type='VERTEX' if fidelity else 'MATERIAL'
 
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type=='VIEW_3D':
-                area.spaces.active.shading.color_type='MATERIAL'
+                area.spaces.active.shading.color_type='VERTEX' if fidelity else 'MATERIAL'
                 region=area.spaces.active.region_3d
                 region.view_location=(0,0,H*.5)
                 region.view_distance=H*2
                 region.view_rotation=cam.rotation_euler.to_quaternion()
 
     scene['athena_spec_hash']=req['spec_hash']
+    if fidelity:
+        scene['athena_fidelity']=1
+        scene['athena_surface_strengths']={k:f[k] for k in FIDELITY if k.endswith('_variation')}
     bpy.context.preferences.filepaths.save_version=0
 
     if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=output):
         raise RuntimeError('Character save failed')
 
 def inspect():
-    if scene.get('athena_spec_hash')!=req['spec_hash']:
+    if (scene.get('athena_spec_hash')!=req['spec_hash'] or bool(scene.get('athena_fidelity'))!=fidelity):
         raise ValueError('Wrong specification')
 
     meshes=[o for o in scene.objects if o.type=='MESH']
@@ -191,7 +207,13 @@ def inspect():
         coords=[tuple(round(float(x),6) for x in obj.matrix_world@v.co) for v in obj.data.vertices]
         points.extend(coords)
         topology=[tuple(f.vertices) for f in obj.data.polygons]
-        digest=hashlib.sha256(json.dumps([coords,topology]).encode()).hexdigest()
+        surface=[]
+        if fidelity:
+            surface=payload(obj)
+            expected=list(colors(obj,roles[obj.name],f.get(strength_key(roles[obj.name]),0.)))
+            if any(abs(a-b)>2e-6 for row,want in zip(surface[1],expected) for a,b in zip(row,want)):
+                raise ValueError('Reopened surface colors differ')
+        digest=hashlib.sha256(json.dumps([coords,topology,surface] if fidelity else [coords,topology]).encode()).hexdigest()
 
         parts[obj.name]=dict(role=roles[obj.name],vertices=len(coords),faces=len(topology),digest=digest)
 
@@ -218,5 +240,5 @@ def inspect():
 if mode=='build': build()
 elif mode!='verify': raise ValueError('Unknown operation')
 
-with open(report,'x',encoding='utf-8') as f:
-    json.dump(inspect(),f,sort_keys=True)
+with open(report,'x',encoding='utf-8') as stream:
+    json.dump(inspect(),stream,sort_keys=True)

@@ -9,6 +9,8 @@ from rigCharacter import (mode,req,output,report,scene,meshes,roles,RIG,H,
 from refineCharacter import record
 from desktopDetail import checked_plan,chosen,checked_report,verify_added,detail_targets
 from desktopEditing import linear_color
+from desktopFidelityFields import FIELDS as FIDELITY
+from fidelityMaterial import attach,strength_key
 
 rig=scene.objects[RIG]
 action,_,raw=mode.partition(':')
@@ -41,6 +43,10 @@ def mesh(name,verts,faces):
     data.update()
     obj=bpy.data.objects.new(name,data); scene.collection.objects.link(obj)
     role,bone=parts[name]; data.materials.append(mat(role))
+    if scene.get('athena_fidelity')==1:
+        key=strength_key(role); strength=scene['athena_surface_strengths'].get(key,0.) if key else 0.
+        if key and not FIDELITY[key][0]<=strength<=FIDELITY[key][1]: raise ValueError('Invalid detail surface variation')
+        attach(obj,role,strength)
     for f in data.polygons: f.use_smooth=True
     groups={b:obj.vertex_groups.new(name=b) for b in detail_targets(name)}
     if name=='DetailJacket':
@@ -133,17 +139,19 @@ def hair():
         mesh('DetailHair.'+str(i+1),verts,faces)
 
 def jacket():
-    # Use the existing five 24-point torso rings, preserving their fitted shape.
+    # Use existing five torso rings (legacy 24 or fidelity 48), preserving fitted shape.
     torso=meshes['Torso']
-    fail_if(len(torso.data.vertices)!=120,'Unsupported torso topology for jacket')
+    segments=len(torso.data.vertices)//5
+    fail_if(segments not in (24,48) or len(torso.data.vertices)!=5*segments,'Unsupported torso topology for jacket')
     rows=[]
     for j in range(5):
-        points=[torso.matrix_world@torso.data.vertices[j*24+i].co for i in range(24)]
+        points=[torso.matrix_world@torso.data.vertices[j*segments+i].co for i in range(segments)]
         fail_if(max(v.z for v in points)-min(v.z for v in points)>1e-5,'Torso rings changed')
-        c=sum(points,Vector())/24
+        c=sum(points,Vector())/segments
         rows.append((c,points))
     # Leave a four-segment opening at the front, around -Y.
-    angles=[i%24 for i in range(20,41)]
+    factor=segments//24
+    angles=[i%segments for i in range(20*factor,40*factor+1)]
     N=len(angles); K=len(rows); verts=[]; faces=[]
     for factor in (1+.01*t,1+.065*t):
         for c,points in rows:

@@ -9,8 +9,9 @@ from desktopCharacterRig import prepare_rig,rig_copy,spec_hash
 from desktopEditing import current
 from desktopPlanning import prepare_plan,digest
 from desktopWorkflows import selected
+from desktopFidelityFields import FIELDS as FIDELITY, VISIBLE as FIDELITY_VISIBLE
 
-NUMERIC=mesh.MEASURES|mesh.FEATURES
+NUMERIC=mesh.MEASURES|mesh.FEATURES|FIDELITY
 COLORS=set(mesh.COLORS)|{'trim','metal'}
 FACE=('jaw_width','cheek_width','eye_width','eye_height','eye_spacing',
       'nose_width','mouth_width','brow_width','skin','eyes','hair','hair_style','hair_volume')
@@ -45,8 +46,8 @@ def group_fields(view,names):
             if not set(parts)&set(names) and (view!='face' or k in ('fringe','earrings'))
             and (view!='back' or k!='fringe')]
 
-def proposals(plan,row,names):
-    r=row['review']; fields=VISIBLE[row['view']]
+def proposals(plan,row,names,fidelity=False):
+    r=row['review']; fields=VISIBLE[row['view']]+(FIDELITY_VISIBLE[row['view']] if fidelity else ())
     if plan.get('status')!='proposed_only' or plan.get('source_hashes')!=[r['reference_preview_sha256'],r['review_preview_sha256']]:
         raise ValueError('Unbound visual proposal')
     choices={}; duplicates=set(); groups=set()
@@ -87,7 +88,7 @@ def merge(ideas,baseline,spec):
         else: held[k]=rows
     shape=dict(baseline,**{k:v for k,v in suggested.items() if k in baseline})
     if shape['hair_style']=='none':
-        for k in ('hair_volume','hair_length'):
+        for k in ('hair_volume','hair_length','hair_wave','hair_variation','hair_roughness'):
             if k in suggested: held[k]=support[k];shape[k]=baseline[k]
         if 'fringe' in groups: held['fringe']=groups.pop('fringe')
     elif shape['hair_style']!='long' and 'hair_length' in suggested:
@@ -108,18 +109,31 @@ def merge(ideas,baseline,spec):
     return dict(shape=shape,detail=d,support=support,groups=groups,held=held,
                 changes={k:v for k,v in shape.items() if v!=baseline[k]})
 
-def scan(batch,shape,spec,fetch,active):
+def fidelity_goal(view,names):
+    # Group identical ranges to stay inside the existing 1000-character goal contract.
+    bins={}
+    for k in VISIBLE[view]+FIDELITY_VISIBLE[view]:
+        kind=('%g-%g'%NUMERIC[k][:2] if k in NUMERIC else '#RRGGBB' if k in COLORS else 'short/long/none')
+        bins.setdefault(kind,[]).append(k)
+    vocabulary='; '.join(','.join(keys)+':'+kind for kind,keys in bins.items())
+    return ('Compare '+view+' E1 reference/E2 render. Max 8 edits, observed in both. '
+            'Use BUILD field=value; reason or DETAIL group; reason. Omit uncertain. '
+            'Variation = synthetic color; roughness = finish; heads = head count; geometry ratios/multipliers. '
+            'Allowed: '+vocabulary+'. DETAIL: '+','.join(group_fields(view,names))+'. No code.')
+
+def scan(batch,shape,spec,fetch,active,fidelity=False):
     appearance.check_batch(batch,active)
     names=batch['old']['rig']['manifest']['parts']
     rows={}; reports={}; errors={}
     for row in batch['rows']:
         current(active)
         try:
-            fields=VISIBLE[row['view']]
+            fields=VISIBLE[row['view']]+(FIDELITY_VISIBLE[row['view']] if fidelity else ())
             # Compact bounded vocabulary; values never enter Blender as code.
             vocabulary=', '.join(k+':'+str(NUMERIC[k][0])+'-'+str(NUMERIC[k][1])
                 if k in NUMERIC else k+(':#RRGGBB' if k in COLORS else ':short/long/none') for k in fields)
             payload=prepare_plan(row['review']['reference'],row['review']['preview'],
+                fidelity_goal(row['view'],names) if fidelity else
                 'Propose at most eight supported absolute construction values for the '+row['view']+' view. '
                 'Heads=head count; shoulders,hips,legs,depth are fractions of height; other numeric fields are neutral mesh multipliers. Omit uncertain/hidden features. '
                 'Use BUILD field=value; reason or DETAIL group; reason. Allowed BUILD: '+vocabulary+
@@ -128,7 +142,7 @@ def scan(batch,shape,spec,fetch,active):
             if [digest(x) for x in payload['files']]!=[row['review']['reference_preview_sha256'],row['review']['review_preview_sha256']]:
                 raise ValueError('Preview changed')
             result=fetch(payload)
-            rows[row['id']]=proposals(result,row,names);reports[row['id']]=result
+            rows[row['id']]=proposals(result,row,names,fidelity=fidelity);reports[row['id']]=result
         except PermissionError: raise
         except Exception as e: errors[row['id']]=type(e).__name__
     appearance.check_batch(batch,active)

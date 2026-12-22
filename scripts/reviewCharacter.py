@@ -6,6 +6,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from desktopCharacterRig import expected_parts,RIG
 from desktopCharacterReview import DIMS,checked_camera
 from desktopCharacterMotion import CLIPS
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from fidelityMaterial import payload as fidelity_payload
 
 mode,request,output,report=sys.argv[sys.argv.index('--')+1:]
 req=json.loads(Path(request).read_text(encoding='utf-8'))
@@ -28,8 +30,9 @@ def inspect():
             require(mat and not mat.library and mat.use_nodes and
                     (mat.name=='Athena_'+roles[o.name] or mat.name.startswith('AthenaEdit_')),
                     'Unsupported material')
-            require(all(n.type in ('BSDF_PRINCIPLED','OUTPUT_MATERIAL') for n in mat.node_tree.nodes),
-                    'External or unsupported shader nodes')
+            if scene.get('athena_fidelity')==1: fidelity_payload(o)
+            else: require(all(n.type in ('BSDF_PRINCIPLED','OUTPUT_MATERIAL') for n in mat.node_tree.nodes),
+                          'External or unsupported shader nodes')
             require(len(o.modifiers)<=1 and all(x.type=='ARMATURE' and x.object and x.object.name==RIG for x in o.modifiers),
                     'Unsupported mesh modifier')
             parts[o.name]=len(o.data.vertices); mats.add(mat.name)
