@@ -7716,6 +7716,253 @@ def existing_hair_task():
 
 
 
+def existing_costume_task():
+    import desktopExistingCostume as details
+    from desktopExistingRig import diagnostic
+
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Authorize this registered device before refining costume.')
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    if not speech_enabled() and not voice_output_prompted:
+        enable_spoken_feedback()
+
+    def active():
+        return (generation,session,device)==(epoch,oauth_token,device_token)
+
+    def valid():
+        return active() and device_ready()
+
+    def feedback(detail,spoken):
+        show('Athena: '+detail,speak=False)
+        voice_say(spoken)
+
+    def auth():
+        if not active():
+            raise PermissionError('Canceled')
+
+        owner=verify_owner(API,request,device,session)
+
+        if not active():
+            raise PermissionError('Canceled')
+
+        return owner
+
+    def loaded(value):
+
+        if not valid():
+            return
+
+        owner,spec=value
+
+        if spec is None:
+            show('Athena: Save your character reference specification first.')
+            return
+
+        def authorize():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+
+        exe=find_blender() or resource_dialog(
+            filedialog.askopenfilename,
+            title='Select installed Blender',
+            filetypes=[('Blender executable','blender.exe')]
+        )
+
+        if not exe or not valid():
+            return
+
+        source=resource_dialog(
+            filedialog.askopenfilename,
+            title='Select verified Athena_Styled_Hair.blend',
+            filetypes=[('Hair-refined character','Athena_Styled_Hair.blend')]
+        )
+
+        if not source or not valid():
+            return
+
+        paths=details.find_references(spec,active)
+        if paths:
+            show('Athena: All five numbered reference files matched the saved original image hashes.')
+        else:
+            paths=resource_dialog(
+                filedialog.askopenfilenames,
+                title='Select ALL original character reference pictures',
+                filetypes=[('Images','*.webp *.png *.jpg *.jpeg')]
+            )
+
+        if not paths or not valid():
+            return
+
+        def prepare():
+
+            try:
+                return details.prepare(
+                    exe,source,spec,paths,active,authorize
+                )
+
+            except Exception as e:
+                return {
+                    'failure':diagnostic('Existing garment and accessory inspection',e)
+                }
+
+        def prepared(p):
+
+            if not valid():
+                return
+
+            if 'failure' in p:
+                show('Athena: '+p['failure']+' No original file was changed.')
+                return
+
+            plan=p['inspection']['plan']
+            lines=['Construct a fitted patterned waist band in the saved outfit color, turquoise and gold.',
+                   'Garment: '+plan['garment']+' | Color: '+plan['color'],
+                   'Verified optional cuffs: '+str(len(plan['cuffs']))+' | Earrings: '+str(len(plan['ears'])),
+                   'Held: '+('; '.join(plan['held']) or 'None'),
+                   'Preserve original clothing, textures, facial markings, hair, rig and clips. Review fit and clipping.']
+
+            if not resource_dialog(
+                messagebox.askyesno,
+                'Approve costume and accessory additions',
+                '\n'.join(lines)
+            ):
+                return
+
+            if not valid():
+                return
+
+            parent=resource_dialog(
+                filedialog.askdirectory,
+                title='Choose local parent folder for costume copy',
+                initialdir=str(
+                    Path(os.environ.get('LOCALAPPDATA',str(Path.home())))
+                )
+            )
+
+            if not parent or not valid():
+                return
+
+            def execute():
+                try:
+                    return details.apply(
+                        exe,source,spec,paths,p,parent,active,authorize
+                    )
+
+                except Exception as e:
+                    return {
+                        'failure':diagnostic('Costume refinement',e)
+                    }
+
+            def completed(result):
+
+                if not valid():
+                    return
+
+                if 'failure' in result:
+                    show('Athena: '+result['failure']+' Original preserved.')
+                    return
+
+                m=result['visual_metrics']
+                g=result['geometry']
+
+                percent=str(m['changed_percent'])+' percent'
+
+                outcome=(
+                    'Visible costume appearance change detected'
+                    if m['visible_change']
+                    else 'Visible change not verified; review only'
+                )
+
+                feedback(
+                    outcome+': '+percent+' of common foreground pixels changed.\n'+
+                    str(g['belt'])+' waist band | '+str(g['cuffs'])+' cuffs | '+str(g['earrings'])+' earrings'+
+                    '\nHeld: '+('; '.join(g['held']) or 'None')+
+                    '\nOriginal clothing, face, hair, rig and motion clips preserved.\n'+
+                    'Copy: '+result['path']+
+                    '\nReceipt: '+result['receipt'],
+
+                    'I constructed the approved patterned waist band and compatible accessories on your existing rig. '+
+                    percent+' of common character pixels changed. '+
+                    (
+                        'Please review the close-up comparison.'
+                        if m['visible_change']
+                        else 'I could not verify a visible change. Review the copy before continuing.'
+                    )
+                )
+
+                if production.digest_file(
+                    result['comparison'],active,8*1024*1024
+                )!=result['comparison_sha256']:
+
+                    show('Comparison file changed; preview stopped.')
+                    return
+
+                from PIL import Image,ImageTk
+
+                preview=tk.Toplevel(root)
+                preview.title('Athena - '+outcome)
+
+                with Image.open(result['comparison']) as im:
+
+                    im.thumbnail((
+                        min(1176,root.winfo_screenwidth()-80),
+                        min(650,root.winfo_screenheight()-160)
+                    ))
+
+                    preview.photo=ImageTk.PhotoImage(im)
+
+                tk.Label(preview,image=preview.photo).pack()
+
+                def open_copy():
+
+                    if not valid() or busy:
+                        return
+
+                    work(
+                        lambda:details.open_verified(
+                            exe,result,active,authorize
+                        ),
+
+                        lambda _:show(
+                            'Athena: Blender launch requested. '
+                            'Inspect the clothing details and accessory fit during animation.'
+                        ),
+
+                        'execute'
+                    )
+
+                tk.Button(
+                    preview,
+                    text='Open review copy in Blender',
+                    command=open_copy
+                ).pack(pady=6)
+
+            feedback(
+                'Constructing and rendering the fitted costume details. This may take several minutes.',
+                'I am fitting the approved waist band and compatible accessories, then rendering the comparison.'
+            )
+
+            work(execute,completed,'execute',daemon=False)
+
+        feedback(
+            'Inspecting the existing garment and compatible accessory anchors.',
+            'I am inspecting your existing garment, wrists and ear attachment points.'
+        )
+
+        work(prepare,prepared)
+
+    work(
+        lambda:(lambda owner:(
+            owner,character_store(API,owner,device).load()
+        ))(auth()),
+        loaded
+    )
+
+
+
 def existing_appearance_task():
     import desktopExistingAppearance as appearance_edit
     from desktopExistingRig import diagnostic
@@ -9556,6 +9803,12 @@ def send(event=None):
             character_production_task(reference_driven=True)
         else:
             show('Use reference construction without an evidence attachment.')
+        return
+
+    if key in ('refine existing character costume','refine your clothing and accessories in blender'):
+        entry.delete(0,'end')
+        if image is None and not busy: existing_costume_task()
+        else: show('Use the verified costume workflow without an evidence attachment.')
         return
 
     if key in ('refine existing character hair','refine your hair and feather accessories in blender'):
