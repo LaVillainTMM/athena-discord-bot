@@ -7223,6 +7223,253 @@ def existing_details_task():
 
 
 
+def existing_face_task():
+    import desktopExistingFace as details
+    from desktopExistingRig import diagnostic
+
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Authorize this registered device before refining facial appearance.')
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    if not speech_enabled() and not voice_output_prompted:
+        enable_spoken_feedback()
+
+    def active():
+        return (generation,session,device)==(epoch,oauth_token,device_token)
+
+    def valid():
+        return active() and device_ready()
+
+    def feedback(detail,spoken):
+        show('Athena: '+detail,speak=False)
+        voice_say(spoken)
+
+    def auth():
+        if not active():
+            raise PermissionError('Canceled')
+
+        owner=verify_owner(API,request,device,session)
+
+        if not active():
+            raise PermissionError('Canceled')
+
+        return owner
+
+    def loaded(value):
+
+        if not valid():
+            return
+
+        owner,spec=value
+
+        if spec is None:
+            show('Athena: Save your character reference specification first.')
+            return
+
+        def authorize():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+
+        exe=find_blender() or resource_dialog(
+            filedialog.askopenfilename,
+            title='Select installed Blender',
+            filetypes=[('Blender executable','blender.exe')]
+        )
+
+        if not exe or not valid():
+            return
+
+        source=resource_dialog(
+            filedialog.askopenfilename,
+            title='Select verified Athena_Styled_Detailed.blend',
+            filetypes=[('Detailed character','Athena_Styled_Detailed.blend')]
+        )
+
+        if not source or not valid():
+            return
+
+        paths=details.find_references(spec,active)
+        if paths:
+            show('Athena: All five numbered reference files matched the saved original image hashes.')
+        else:
+            paths=resource_dialog(
+                filedialog.askopenfilenames,
+                title='Select ALL original character reference pictures',
+                filetypes=[('Images','*.webp *.png *.jpg *.jpeg')]
+            )
+
+        if not paths or not valid():
+            return
+
+        def prepare():
+
+            try:
+                return details.prepare(
+                    exe,source,spec,paths,active,authorize
+                )
+
+            except Exception as e:
+                return {
+                    'failure':diagnostic('Facial landmark inspection',e)
+                }
+
+        def prepared(p):
+
+            if not valid():
+                return
+
+            if 'failure' in p:
+                show('Athena: '+p['failure']+' No original file was changed.')
+                return
+
+            plan=p['inspection']['plan']
+            lines=['Create editable red cheek markings using verified eye-bone and skin-surface landmarks.',
+                   'Eye anchors: '+', '.join(plan['eyes']),
+                   'Existing static morph controls proposed at 0.25: '+(', '.join(x['name'] for x in plan['morphs']) or 'None recognized'),
+                   'Unsupported or animated controls will not be edited.',
+                   'Approximate reference interpretation. Preserve topology, armature, jewelry and animation clips.']
+
+            if not resource_dialog(
+                messagebox.askyesno,
+                'Approve facial appearance changes',
+                '\n'.join(lines)
+            ):
+                return
+
+            if not valid():
+                return
+
+            parent=resource_dialog(
+                filedialog.askdirectory,
+                title='Choose local parent folder for facial copy',
+                initialdir=str(
+                    Path(os.environ.get('LOCALAPPDATA',str(Path.home())))
+                )
+            )
+
+            if not parent or not valid():
+                return
+
+            def execute():
+                try:
+                    return details.apply(
+                        exe,source,spec,paths,p,parent,active,authorize
+                    )
+
+                except Exception as e:
+                    return {
+                        'failure':diagnostic('Facial refinement',e)
+                    }
+
+            def completed(result):
+
+                if not valid():
+                    return
+
+                if 'failure' in result:
+                    show('Athena: '+result['failure']+' Original preserved.')
+                    return
+
+                m=result['visual_metrics']
+                g=result['geometry']
+
+                percent=str(m['changed_percent'])+' percent'
+
+                outcome=(
+                    'Visible facial appearance change detected'
+                    if m['visible_change']
+                    else 'Visible change not verified; review only'
+                )
+
+                feedback(
+                    outcome+': '+percent+' of common foreground pixels changed.\n'+
+                    str(g['mask_vertices'])+' painted vertices | Static morphs: '+
+                    (', '.join(x['name'] for x in g['morphs']) or 'None matched')+
+                    '\nOriginal topology, rig, jewelry and motion clips preserved.\n'+
+                    'Copy: '+result['path']+
+                    '\nReceipt: '+result['receipt'],
+
+                    'I applied editable red cheek markings and the approved compatible static facial controls. '+
+                    percent+' of common character pixels changed. '+
+                    (
+                        'Please review the close-up comparison.'
+                        if m['visible_change']
+                        else 'I could not verify a visible change. Review the copy before continuing.'
+                    )
+                )
+
+                if production.digest_file(
+                    result['comparison'],active,8*1024*1024
+                )!=result['comparison_sha256']:
+
+                    show('Comparison file changed; preview stopped.')
+                    return
+
+                from PIL import Image,ImageTk
+
+                preview=tk.Toplevel(root)
+                preview.title('Athena - '+outcome)
+
+                with Image.open(result['comparison']) as im:
+
+                    im.thumbnail((
+                        min(1176,root.winfo_screenwidth()-80),
+                        min(650,root.winfo_screenheight()-160)
+                    ))
+
+                    preview.photo=ImageTk.PhotoImage(im)
+
+                tk.Label(preview,image=preview.photo).pack()
+
+                def open_copy():
+
+                    if not valid() or busy:
+                        return
+
+                    work(
+                        lambda:details.open_verified(
+                            exe,result,active,authorize
+                        ),
+
+                        lambda _:show(
+                            'Athena: Blender launch requested. '
+                            'Inspect facial markings and existing expressions.'
+                        ),
+
+                        'execute'
+                    )
+
+                tk.Button(
+                    preview,
+                    text='Open review copy in Blender',
+                    command=open_copy
+                ).pack(pady=6)
+
+            feedback(
+                'Applying and rendering facial appearance changes. This may take several minutes.',
+                'I am creating the approved cheek markings and compatible facial refinements, then rendering a comparison.'
+            )
+
+            work(execute,completed,'execute',daemon=False)
+
+        feedback(
+            'Inspecting verified eye landmarks and existing facial controls.',
+            'I am inspecting your existing face and checking which controls can be edited safely.'
+        )
+
+        work(prepare,prepared)
+
+    work(
+        lambda:(lambda owner:(
+            owner,character_store(API,owner,device).load()
+        ))(auth()),
+        loaded
+    )
+
+
+
 def existing_appearance_task():
     import desktopExistingAppearance as appearance_edit
     from desktopExistingRig import diagnostic
@@ -9063,6 +9310,12 @@ def send(event=None):
             character_production_task(reference_driven=True)
         else:
             show('Use reference construction without an evidence attachment.')
+        return
+
+    if key in ('refine existing character face','refine your facial appearance in blender'):
+        entry.delete(0,'end')
+        if image is None and not busy: existing_face_task()
+        else: show('Use the verified facial workflow without an evidence attachment.')
         return
 
     if key in ('construct existing character details','construct your reference neck jewelry in blender'):
