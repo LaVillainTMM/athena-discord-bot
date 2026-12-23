@@ -6980,6 +6980,249 @@ def character_avatar_task(mode='build'):
 
     work(load,loaded)
 
+def existing_details_task():
+    import desktopExistingDetails as details
+    from desktopExistingRig import diagnostic
+
+    if busy or approving or not device_ready() or not oauth_token or not device_token:
+        show('Athena: Authorize this registered device before constructing character details.')
+        return
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    if not speech_enabled() and not voice_output_prompted:
+        enable_spoken_feedback()
+
+    def active():
+        return (generation,session,device)==(epoch,oauth_token,device_token)
+
+    def valid():
+        return active() and device_ready()
+
+    def feedback(detail,spoken):
+        show('Athena: '+detail,speak=False)
+        voice_say(spoken)
+
+    def auth():
+        if not active():
+            raise PermissionError('Canceled')
+
+        owner=verify_owner(API,request,device,session)
+
+        if not active():
+            raise PermissionError('Canceled')
+
+        return owner
+
+    def loaded(value):
+
+        if not valid():
+            return
+
+        owner,spec=value
+
+        if spec is None:
+            show('Athena: Save your character reference specification first.')
+            return
+
+        def authorize():
+            if auth()!=owner or character_store(API,owner,device).load()!=spec:
+                raise PermissionError('Owner or reference specification changed')
+
+        exe=find_blender() or resource_dialog(
+            filedialog.askopenfilename,
+            title='Select installed Blender',
+            filetypes=[('Blender executable','blender.exe')]
+        )
+
+        if not exe or not valid():
+            return
+
+        source=resource_dialog(
+            filedialog.askopenfilename,
+            title='Select verified Athena_Styled_Refined.blend',
+            filetypes=[('Refined character','Athena_Styled_Refined.blend')]
+        )
+
+        if not source or not valid():
+            return
+
+        paths=resource_dialog(
+            filedialog.askopenfilenames,
+            title='Select ALL original character reference pictures',
+            filetypes=[('Images','*.webp *.png *.jpg *.jpeg')]
+        )
+
+        if not paths or not valid():
+            return
+
+        def prepare():
+
+            try:
+                return details.prepare(
+                    exe,source,spec,paths,active,authorize
+                )
+
+            except Exception as e:
+                return {
+                    'failure':diagnostic('Neck jewelry inspection',e)
+                }
+
+        def prepared(p):
+
+            if not valid():
+                return
+
+            if 'failure' in p:
+                show('Athena: '+p['failure']+' No original file was changed.')
+                return
+
+            lines=[
+                'Fit two gold-toned neck bands with turquoise stones to the existing neck bone.',
+                'Fitted bone: '+p['inspection']['fit']['bone'],
+                'Approximate reference interpretation. Preserve existing body, clothing, rig and four clips.',
+                'New editable mesh only. Fit, collision and likeness require visual review.'
+            ]
+
+            if not resource_dialog(
+                messagebox.askyesno,
+                'Approve new character geometry',
+                '\n'.join(lines)
+            ):
+                return
+
+            if not valid():
+                return
+
+            parent=resource_dialog(
+                filedialog.askdirectory,
+                title='Choose local parent folder for detail copy',
+                initialdir=str(
+                    Path(os.environ.get('LOCALAPPDATA',str(Path.home())))
+                )
+            )
+
+            if not parent or not valid():
+                return
+
+            def execute():
+                try:
+                    return details.apply(
+                        exe,source,spec,paths,p,parent,active,authorize
+                    )
+
+                except Exception as e:
+                    return {
+                        'failure':diagnostic('Neck jewelry construction',e)
+                    }
+
+            def completed(result):
+
+                if not valid():
+                    return
+
+                if 'failure' in result:
+                    show('Athena: '+result['failure']+' Original preserved.')
+                    return
+
+                m=result['visual_metrics']
+                g=result['geometry']
+
+                percent=str(m['changed_percent'])+' percent'
+
+                outcome=(
+                    'Visible detail geometry change detected'
+                    if m['visible_change']
+                    else 'Visible change not verified; review only'
+                )
+
+                feedback(
+                    outcome+': '+percent+' of common foreground pixels changed.\n'+
+                    str(g['vertices'])+' vertices | '+
+                    str(g['faces'])+' faces | Neck bone: '+g['bone']+
+                    '\nOriginal body, rig and four motion clips preserved.\n'+
+                    'Copy: '+result['path']+
+                    '\nReceipt: '+result['receipt'],
+
+                    'I created editable gold and turquoise neck jewelry. '+
+                    percent+' of common character pixels changed. '+
+                    (
+                        'Please review the close-up comparison.'
+                        if m['visible_change']
+                        else 'I could not verify a visible change. Review the copy before continuing.'
+                    )
+                )
+
+                if production.digest_file(
+                    result['comparison'],active,8*1024*1024
+                )!=result['comparison_sha256']:
+
+                    show('Comparison file changed; preview stopped.')
+                    return
+
+                from PIL import Image,ImageTk
+
+                preview=tk.Toplevel(root)
+                preview.title('Athena - '+outcome)
+
+                with Image.open(result['comparison']) as im:
+
+                    im.thumbnail((
+                        min(1176,root.winfo_screenwidth()-80),
+                        min(650,root.winfo_screenheight()-160)
+                    ))
+
+                    preview.photo=ImageTk.PhotoImage(im)
+
+                tk.Label(preview,image=preview.photo).pack()
+
+                def open_copy():
+
+                    if not valid() or busy:
+                        return
+
+                    work(
+                        lambda:details.open_verified(
+                            exe,result,active,authorize
+                        ),
+
+                        lambda _:show(
+                            'Athena: Blender launch requested. '
+                            'Inspect jewelry fit during animation.'
+                        ),
+
+                        'execute'
+                    )
+
+                tk.Button(
+                    preview,
+                    text='Open review copy in Blender',
+                    command=open_copy
+                ).pack(pady=6)
+
+            feedback(
+                'Fitting and rendering reference-inspired neck jewelry. This may take several minutes.',
+                'I am fitting two bands and turquoise stones to your existing character and rendering a close-up comparison.'
+            )
+
+            work(execute,completed,'execute',daemon=False)
+
+        feedback(
+            'Inspecting the existing neck bone and body surface.',
+            'I am checking the existing neck rig and surface for a safe jewelry fit.'
+        )
+
+        work(prepare,prepared)
+
+    work(
+        lambda:(lambda owner:(
+            owner,character_store(API,owner,device).load()
+        ))(auth()),
+        loaded
+    )
+
+
+
 def existing_appearance_task():
     import desktopExistingAppearance as appearance_edit
     from desktopExistingRig import diagnostic
@@ -8821,6 +9064,17 @@ def send(event=None):
         else:
             show('Use reference construction without an evidence attachment.')
         return
+
+    if key in ('construct existing character details','construct your reference neck jewelry in blender'):
+        entry.delete(0,'end')
+
+        if image is None and not busy:
+            existing_details_task()
+        else:
+            show('Use the verified detail workflow without an evidence attachment.')
+
+        return
+
 
     if key in ('refine existing character appearance','refine your existing character appearance in blender'):
         entry.delete(0,'end')
