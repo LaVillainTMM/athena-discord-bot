@@ -298,6 +298,12 @@ async function main(){
       completedRegions:job.checkpoint?.regions?.length||0
     },
 
+    readiness:{
+      reviewerAllowlistConfigured:Boolean(process.env.ATHENA_KNOWLEDGE_ADMIN_UIDS?.trim()),
+      researchModelConfigured:Boolean(process.env.ATHENA_RESEARCH_MODEL?.trim()),
+      geminiKeyConfigured:Boolean(process.env.GOOGLE_GENAI_API_KEY),
+      localSttConfigured:Boolean(process.env.ATHENA_STT_PYTHON&&process.env.ATHENA_STT_MODEL_DIR)
+    },
     flags:Object.fromEntries([
       "ATHENA_UNIFIED_KNOWLEDGE",
       "ATHENA_LEGACY_REVIEW",

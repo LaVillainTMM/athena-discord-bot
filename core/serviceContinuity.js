@@ -101,6 +101,30 @@ export function circuit(name,{
 
 const cloudStt=circuit('cloud_stt');
 
+export function speechAdmission({mode,cloudConfigured,cloudAvailable,localConfigured,localStatus}){
+  const cloudReady=mode!=="local-only"&&Boolean(cloudConfigured&&cloudAvailable);
+  const localReady=Boolean(localConfigured)&&!["restart_wait","closed"].includes(localStatus);
+  return {ready:cloudReady||localReady,cloudReady,localReady};
+}
+export function voiceTranscriptionAdmission(){
+  return speechAdmission({
+    mode:process.env.ATHENA_STT_MODE||"cloud-first",
+    cloudConfigured:Boolean(process.env.OPENAI_API_KEY),
+    cloudAvailable:cloudStt.available(),
+    localConfigured:speechConfigured(),
+    localStatus:speechWorker?.status()||"not_started"
+  });
+}
+let admissionLogAt=0;
+export function voiceCaptureAllowed(){
+  const status=voiceTranscriptionAdmission();
+  if(!status.ready&&Date.now()-admissionLogAt>=60000){
+    admissionLogAt=Date.now();
+    console.warn("[SpeechAdmission] no eligible transcription engine; capture skipped");
+  }
+  return status.ready;
+}
+
 const cloudTts=circuit(
   'cloud_tts',{max:1}
 );
@@ -244,6 +268,8 @@ export function continuityStatus(){
     (process.env.ATHENA_STT_MODEL_DIR&&
      process.env.ATHENA_STT_PYTHON
        ?(speechWorker?.status()||'not_started'):'not configured')+
+
+    '. Transcription admission is '+(voiceTranscriptionAdmission().ready?'eligible':'paused')+
 
     '. Local voice synthesis is '+
     (localTtsEnabled()?'enabled':'disabled')+

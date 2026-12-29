@@ -14,6 +14,6 @@ RUN npm install --omit=dev
 
 COPY . .
 
-ENV ATHENA_STT_PYTHON=/opt/athena-stt/bin/python ATHENA_STT_MODEL_DIR=/opt/athena-stt-model ATHENA_STT_MODE=local-only ATHENA_LOCAL_TTS=true ATHENA_LOCAL_TTS_FIRST=true ATHENA_FFMPEG=/usr/bin/ffmpeg HF_HUB_OFFLINE=1
+ENV ATHENA_STT_PYTHON=/opt/athena-stt/bin/python ATHENA_STT_MODEL_DIR=/opt/athena-stt-model ATHENA_STT_MODE=local-only ATHENA_LOCAL_TTS=true ATHENA_LOCAL_TTS_FIRST=false ATHENA_FFMPEG=/usr/bin/ffmpeg HF_HUB_OFFLINE=1
 
 CMD ["npm","run","start"]

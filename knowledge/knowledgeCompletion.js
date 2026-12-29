@@ -155,28 +155,24 @@ export function createCompletion({db,stamp,documentId,runJob}) {
       "knowledge_completion_v1",
       300000,
       async checkpoint=>{
-        let q=migrations.orderBy(documentId()).limit(25);
-
-        if (valid(checkpoint?.after)) {
-          q=q.startAfter(checkpoint.after);
+        const size=Math.min(100,Math.max(10,Number.parseInt(process.env.ATHENA_KNOWLEDGE_COMPLETION_BATCH||"50",10)||50));
+        const counts={},seen=new Set();
+        async function scan(q,after,limit){
+          q=q.orderBy(documentId()).limit(limit);
+          if(valid(after))q=q.startAfter(after);
+          const page=await q.get();
+          for(const doc of page.docs){
+            if(seen.has(doc.id))continue;
+            seen.add(doc.id);
+            const result=await prepare(doc.ref);
+            counts[result]=(counts[result]||0)+1;
+          }
+          return page.size===limit?page.docs.at(-1).id:null;
         }
-
-        const page=await q.get();
-        const counts={};
-
-        for(const doc of page.docs) {
-          const result=await prepare(doc.ref);
-          counts[result]=(counts[result]||0)+1;
-        }
-
+        const priorityAfter=await scan(migrations.where("status","==","evidence_preparation_required"),checkpoint?.priorityAfter,10);
+        const after=await scan(migrations,checkpoint?.after,size);
         console.log("[KnowledgeCompletion]",JSON.stringify(counts));
-
-        return {
-          counts,
-          checkpoint:page.size===25
-            ? {after:page.docs.at(-1).id}
-            : null
-        };
+        return {counts,checkpoint:after||priorityAfter?{after,priorityAfter}:null};
       },
       300000,
       300000

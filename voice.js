@@ -16,7 +16,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import { execFile } from "child_process";
 import { PassThrough } from "stream";
-import { transcribeAudio, synthesizeSpeech, localTtsEnabled, boundedQueue, audioClipper } from "./core/serviceContinuity.js";
+import { transcribeAudio, synthesizeSpeech, localTtsEnabled, boundedQueue, audioClipper, voiceCaptureAllowed } from "./core/serviceContinuity.js";
 import ffmpegPath from "ffmpeg-static";
 import { admin, firestore } from "./firebase.js";
 import {
@@ -1042,7 +1042,7 @@ async function processVoiceSample(
   isCurrent,
   acceptTurn
 ) {
-  if(!opusChunks.length||!isCurrent())return;
+  if(!opusChunks.length||!isCurrent()||!voiceCaptureAllowed())return;
 
   const dir=await mkdtemp(join(tmpdir(),'athena-stt-'));
 
@@ -1235,6 +1235,7 @@ for (const member of humanParticipants) {
   }
 
   receiver.speaking.on("start", async (userId) => {
+  if(!voiceCaptureAllowed())return;
   const key = `${guild.id}_${userId}`;
 
   console.log(
@@ -1308,6 +1309,10 @@ const acceptTurn = () => {
     isCurrent() &&
     state.turn === acceptedTurn;
 };
+  if(!voiceCaptureAllowed()){
+    activeRecordings.delete(key);
+    return;
+  }
   console.log(`[VoiceListen] Recording ${user.username}...`);
 
   const opusStream = receiver.subscribe(userId, {
@@ -1329,6 +1334,8 @@ const acceptTurn = () => {
           !isCurrent()||
           !guild.channels.cache.get(channelId)?.members.has(userId)
         )return;
+
+        if(!voiceCaptureAllowed())return;
 
         if(opusChunks.length<20){
 

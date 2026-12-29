@@ -5,6 +5,8 @@ import { createApprovedClaimExtraction } from "./approvedClaimExtractionPolicy.j
 import { EXTRACTION_LIMITS, CLAIM_EXTRACTION_INSTRUCTIONS,
   buildExtractionPrompt, parseExtractionResponse } from "./claimExtractionPolicy.js";
 
+import {circuit} from "../core/serviceContinuity.js";
+const researchGate=circuit("gemini_claim_extraction",{max:1});
 async function generate(snapshot) {
   const apiKey = process.env.GOOGLE_GENAI_API_KEY;
   const modelName = process.env.ATHENA_RESEARCH_MODEL?.trim();
@@ -18,13 +20,13 @@ async function generate(snapshot) {
       responseMimeType: "application/json"
     }
   });
-  const result = await model.generateContent(buildExtractionPrompt(snapshot), {
+  const result = await researchGate.run(()=>model.generateContent(buildExtractionPrompt(snapshot), {
     timeout: EXTRACTION_LIMITS.timeoutMs
-  });
+  }));
   return parseExtractionResponse(result.response.text());
 }
 
-export const extractAuthorizedSnapshot = createApprovedClaimExtraction({
+const extract = createApprovedClaimExtraction({
   firestore,
   authorize: requireKnowledgeReviewer,
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -33,3 +35,9 @@ export const extractAuthorizedSnapshot = createApprovedClaimExtraction({
     "ATHENA_EVIDENCE_INSPECTION", "ATHENA_CLAIM_EXTRACTION"]
     .every(k => process.env[k] === "true")
 });
+
+export async function extractAuthorizedSnapshot(id, token){
+  if(!process.env.GOOGLE_GENAI_API_KEY||!process.env.ATHENA_RESEARCH_MODEL?.trim()||!researchGate.available())
+    throw Error("Research model not configured or cooling down; no extraction claimed");
+  return extract(id,token);
+}

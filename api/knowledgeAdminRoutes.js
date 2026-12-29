@@ -35,7 +35,10 @@ import {
   authorizeKnowledgeSharing
 } from "../knowledge/knowledgeDistribution.js";
 
-import {firestore} from "../firebase.js";
+import {admin,firestore} from "../firebase.js";
+import {fileURLToPath} from "node:url";
+import {createWorkbench, approveBatch, validId} from "../knowledge/knowledgeWorkbench.js";
+import {validateSourceSnapshot} from "../knowledge/evidenceInspectionPolicy.js";
 import { completion } from "../knowledge/knowledgeCompletionWorker.js";
 
 export function registerKnowledgeAdminRoutes(app) {
@@ -62,6 +65,43 @@ export function registerKnowledgeAdminRoutes(app) {
 
   app.get("/api/admin/knowledge/completion",gapRead((req,uid)=>
     validCursor(req.query.after)?completion.queue(req.query.after,uid):null));
+
+  const workbench=createWorkbench(firestore,()=>admin.firestore.FieldPath.documentId());
+  for(const [path,file] of [["workbench","knowledgeWorkbench.html"],["workbench.js","knowledgeWorkbenchClient.js"]]){
+    app.get("/api/admin/knowledge/"+path,(req,res)=>{
+      if(process.env.ATHENA_KNOWLEDGE_APPROVAL!=="true")return res.sendStatus(404);
+      res.set({
+        "Cache-Control":"no-store",
+        "Referrer-Policy":"no-referrer",
+        "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' https://identitytoolkit.googleapis.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        "X-Content-Type-Options":"nosniff"
+      });
+      return res.sendFile(fileURLToPath(new URL(file,import.meta.url)));
+    });
+  }
+  app.get("/api/admin/knowledge/workbench/queue",gapRead((req,uid)=>
+    workbench(req.query.lane,req.query.after,uid)));
+  app.get("/api/admin/knowledge/workbench/snapshot/:id",gapRead(async(req,uid)=>{
+    if(!validId(req.params.id))return null;
+    const s=(await firestore.collection("athena_source_snapshots").doc(req.params.id).get()).data();
+    if(!s||s.snapshotId!==req.params.id||s.submittedBy!==uid||!validateSourceSnapshot(s))return null;
+    return {id:s.snapshotId,content:s.content,contentHash:s.contentHash,contentURL:s.contentURL,
+      rightsBasis:s.rightsBasis,contentType:s.contentType,extractionStatus:s.extractionStatus||null};
+  }));
+  app.post("/api/admin/knowledge/workbench/approve",async(req,res)=>{
+    res.set("Cache-Control","no-store");
+    if(process.env.ATHENA_KNOWLEDGE_APPROVAL!=="true"||
+       process.env.ATHENA_KNOWLEDGE_ACQUISITION!=="true")return res.sendStatus(404);
+    const token=(req.get("authorization")||"").match(/^Bearer (\S+)$/i)?.[1];
+    if(!token)return res.sendStatus(401);
+    try{
+      await requireKnowledgeReviewer(token,"approve_research_proposal");
+      const discover=req.body?.discoverNow===true;
+      if(discover&&process.env.ATHENA_SOURCE_DISCOVERY!=="true")return res.sendStatus(404);
+      return res.json(await approveBatch(req.body?.items,token,approveResearchProposal,
+        discover?discoverAuthorizedTask:null));
+    }catch{return res.status(409).json({error:"Batch denied or unconfirmed; inspect the queue"});}
+  });
 
   const candidateHandler = operation => async (req, res) => {
 

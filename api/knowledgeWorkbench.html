@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Athena Knowledge Workbench</title>
+<style>
+body{background:#101925;color:#e4edf8;font:16px system-ui;max-width:1050px;margin:32px auto;padding:0 16px}section{background:#1a293b;border:1px solid #34465b;border-radius:12px;padding:20px;margin:16px 0}h1{color:#87d7ed}h2{font-size:20px}button,input,select,textarea{font:inherit;padding:9px;margin:5px;border:1px solid #52667d;border-radius:5px;background:#101925;color:inherit}button{background:#26546e;cursor:pointer}button:disabled{opacity:.5}textarea{width:95%;min-height:100px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:#101925;padding:12px;max-height:460px;overflow:auto}label{display:block}article{border-top:1px solid #34465b;padding:10px}small{color:#b4cadb}
+</style>
+<h1>Athena · Knowledge Workbench</h1>
+<section><h2>Reviewer authentication</h2>
+<label>Firebase Web API key <input id="key" autocomplete="off"></label>
+<label>Verified reviewer email <input id="email" type="email" autocomplete="username"></label>
+<label>Password <input id="password" type="password" autocomplete="current-password"></label>
+<button id="login">Sign in to Firebase</button>
+<label>Or existing Firebase ID token <input id="token" type="password" autocomplete="off"></label>
+<button id="useToken">Use token</button><button id="logout">Sign out</button>
+<small>Credentials go directly to Firebase, and the ID token is kept in this tab's memory. A verified, allowlisted knowledge administrator is required.</small><p id="status" role="status">Not signed in.</p></section>
+<section><h2>Review queues</h2>
+<select id="lane"><option>proposals</option><option>tasks</option><option>snapshots</option><option>candidates</option><option>claims</option><option>legacy</option></select>
+<button id="load">Load first page</button><button id="next" disabled>Next page</button>
+<div id="records"></div>
+<label>Explicitly approve selected public research topics and external searches <input type="checkbox" id="confirmBatch"></label>
+<textarea id="notes" placeholder="Review notes: at least 20 characters"></textarea>
+<label><input id="discoverNow" type="checkbox"> Also start public source discovery now (max 2 topics)</label>
+<button id="batch">Approve selected proposals (max 5)</button>
+<small>Approval does not verify claims. Discovery and inspection are separate steps.</small></section>
+<section><h2>Review and advance</h2>
+<p>Choose an operation, inspect its result, and then submit the corresponding review. Approval values start false.</p>
+<select id="operation"></select>
+<label>Record ID <input id="id" size="36"></label>
+<label>Review / submission data <textarea id="payload"></textarea></label>
+<button id="run">Run selected operation</button>
+<pre id="result" aria-live="polite"></pre></section>
+<script src="/api/admin/knowledge/workbench.js" defer></script>
+</html>
