@@ -29,6 +29,7 @@ import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasure
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
 import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "../knowledge/publicEvidenceIntegration.js";
 import {cloudChatReady,geminiCall,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
+import {chatModels,recoverConversation} from "../core/conversationRecovery.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
 import {
@@ -912,7 +913,8 @@ function registerClientRoutes(app) {
 
         // Reuse existing private Discord conversation memory.
 
-        const memory = await loadActiveMemory(identity, owner, { kind: "private_dm" }, text);
+        const memory = await loadActiveMemory(identity, owner, { kind: "private_dm" }, text)
+          .catch(()=>({history:[],recalled:[]}));
         const history = memory.history;
 
         // Reuse Athena's existing knowledge retrieval.
@@ -921,14 +923,13 @@ function registerClientRoutes(app) {
           await retrieveCognitiveKnowledge(
             text,
             { mode: "full" }
-          );
+          ).catch(()=>({status:"unavailable",recordCount:0}));
 
-        const model = cloudChatReady() ? new GoogleGenerativeAI(
+        const model = name => new GoogleGenerativeAI(
           process.env.GOOGLE_GENAI_API_KEY
         ).getGenerativeModel({
 
-          model: process.env.GEMINI_MODEL ||
-            "gemini-3.1-pro-preview",
+          model: name,
 
           systemInstruction:
             "You are Athena, the same assistant on a private client. " +
@@ -938,7 +939,7 @@ function registerClientRoutes(app) {
             "Do not emit executable actions; only the separate allowlisted dispatcher can do that.\n" +
             EVENT_REASONING_INSTRUCTIONS
 
-        }, { timeout: 25000 }) : null;
+        }, { timeout: 12000 });
 
         const publicEvidence=await lookupPublicEvidence(firestore,!image?ordinaryEvidenceTopic(text):null);
         const parts = [{
@@ -946,7 +947,7 @@ function registerClientRoutes(app) {
           text:
             publicEvidenceBlock(publicEvidence)+
             buildCognitiveKnowledgeBlock(knowledge) +
-            (cloudChatReady()?await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY)): "") +
+            (cloudChatReady()?await buildLiveInvestigationBlock(text, knowledge, new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY), geminiCall): "") +
             "\n" +
             JSON.stringify({
               history,
@@ -968,46 +969,44 @@ function registerClientRoutes(app) {
           });
         }
 
-        let reply='';
+        const recovered=await recoverConversation({
+          models:chatModels(),
+          ready:cloudChatReady,
+          cloud:async name=>(
+            await geminiCall(
+              ()=>model(name).generateContent(parts)
+            )
+          ).response.text()
+        });
 
-        try{
+        let reply=recovered.reply,replySource=recovered.source;
 
-          if (model) {
-            const result=await geminiCall(
-              ()=>model.generateContent(parts)
+        if(!reply){
+          if(image)return res.sendStatus(503);
+
+          if(publicEvidence.rows.length){
+            reply=formatPublicEvidence(publicEvidence);
+            replySource="source_attributed";
+          }else{
+            reply=await localAnswer(
+              text,
+              buildCognitiveKnowledgeBlock(knowledge)+
+              JSON.stringify({
+                history:history.slice(-8),
+                recalled:memory.recalled
+              })
             );
-            reply=result.response.text().trim();
+
+            if(reply)replySource="local";
           }
-
-        }catch(error){
-
-          if(image)throw error;
         }
 
         if(!reply){
-
-          if(image)return res.sendStatus(503);
-
-          if(publicEvidence.rows.length) {
-            reply=formatPublicEvidence(publicEvidence);
-          } else {
-            reply=await localAnswer(
-
-            text,
-
-            buildCognitiveKnowledgeBlock(knowledge)+
-
-            JSON.stringify({
-              history:history.slice(-8),
-              recalled:memory.recalled
-            })
-            );
-          }
-
-          if(!reply)
-            return res.json({
-              reply:continuityUnavailable
-            });
+          return res.json({
+            reply:continuityUnavailable,
+            replyStatus:"unavailable",
+            historySaved:null
+          });
         }
 
         // Preserve private text conversations.
@@ -1036,7 +1035,7 @@ function registerClientRoutes(app) {
           }
         }
 
-        res.json({ reply, historySaved });
+        res.json({ reply, historySaved, replyStatus:replySource });
 
       } catch {
 

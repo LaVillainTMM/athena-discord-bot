@@ -36,6 +36,7 @@ import {
 } from "../knowledge/knowledgeDistribution.js";
 
 import {firestore} from "../firebase.js";
+import { completion } from "../knowledge/knowledgeCompletionWorker.js";
 
 export function registerKnowledgeAdminRoutes(app) {
   const gapRead = operation => async (req,res) => {
@@ -58,6 +59,9 @@ export function registerKnowledgeAdminRoutes(app) {
     validCursor(req.params.gapId) && validCursor(req.query.after)
       ? getGapReview(req.params.gapId,req.query.after,uid) : null));
 
+
+  app.get("/api/admin/knowledge/completion",gapRead((req,uid)=>
+    validCursor(req.query.after)?completion.queue(req.query.after,uid):null));
 
   const candidateHandler = operation => async (req, res) => {
 
@@ -311,11 +315,25 @@ export function registerKnowledgeAdminRoutes(app) {
     }
 
     try {
-      return res.json(await approveResearchProposal(
-        req.params.proposalId,
-        req.body,
-        match[1]
-      ));
+      const approved=await approveResearchProposal(
+        req.params.proposalId,req.body,match[1]
+      );
+
+      if(req.body?.discoverNow===true){
+        try {
+          const discovery=await discoverAuthorizedTask(
+            approved.taskId,match[1]
+          );
+          return res.json({...approved,discovery});
+        } catch {
+          return res.json({
+            ...approved,
+            discoveryStatus:"not_confirmed_check_task_before_retry"
+          });
+        }
+      }
+
+      return res.json(approved);
     } catch {
       return res.status(403).json({
         error: "Approval denied or unconfirmed; inspect before retrying"

@@ -51,7 +51,12 @@ export function startReviewedAssessmentWorker(){
   if(
     process.env.ATHENA_KNOWLEDGE_ASSESSMENT!=="true" ||
     !assessmentEnabled()
-  )return;
+  ){
+    console.log("[KnowledgeAssessment] Disabled or required flags missing");
+    return;
+  }
+
+  console.log("[KnowledgeAssessment] Enabled");
 
   const tick=()=>void workerLifecycle
     .run(runReviewedAssessment)

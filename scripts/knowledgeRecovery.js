@@ -73,6 +73,23 @@ async function main(){
     return;
   }
 
+  if(mode==="prepare"&&apply){
+    const {completion,repairAuthorizedIndex}=await import(
+      "../knowledge/knowledgeCompletionWorker.js"
+    );
+
+    if(process.env.ATHENA_KNOWLEDGE_COMPLETION!=="true"){
+      throw Error("Completion disabled");
+    }
+
+    console.log(JSON.stringify({
+      preparation:await completion.cycle(),
+      index:await repairAuthorizedIndex()
+    },null,2));
+
+    return;
+  }
+
   if(mode==="assess"&&apply){
 
     const {
@@ -241,6 +258,9 @@ async function main(){
       "restricted"
     ]),
 
+    preparedMigrations:await count(
+      migrations.where("preparationStatus","==","proposal_prepared")
+    ),
     proposalsTotal:await count(proposals),
 
     proposals:await byStatus(proposals,[
@@ -291,7 +311,9 @@ async function main(){
       "ATHENA_KNOWLEDGE_PROMOTION",
       "ATHENA_LEGACY_ADMIN_API",
       "ATHENA_LEGACY_CLASSIFICATION",
-      "ATHENA_KNOWLEDGE_ASSESSMENT"
+      "ATHENA_KNOWLEDGE_ASSESSMENT",
+      "ATHENA_KNOWLEDGE_COMPLETION",
+      "ATHENA_SOURCE_DISCOVERY"
     ].map(k=>[k,process.env[k]==="true"])),
 
     notice:"Shared flags are not proof of authorization; counts are not a transaction-wide snapshot."

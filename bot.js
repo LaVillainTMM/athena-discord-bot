@@ -69,6 +69,7 @@ import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
+import {chatModels,recoverConversation} from "./core/conversationRecovery.js";
 import { admin, firestore } from "./firebase.js";
 import {deviceCommand,handleDeviceDM} from "./api/deviceCommands.js";
 import {
@@ -526,11 +527,7 @@ Keep responses concise for Discord (under 1800 characters when possible).`;
 
 const activeTaskPlans = new Set();
 
-const MODEL_CANDIDATES = [
-  process.env.GEMINI_MODEL || "gemini-3.1-pro-preview"
-];
-
-let activeModel = null;
+const MODEL_CANDIDATES = chatModels();
 let activeModelName = null;
 
 /* Models that support Google Search grounding (real-time web search) */
@@ -543,53 +540,17 @@ const SEARCH_GROUNDING_MODELS = new Set([
   "gemini-1.5-pro",
 ]);
 
-async function getWorkingModel() {
+function conversationModel(name){
+  const config={
+    model:name,
+    systemInstruction:ATHENA_SYSTEM_PROMPT
+  };
 
-  if(!process.env.GOOGLE_GENAI_API_KEY)
-
-    throw Object.assign(
-      Error('Gemini key missing'),
-      {status:401}
-    );
-
-  if (activeModel) return activeModel;
-  for (const name of MODEL_CANDIDATES) {
-    try {
-      console.log(`[Gemini] Trying model: ${name}...`);
-
-      /* Enable Google Search grounding for supported models */
-      const config = { model: name, systemInstruction: ATHENA_SYSTEM_PROMPT };
-      if (SEARCH_GROUNDING_MODELS.has(name)) {
-        config.tools = [{ googleSearch: {} }];
-        console.log(`[Gemini] Google Search grounding enabled for ${name}`);
-      }
-
-      const candidate = genAI.getGenerativeModel(config);
-      const test = await candidate.generateContent("Say hello in one word.");
-      test.response.text();
-      activeModel = candidate;
-      activeModelName = name;
-      console.log(`[Gemini] Using model: ${name}`);
-      return activeModel;
-    } catch (err) {
-
-      if(['billing','rate_limit','authorization'].includes(failureCode(err)))
-        throw err;
-
-      const safeError = String(
-  err.message || "Unknown error"
-).split(
-  process.env.GOOGLE_GENAI_API_KEY || "[NO_KEY]"
-).join("[REDACTED]");
-
-console.error(
-  `[Gemini] Model ${name} unavailable:`,
-  err.status || "Unknown status",
-  safeError
-);
-    }
+  if(SEARCH_GROUNDING_MODELS.has(name)){
+    config.tools=[{googleSearch:{}}];
   }
-  throw new Error("No Gemini model available. Check your GOOGLE_GENAI_API_KEY.");
+
+  return genAI.getGenerativeModel(config,{timeout:12000});
 }
 
 /* ---------------- LIVE CONTEXT BLOCK ---------------- */
@@ -1029,7 +990,7 @@ async function getAthenaResponse(
   guild,
   options = {}
 ) {
-  console.log(`[Athena] Processing message from ${athenaUserId}: "${content.substring(0, 50)}..."`);
+  console.log("[Athena] Processing conversation request; characters",content.length);
 
   if(continuityQuestion(options.recallQuery||content))
     return continuityStatus();
@@ -1217,7 +1178,7 @@ if (options.voice) {
   const knowledgeBlock =
     publicEvidenceBlock(publicEvidence) +
     buildCognitiveKnowledgeBlock(knowledgeResult) +
-    (!cloudChatReady()||options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI));
+    (!cloudChatReady()||options.isCurrent && !options.isCurrent() ? "" : await buildLiveInvestigationBlock(content, knowledgeResult, genAI, geminiCall));
 
   /* ── Live weather lookup ──────────────────────────────────────────────────
      If the user asked about weather, fetch real-time data and inject it as a
@@ -1370,52 +1331,35 @@ const fullMessage =
     return answer + "\n\nSearch references (not independently verified):\n" + links.map(url => `<${url}>`).join("\n");
   };
 
-  let reply = "";
+  const recovered=await recoverConversation({
+    models:MODEL_CANDIDATES,
+    ready:cloudChatReady,
+    current:options.isCurrent||(()=>true),
 
-  try {
-    reply = await geminiCall(async()=>requestReply(await getWorkingModel()));
-
-    if (!reply) {
-      console.warn(
-        "[Gemini] Empty response; retrying with conversation history and no search tools."
+    cloud:async name=>{
+      const answer=await geminiCall(
+        ()=>requestReply(conversationModel(name))
       );
 
-      const ungroundedModel = genAI.getGenerativeModel({
-        model: activeModelName,
-        systemInstruction: ATHENA_SYSTEM_PROMPT
-      });
+      if(answer) activeModelName=name;
 
-      reply = await geminiCall(()=>requestReply(ungroundedModel));
+      return answer;
     }
+  });
 
-  } catch (error) {
-
-    console.warn(
-      "[Gemini] Request failed; refreshing model:",
-      error.status || "Unknown status"
-    );
-
-    activeModel = null;
-
-    if (options.isCurrent && !options.isCurrent()) return "";
-
-    try {
-      reply = await geminiCall(async()=>requestReply(await getWorkingModel()));
-
-    } catch (retryError) {
-
-      console.error(
-        "[Gemini] Retry failed:",
-        retryError.status || "Unknown status"
-      );
-    }
-  }
+  let reply=recovered.reply,replySource=recovered.source;
 
   if (options.isCurrent && !options.isCurrent()) return "";
 
   if (!reply) {
-    if(publicEvidence.rows.length)return formatPublicEvidence(publicEvidence,{voice:Boolean(options.voice)});
-    reply=await localAnswer(
+    if(publicEvidence.rows.length){
+      reply=formatPublicEvidence(
+        publicEvidence,
+        {voice:Boolean(options.voice)}
+      );
+      replySource="source_attributed";
+    } else {
+      reply=await localAnswer(
 
       options.recallQuery||content,
 
@@ -1430,10 +1374,19 @@ const fullMessage =
       }
     );
 
-    if(options.isCurrent&&!options.isCurrent())
-      return "";
+      if(reply) replySource="local";
+    }
 
-    if(!reply)return continuityUnavailable;
+    if(options.isCurrent&&!options.isCurrent()) return "";
+
+    if(!reply){
+      console.warn(
+        "[ConversationRecovery] No usable answer",
+        replySource
+      );
+
+      return continuityUnavailable;
+    }
   }
 
   /* Only persist a real response — empty/whitespace replies would poison
@@ -1443,14 +1396,19 @@ const fullMessage =
   reply.trim() &&
   (!options.isCurrent || options.isCurrent())
 ) {
-  await saveMessage(
-    athenaUserId,
-    discordUserId,
-    content,
-    reply,
-    memoryScope
-  );
+  try {
+    await saveMessage(
+      athenaUserId,discordUserId,content,reply,memoryScope
+    );
+  } catch {
+    console.warn(
+      "[ConversationRecovery] Reply retained in channel; history write failed"
+    );
+  }
 }
+
+  console.log("[ConversationRecovery] Reply source",replySource);
+
   return reply;
 }
 
@@ -3932,6 +3890,12 @@ client.once(Events.ClientReady, async () => {
     console.warn("[KnowledgeAssessment] Startup unavailable");
   }
 
+  try {
+    const {startKnowledgeCompletion}=await import("./knowledge/knowledgeCompletionWorker.js");
+    startKnowledgeCompletion();
+  } catch {
+    console.warn("[KnowledgeCompletion] Startup unavailable");
+  }
   startWorkerStatusSync();
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);

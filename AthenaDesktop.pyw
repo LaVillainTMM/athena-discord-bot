@@ -1434,6 +1434,72 @@ def discover_application(name):
 
 # NATIVE APPLICATION LAUNCHING
 
+def verified_launch_task(name):
+    from desktopVerifiedLaunch import execute,visible_executables
+
+    generation,session,device=epoch,oauth_token,device_token
+
+    def active():
+        return device_ready() and (
+            generation,session,device
+        )==(epoch,oauth_token,device_token)
+
+    def resolved(result):
+        if not active():
+            return
+
+        kind,value,label=result
+
+        if kind=="error":
+            show("Athena: "+label)
+            return
+
+        if not resource_dialog(
+            messagebox.askyesno,
+            "Confirm exact application",
+            "Open "+label+"?\\nTarget: "+str(value)+
+            "\\nNo download, elevation or additional changes."
+        ):
+            show("Athena: Launch declined.")
+            return
+
+        if not active():
+            return
+
+        def run():
+            verify_owner(API,request,device,session)
+
+            return execute(
+                result,
+                active,
+                launch_discovered,
+                visible_executables
+            )
+
+        def done(receipt):
+            if not active():
+                return
+
+            status=receipt["status"]
+
+            detail={
+                "already_running":
+                    "A visible window for the exact executable already exists.",
+                "window_verified":
+                    "I verified a visible window for the exact executable.",
+                "requested_unverified":
+                    "Launch requested. Windows has not confirmed application readiness."
+            }[status]
+
+            show("Athena: "+label+" | "+detail)
+
+        show("Athena: Preparing the approved application launch.")
+
+        work(run,done,"execute")
+
+    work(lambda:discover_application(name),resolved)
+
+
 def start_application(result):
 
     if not device_ready():
@@ -3161,7 +3227,7 @@ def local_workflow(kind):
     work(run, done)
 
 
-def window_task(kind):
+def window_task(kind,name_hint=None):
 
     generation, session, device = (
         epoch, oauth_token, device_token
@@ -3193,7 +3259,7 @@ def window_task(kind):
     name = (
         'CalculatorApp.exe'
         if kind == 'calculator'
-        else resource_dialog(
+        else name_hint or resource_dialog(
             simpledialog.askstring,
             'Select foreground application',
             'Enter the executable name (for example blender.exe). '
@@ -10309,6 +10375,32 @@ def send(event=None):
         entry.delete(0,'end')
         device_command(text)
         return
+    from desktopVerifiedLaunch import command as verified_launch_command,inspection
+
+    inspect_name=inspection(text)
+
+    if not image and inspect_name is not None:
+        entry.delete(0,"end")
+
+        owner_action(
+            "Inspect controls of "+inspect_name,
+            lambda:window_task("inspect",inspect_name)
+        )
+
+        return
+
+    launch_name=verified_launch_command(text)
+
+    if not image and launch_name is not None:
+        entry.delete(0,"end")
+
+        owner_action(
+            "Resolve installed application: "+launch_name,
+            lambda:verified_launch_task(launch_name)
+        )
+
+        return
+
     if not image and route_desktop_intent(text):
         entry.delete(0,'end')
         return
@@ -10435,6 +10527,12 @@ def send(event=None):
             show("Private synthesis:\n" + result["reply"])
         else:
             show("Athena: " + result["reply"])
+            if result.get('replyStatus') in ('local','source_attributed','unavailable'):
+                show(
+                    'Conversation route: '+result['replyStatus'],
+                    speak=False
+                )
+
             if result.get('historySaved') is False:
                 show('Conversation reply received; private history storage was not confirmed.')
             visual_state("reply", result["reply"])
