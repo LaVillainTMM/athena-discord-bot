@@ -27,6 +27,16 @@ import {
 
 import { listGapReviews, getGapReview } from "../knowledge/gapReviewDirectory.js";
 
+import {
+  promoteKnowledge
+} from "../knowledge/knowledgeRevision.js";
+
+import {
+  authorizeKnowledgeSharing
+} from "../knowledge/knowledgeDistribution.js";
+
+import {firestore} from "../firebase.js";
+
 export function registerKnowledgeAdminRoutes(app) {
   const gapRead = operation => async (req,res) => {
     res.set("Cache-Control","no-store");
@@ -82,6 +92,57 @@ export function registerKnowledgeAdminRoutes(app) {
       });
     }
   };
+
+  const claimPath="/api/admin/knowledge/claims/:knowledgeId";
+
+  app.get(claimPath,candidateHandler(async(req,token)=>{
+
+    await requireKnowledgeReviewer(
+      token,"promote_knowledge"
+    );
+
+    const id=req.params.knowledgeId;
+
+    if(!validCursor(id))
+      throw Error("Invalid claim identity");
+
+    const snapshot=await firestore
+      .collection("athena_claims").doc(id).get();
+
+    const claim=snapshot.data();
+
+    if(
+      !claim ||
+      claim.knowledgeId!==id ||
+      claim.knowledgeScope!=="general"
+    )throw Error("Claim not available for general review");
+
+    const evidence=await firestore
+      .collection("athena_evidence")
+      .where("knowledgeId","==",id)
+      .limit(21).get();
+
+    if(evidence.size>20)
+      throw Error("Evidence review limit exceeded");
+
+    return {
+      knowledgeId:id,
+      claim:claim.claim,
+      classification:claim.classification,
+      verificationStatus:claim.verificationStatus,
+      revision:claim.revision??null,
+      evidenceRevision:claim.evidenceRevision??null,
+      assessedEvidenceRevision:claim.assessedEvidenceRevision??null,
+      sharedRetrievalAllowed:claim.sharedRetrievalAllowed===true,
+      evidenceIds:evidence.docs.map(d=>d.id)
+    };
+  }));
+
+  app.post(claimPath+"/promote",candidateHandler((req,token)=>
+    promoteKnowledge(req.params.knowledgeId,req.body,token)));
+
+  app.post(claimPath+"/share",candidateHandler((req,token)=>
+    authorizeKnowledgeSharing(req.params.knowledgeId,req.body,token)));
 
   const evidencePath = "/api/admin/knowledge/evidence/:evidenceId";
 

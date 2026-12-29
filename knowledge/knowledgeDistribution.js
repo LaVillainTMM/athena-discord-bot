@@ -44,6 +44,10 @@ import {
   invalidateKnowledgeCache
 } from "./knowledgeSync.js";
 
+import {
+  buildKnowledgeSearchTerms
+} from "./knowledgeSearchPolicy.js";
+
 const AUDIT_COLLECTION =
   "athena_knowledge_review_audit";
 
@@ -367,6 +371,7 @@ export async function authorizeKnowledgeSharing(
       tx.update(knowledgeRef, {
 
         ...distributionState,
+        searchTerms: buildKnowledgeSearchTerms(record),
 
         sharingApprovedBy: reviewer.uid,
 

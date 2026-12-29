@@ -3921,6 +3921,17 @@ client.once(Events.ClientReady, async () => {
       error.code || "review_failed"
     )
   );
+  try {
+    const {
+      startReviewedAssessmentWorker
+    }=await import("./knowledge/knowledgeLearningQueue.js");
+
+    startReviewedAssessmentWorker();
+
+  } catch {
+    console.warn("[KnowledgeAssessment] Startup unavailable");
+  }
+
   startWorkerStatusSync();
   startRealtimeStatus();
   console.log(`[Athena] Online as ${client.user.tag}`);

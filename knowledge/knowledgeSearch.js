@@ -17,6 +17,7 @@ import {
 } from "./knowledgeSearchPolicy.js";
 
 import {candidateWindow} from "./searchCandidateWindow.js";
+import {approvedFallback} from "./recoveryPolicy.js";
 
 const MAX_QUERY_TERMS = 10;
 const MAX_CANDIDATES = 30;
@@ -52,26 +53,38 @@ export async function searchKnowledge(
   }
 
   try {
+    let primaryFailed=false;
     const window=await candidateWindow(
       firestore.collection(COLLECTIONS.knowledge)
         .where("searchTerms","array-contains-any",terms)
         .limit(MAX_CANDIDATES),MAX_CANDIDATES
-    );
+    ).catch(() => {
+      primaryFailed=true;
+      return {
+        candidates:[],
+        rawCandidateCount:0,
+        ineligibleCount:0
+      };
+    });
     const {candidates, ...scan}=window;
 
     // Keep a bounded reserve of candidates in case a top match
     // is no longer authorized or its revision changed.
-    const ranked = rankKnowledgeRecords(
-      query,
-      candidates,
-      10
-    );
+    const records = [], seen = new Set();
 
-    const records = [];
-    let checked = 0;
-    let failures = 0;
+    let checked = 0, failures = 0;
+    let fallbackRaw=0, fallbackEligible=0;
+    let fallbackIncomplete=false, fallbackTruncated=false;
 
-    for (const candidate of ranked) {
+    const inspect = async rows => {
+
+    for (const candidate of rankKnowledgeRecords(query,rows,10)) {
+      if (
+        !/^[a-f0-9]{64}$/.test(candidate.knowledgeId) ||
+        seen.has(candidate.knowledgeId)
+      ) continue;
+
+      seen.add(candidate.knowledgeId);
       if (records.length >= limit) break;
       checked++;
 
@@ -102,10 +115,54 @@ export async function searchKnowledge(
       }
     }
 
+    };
+    await inspect(candidates);
+
+    if (!records.length) {
+      try {
+        const fallback=await approvedFallback(
+          firestore.collection(COLLECTIONS.knowledge)
+            .where("sharedRetrievalAllowed","==",true)
+            .limit(MAX_CANDIDATES),
+          query,MAX_CANDIDATES
+        );
+
+        fallbackRaw=fallback.raw;
+        fallbackEligible=fallback.candidates.length;
+        fallbackIncomplete=fallback.incomplete;
+        fallbackTruncated=fallback.truncated;
+
+        await inspect(fallback.candidates);
+
+      } catch {
+        fallbackIncomplete=true;
+      }
+    }
+
+    const diagnostic = records.length
+      ? "authorized_match"
+      : primaryFailed || fallbackIncomplete ||
+        failures || scan.secondPageFailed
+        ? "retrieval_incomplete"
+        : scan.rawCandidateCount === 0 && fallbackRaw === 0
+          ? "no_indexed_or_shared_candidates"
+          : !candidates.length && !fallbackEligible
+            ? "no_eligible_candidates"
+            : "no_authorized_match_in_bounded_scan";
+
+    Object.assign(scan,{
+      diagnostic,
+      primaryFailed,
+      fallbackRaw,
+      fallbackEligible,
+      fallbackIncomplete,
+      fallbackTruncated
+    });
+
     const result = {
       status: records.length > 0
         ? "found"
-        : failures > 0 || scan.secondPageFailed
+        : failures > 0 || scan.secondPageFailed || primaryFailed || fallbackIncomplete
           ? "unavailable"
           : "no_matching_knowledge",
       candidateCount: candidates.length,

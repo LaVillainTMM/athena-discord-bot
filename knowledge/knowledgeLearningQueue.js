@@ -10,7 +10,60 @@ import {
 import { createCorroborationProcessor } from "./approvedCorroborationPolicy.js";
 import { readAssessmentEvidence } from "./evidenceReview.js";
 
+import {runDueJob} from "../lib/researchControl.js";
+import {workerLifecycle} from "./workerLifecycle.js";
+
 let processing = false;
+
+const assessmentEnabled=()=>[
+  "ATHENA_KNOWLEDGE_APPROVAL",
+  "ATHENA_KNOWLEDGE_ACQUISITION",
+  "ATHENA_EVIDENCE_INSPECTION",
+  "ATHENA_CLAIM_EXTRACTION",
+  "ATHENA_CLAIM_REGISTRATION"
+].every(k=>process.env[k]==="true");
+
+export async function runReviewedAssessment(){
+  if(!assessmentEnabled())return {status:"disabled"};
+
+  return runDueJob(
+    "reviewed_knowledge_assessment",
+    300000,
+    async()=>{
+      const result=await processLearningQueue(5);
+
+      console.log(
+        "[KnowledgeAssessment]",
+        JSON.stringify(result)
+      );
+
+      if(result.failed)
+        throw Error("Assessment incomplete");
+
+      return result;
+    },
+    300000,
+    300000
+  );
+}
+
+export function startReviewedAssessmentWorker(){
+  if(
+    process.env.ATHENA_KNOWLEDGE_ASSESSMENT!=="true" ||
+    !assessmentEnabled()
+  )return;
+
+  const tick=()=>void workerLifecycle
+    .run(runReviewedAssessment)
+    .catch(()=>{
+      console.warn(
+        "[KnowledgeAssessment] Held or unavailable"
+      );
+    });
+
+  tick();
+  setInterval(tick,300000).unref();
+}
 
 export async function getPendingLearningTasks(
   limit = 5

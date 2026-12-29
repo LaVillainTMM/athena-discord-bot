@@ -182,6 +182,54 @@ test("provider diagnostics classify errors and gap quiet passes back off",()=>ha
   );
 }));
 
+test("Google News pacing and escalating persistent cooldown",()=>
+harness(async({control,state,advance})=>{
+
+  let calls=0;
+
+  globalThis.fetch=async()=>{
+    calls++;
+    return new Response("ok");
+  };
+
+  const url="https://news.google.com/rss/search?q=";
+
+  await control.researchFetch(url+"a");
+
+  await assert.rejects(
+    control.researchFetch(url+"b"),
+    {code:"PROVIDER_PACED"}
+  );
+
+  assert.equal(calls,1);
+
+  advance(5500);
+
+  globalThis.fetch=async()=>{
+    calls++;
+    return new Response("limited",{status:429});
+  };
+
+  await control.researchFetch(url+"b");
+
+  await assert.rejects(
+    control.researchFetch(url+"c"),
+    {code:"PROVIDER_COOLDOWN"}
+  );
+
+  advance(900001);
+
+  await control.researchFetch(url+"c");
+
+  const row=state.get(
+    "athena_research_provider_state/google_news_rss"
+  );
+
+  assert.equal(row.rateLimitStrikes,2);
+  assert.equal(row.blockedUntil-Date.now(),1800000);
+  assert.equal(calls,3);
+}));
+
 const json=data=>new Response(JSON.stringify(data),{status:200,headers:{"Content-Type":"application/json"}});
 const paper={title:["Synthetic transport safety paper"],publisher:"Synthetic publisher",DOI:"10.1234/synthetic",published:{"date-parts":[[2024]]},type:"journal-article"};
 test("persistent source ledger enforces two attempts across normalized tracking URLs",()=>harness(async({control,load,advance})=>{
@@ -398,6 +446,24 @@ test('regional deep payment failure pauses remaining regions and preserves compl
   );
 
   advance(control.HOUR+1);
+
+  assert.equal(
+    (await control.regionalSweep(
+      'regional_deep',
+      3*control.DAY,
+      regions,
+      async r=>visits.push(r.name)
+    )).status,
+    'provider_cooldown'
+  );
+
+  assert.equal(
+    state.get('athena_research_jobs/regional_deep')
+      .checkpoint.blockedReason,
+    'payment_required'
+  );
+
+  advance(control.DAY);
 
   assert.equal(
 
