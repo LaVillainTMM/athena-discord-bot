@@ -1,3 +1,6 @@
+import {publicGapSeed} from "./sourceDiscoveryPolicy.js";
+import {metadataLead} from "./publicMetadataClassification.js";
+import {inspectLegacyPrivacy} from "./legacyReviewPolicy.js";
 import {buildResearchProposal} from "./researchIntakePolicy.js";
 import {buildSourceCandidate} from "./sourceDiscoveryPolicy.js";
 import {validateSourceSnapshot} from "./evidenceInspectionPolicy.js";
@@ -73,6 +76,24 @@ export function createWorkbench(db,documentId){
     for(const doc of page.docs){
       const r=workbenchRow(lane,doc.id,doc.data(),uid);
       if(!r)continue;
+      if(lane==="legacy"){
+        const m=doc.data();
+        if(m.sourceCollection==="athena_knowledge"&&typeof m.legacyId==="string"&&
+           m.legacyId.length<=1500&&m.legacyId.length>0&&!m.legacyId.includes("/")){
+          const raw=await db.collection("athena_knowledge").doc(m.legacyId).get();
+          if(raw.exists&&m.sourceUpdatedAt&&raw.updateTime?.isEqual(m.sourceUpdatedAt)){
+            const d=raw.data(),privacy=inspectLegacyPrivacy(d);
+            r.privacyReason=privacy;
+            // Only expose explicitly recognized autonomous public provenance.
+            // Unclassified arbitrary legacy content is never displayed here.
+            if(!["explicitly_restricted","user_associated"].includes(privacy)&&
+               (metadataLead(d)||publicGapSeed(d,m.legacyId))){
+              r.publicPreview={title:d.title,source:d.source};
+              r.sourceStatus="unchanged_public_lead";
+            }else r.sourceStatus="held_private_or_unknown_provenance";
+          }else r.sourceStatus="source_changed_or_missing";
+        }
+      }
       if(lane==="tasks"){
         r.sources=[];
         for(const id of r.sourceIds.slice(0,5)){

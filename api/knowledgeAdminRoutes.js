@@ -510,6 +510,12 @@ export function registerKnowledgeAdminRoutes(app) {
             req.body
           );
 
+        if(result.status==="evidence_preparation_required"&&
+           process.env.ATHENA_KNOWLEDGE_COMPLETION==="true"){
+          try{
+            result.preparationStatus=await completion.prepareOne(result.migrationId);
+          }catch{result.preparationStatus="deferred_to_worker";}
+        }
         return res.json(result);
 
       } catch (error) {

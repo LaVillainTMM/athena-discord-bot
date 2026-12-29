@@ -3,7 +3,7 @@ import { requireKnowledgeReviewer } from "./knowledgeAuthorization.js";
 import { discoverResearchSources } from "./sourceDiscovery.js";
 import { createApprovedDiscovery } from "./approvedDiscoveryPolicy.js";
 import { createHash } from "node:crypto";
-import { gapReviewSources } from "./sourceDiscoveryPolicy.js";
+import { gapReviewSources, deduplicateSources } from "./sourceDiscoveryPolicy.js";
 
 async function discoverWithGapEvidence(task) {
   const key = createHash("sha256")
@@ -31,11 +31,20 @@ async function discoverWithGapEvidence(task) {
         sources.length
       );
 
-      return {
-        status: "discovered",
-        sources,
-        failedProviders: []
+      const limit=Math.min(5,Math.max(1,Number(task.maxSources)||5));
+      if(sources.length>=limit)return {
+        status:"discovered",sources:sources.slice(0,limit),failedProviders:[]
       };
+      // The caller already passed the approved external-query gate.
+      // Local leads cannot starve additional source discovery.
+      try{
+        const extra=await discoverResearchSources(task);
+        return {status:"discovered",
+          sources:deduplicateSources([...sources,...extra.sources],limit),
+          failedProviders:extra.failedProviders||[]};
+      }catch{
+        return {status:"discovered",sources,failedProviders:["supplemental_discovery"]};
+      }
     }
   }
 

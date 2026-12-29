@@ -10,7 +10,7 @@ export function preparation(m, source, audit) {
 
   const record=source.data();
 
-  if (gapPrivacyExclusion(record)) {
+  if (gapPrivacyExclusion(record) || ["explicitly_restricted","user_associated"].includes(inspectLegacyPrivacy(record))) {
     return {outcome:"private_or_restricted"};
   }
 
@@ -170,9 +170,13 @@ export function createCompletion({db,stamp,documentId,runJob}) {
           return page.size===limit?page.docs.at(-1).id:null;
         }
         const priorityAfter=await scan(migrations.where("status","==","evidence_preparation_required"),checkpoint?.priorityAfter,10);
-        const after=await scan(migrations,checkpoint?.after,size);
+        // Newly pending records and already-triaged records have independent
+        // cursors; completed/restricted records cannot consume every slot.
+        const pendingAfter=await scan(migrations.where("status","==","pending_review"),checkpoint?.pendingAfter,size);
+        const triagedAfter=await scan(migrations.where("status","==","triaged"),checkpoint?.triagedAfter,20);
         console.log("[KnowledgeCompletion]",JSON.stringify(counts));
-        return {counts,checkpoint:after||priorityAfter?{after,priorityAfter}:null};
+        return {counts,checkpoint:pendingAfter||triagedAfter||priorityAfter
+          ?{pendingAfter,triagedAfter,priorityAfter}:null};
       },
       300000,
       300000
@@ -246,5 +250,8 @@ export function createCompletion({db,stamp,documentId,runJob}) {
     };
   }
 
-  return {cycle,queue};
+  return {cycle,queue,prepareOne:async id=>{
+    if(!valid(id))throw Error("Invalid migration ID");
+    return prepare(migrations.doc(id));
+  }};
 }

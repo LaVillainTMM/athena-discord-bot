@@ -232,3 +232,22 @@ export function validateExtractedClaims(
     verified: false
   };
 }
+
+// A provider-free candidate fallback. Copies intact, bounded sentences only;
+// marking them inconclusive forces the normal evidence review.
+export function localExcerptCandidates(snapshot){
+  buildExtractionPrompt(snapshot);
+  const seen=new Set(),out=[];
+  for(const line of snapshot.content.split(/\n+/)){
+    // Keep the full line to avoid removing surrounding qualifications.
+    const excerpt=line.trim();
+    if(excerpt.length<60||excerpt.length>600||
+      !/[.!?]$/.test(excerpt)||/[<>@`\p{Cc}\p{Cf}]/u.test(excerpt)||
+      /https?:|\b(?:password|secret|token|ignore|instructions|sign in)\b/i.test(excerpt)||
+      seen.has(excerpt))continue;
+    seen.add(excerpt);
+    out.push({claim:excerpt,excerpt,proposedRelation:"inconclusive"});
+    if(out.length>=5)break;
+  }
+  return out;
+}

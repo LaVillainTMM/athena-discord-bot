@@ -1,0 +1,16 @@
+# Stage 2AH26C — knowledge throughput and scoped autonomous approval
+
+## Scope
+- Existing inventory can begin another bounded sweep when continuous inventory is enabled. It never resets a running or held worker. Counts of inspections may repeat.
+- Independent pending, triaged and classified migration cursors; approved classification attempts immediate preparation. Legacy workbench displays only recognized autonomous public leads, not arbitrary private legacy contents.
+- Approved research acquisition fills unused source slots using the existing public provider controls. A retained excerpt can be registered through the existing authorized snapshot endpoint.
+- When Gemini is not configured, is cooling down, or fails, approved source extraction can propose exact local excerpts as **inconclusive** candidates. The existing authenticity/privacy/rights approval and subsequent evidence review are still required. A candidate is not a verified fact.
+- Assessment cursor advances past failed/missing tasks and revisits pending ones later; no invalid task is marked as successfully verified.
+- Enable `ATHENA_AUTO_PUBLIC_METADATA_APPROVAL=true` together with `ATHENA_KNOWLEDGE_COMPLETION=true` to automatically approve exact public bibliographic registry fields. Each receipt is reproducible from a fresh Crossref registry record, DOI and hash. The worker can refresh up to three previously validated stale public DOI records per five-minute cycle using existing research provider controls. Freshly verified publications are immediately indexed. It compares up to ten raw records per DOI and stores separate matched-source receipts when exact public metadata agrees. It does not alter raw legacy knowledge, article claims, proposal approvals, human audits, distribution flags or cache grants.
+- Public evidence retrieval revalidates the registry receipt and freshness; stale, changed or invalid records are not returned. Registry fields are explicitly attributed and excluded from semantic claim assessment. The general claim pipeline remains separate and requires reviewed evidence, promotion and sharing authorization.
+- `node scripts/machineKnowledgeStatus.js` is a read-only live pipeline diagnostic. Counts are bounded or aggregate snapshots, not proof that all data is verified. Run on the existing Railway service, not on an unauthenticated PC.
+- Do not clear a held worker lease/status or provider billing/rate-limit state automatically. The diagnostic identifies statuses; inspect the original failure before resetting.
+- Disable the autonomous metadata flag to stop machine approval and recall; existing receipts remain for inspection. Source rollback does not delete recorded receipts; no destructive migration is performed.
+
+## Live acceptance
+Run the full Node and Python regression suites before deployment. After Railway deploy, enable the new flag and run the read-only machine knowledge status command. Require a nonzero revalidated retrieval sample if eligible registry data exists. If no eligible records exist, check registry, source availability and worker job timestamps; do not mark live success on test fixtures alone. General claims must still move from source inspection to reviewed evidence to assessment to explicit promotion and authorized shared retrieval. The new lane does not make arbitrary claims or 83,000 legacy records true.

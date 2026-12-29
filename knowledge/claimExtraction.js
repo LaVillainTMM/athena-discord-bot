@@ -3,7 +3,7 @@ import { admin, firestore } from "../firebase.js";
 import { requireKnowledgeReviewer } from "./knowledgeAuthorization.js";
 import { createApprovedClaimExtraction } from "./approvedClaimExtractionPolicy.js";
 import { EXTRACTION_LIMITS, CLAIM_EXTRACTION_INSTRUCTIONS,
-  buildExtractionPrompt, parseExtractionResponse } from "./claimExtractionPolicy.js";
+  buildExtractionPrompt, parseExtractionResponse, localExcerptCandidates } from "./claimExtractionPolicy.js";
 
 import {circuit} from "../core/serviceContinuity.js";
 const researchGate=circuit("gemini_claim_extraction",{max:1});
@@ -30,14 +30,21 @@ const extract = createApprovedClaimExtraction({
   firestore,
   authorize: requireKnowledgeReviewer,
   timestamp: () => admin.firestore.FieldValue.serverTimestamp(),
-  generate,
+  generate:async snapshot=>{
+    if(!process.env.GOOGLE_GENAI_API_KEY||!process.env.ATHENA_RESEARCH_MODEL?.trim()||!researchGate.available()){
+      console.log("[ClaimExtraction] Local inconclusive candidates (provider unavailable)");
+      return localExcerptCandidates(snapshot);
+    }
+    try{return await generate(snapshot);}catch{
+      console.log("[ClaimExtraction] Local inconclusive candidates (provider failed)");
+      return localExcerptCandidates(snapshot);
+    }
+  },
   enabled: () => ["ATHENA_KNOWLEDGE_APPROVAL", "ATHENA_KNOWLEDGE_ACQUISITION",
     "ATHENA_EVIDENCE_INSPECTION", "ATHENA_CLAIM_EXTRACTION"]
     .every(k => process.env[k] === "true")
 });
 
 export async function extractAuthorizedSnapshot(id, token){
-  if(!process.env.GOOGLE_GENAI_API_KEY||!process.env.ATHENA_RESEARCH_MODEL?.trim()||!researchGate.available())
-    throw Error("Research model not configured or cooling down; no extraction claimed");
   return extract(id,token);
 }

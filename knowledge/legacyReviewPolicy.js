@@ -18,6 +18,9 @@ export function inspectLegacyPrivacy(record) {
   }
 
   if (
+    record.owner || record.ownerId || record.author_id ||
+    record.discord_user_id || record.athenaUserId || record.source_user_id ||
+    record.userAssociated ||
     record.user_id ||
     record.sourceUserId ||
     record.userId ||

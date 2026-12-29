@@ -71,7 +71,15 @@ export async function recordPublication(db,doi,data){
     .digest('hex');
 
   const ref=db.collection('athena_verified_publication_metadata').doc(id);
-  return saveVerification(db,ref,fact,(saved,now)=>validPublication(fact.facts.doi,saved,now));
+  const saved=await saveVerification(db,ref,fact,(saved,now)=>validPublication(fact.facts.doi,saved,now));
+  if(process.env.ATHENA_AUTO_PUBLIC_METADATA_APPROVAL==="true"&&
+     process.env.ATHENA_KNOWLEDGE_COMPLETION==="true"){
+    try{
+      const {approveRegistryRecord}=await import("./autonomousMetadataApproval.js");
+      await approveRegistryRecord(db,id);
+    }catch{console.warn("[MachineMetadataApproval] Deferred to registry worker");}
+  }
+  return saved;
 }
 
 export async function cachedPublication(db,doi,now=Date.now()){

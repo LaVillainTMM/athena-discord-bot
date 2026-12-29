@@ -57,6 +57,7 @@ async function startKnowledgeInventoryWorkerInternal() {
 
   let claimed = false;
   let continueAfterSuccess = false;
+  let nextDelay = INTERVAL_MS;
   
   try {
 
@@ -77,8 +78,7 @@ async function startKnowledgeInventoryWorkerInternal() {
           previous.status !== "ready" &&
           !(
             continuousEnabled() &&
-            previous.status === "completed" &&
-            previous.endOfCollection === false
+            previous.status === "completed"
           )
         ) {
 
@@ -140,8 +140,11 @@ async function startKnowledgeInventoryWorkerInternal() {
       )
       .limit(BATCH_SIZE);
 
-    if (state.cursor) {
-      query = query.startAfter(state.cursor);
+    // A completed sweep can safely wrap, but a running or failed state
+    // is never reset here. This catches records added behind the cursor.
+    const previousCursor=state.endOfCollection===true?null:state.cursor;
+    if (previousCursor) {
+      query = query.startAfter(previousCursor);
     }
 
     const snapshot = await query.get();
@@ -157,7 +160,7 @@ async function startKnowledgeInventoryWorkerInternal() {
       audit_review_required: 0
     };
     const migrationCounts = {};
-    let cursor = state.cursor || null;
+    let cursor = previousCursor || null;
 
     for (const doc of snapshot.docs) {
 
@@ -212,6 +215,7 @@ async function startKnowledgeInventoryWorkerInternal() {
 
       endOfCollection:
         snapshot.size < BATCH_SIZE,
+      completedSweeps:(state.completedSweeps||0)+(snapshot.size<BATCH_SIZE?1:0),
 
       automaticRetry: false,
 
@@ -229,8 +233,9 @@ async function startKnowledgeInventoryWorkerInternal() {
         counts
       })
     );
-    continueAfterSuccess =
-      snapshot.size === BATCH_SIZE;
+    continueAfterSuccess = true;
+    // After reaching the end, avoid immediate repeated scanning.
+    if(snapshot.size<BATCH_SIZE)nextDelay=3600000;
   } catch (error) {
 
     console.error(
@@ -279,7 +284,7 @@ async function startKnowledgeInventoryWorkerInternal() {
           console.error("[KnowledgeInventoryWorker] Scheduling failed.");
         });
 
-      }, INTERVAL_MS);
+      }, nextDelay);
       nextTimer.unref();
     }
   }

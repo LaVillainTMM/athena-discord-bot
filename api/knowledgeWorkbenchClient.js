@@ -2,6 +2,8 @@
 const $=id=>document.getElementById(id),base="/api/admin/knowledge";
 let token="",cursor=null,rows=[],busy=false;
 const ops={
+ "Classify selected legacy record":["POST","/legacy/ID/classify",{decision:"defer",privacyApproved:false,generalKnowledgeConfirmed:false,reviewNotes:""}],
+ "Register retained source excerpt":["POST","/sources/snapshots",{taskId:"",sourceId:"",gapTargetId:"",gapRevisionId:"",expectedContentHash:"",rightsBasis:""}],
  "Discover approved task":["POST","/acquisition/ID/discover",{}],
  "List linked evidence targets":["GET","/gaps",{}],
  "Inspect linked evidence target":["GET","/gaps/ID",{}],

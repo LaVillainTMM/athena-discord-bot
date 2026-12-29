@@ -29,17 +29,16 @@ export async function runReviewedAssessment(){
   return runDueJob(
     "reviewed_knowledge_assessment",
     300000,
-    async()=>{
-      const result=await processLearningQueue(5);
+    async checkpoint=>{
+      const result=await processLearningQueue(5,checkpoint?.after);
 
       console.log(
         "[KnowledgeAssessment]",
         JSON.stringify(result)
       );
 
-      if(result.failed)
-        throw Error("Assessment incomplete");
-
+      // Failed items remain pending for reuse on the next sweep; advance
+      // a bounded cursor so a malformed old task cannot starve newer tasks.
       return result;
     },
     300000,
@@ -71,7 +70,7 @@ export function startReviewedAssessmentWorker(){
 }
 
 export async function getPendingLearningTasks(
-  limit = 5
+  limit = 5, after=null
 ) {
 
   const safeLimit = Math.max(
@@ -82,11 +81,11 @@ export async function getPendingLearningTasks(
     )
   );
 
-  const snapshot = await firestore
-    .collection(COLLECTIONS.queue)
-    .where("status", "==", "pending")
-    .limit(safeLimit)
-    .get();
+  let query=firestore.collection(COLLECTIONS.queue)
+    .where("status","==","pending")
+    .orderBy(admin.firestore.FieldPath.documentId()).limit(safeLimit);
+  if(typeof after==="string"&&after.length>0&&after.length<=1500&&!after.includes("/"))query=query.startAfter(after);
+  const snapshot=await query.get();
 
   return snapshot.docs.map(doc => ({
     ...doc.data(),
@@ -106,7 +105,7 @@ export const processLearningTask = createCorroborationProcessor({
 });
 
 export async function processLearningQueue(
-  limit = 5
+  limit = 5, after=null
 ) {
 
   if (processing) {
@@ -120,19 +119,22 @@ export async function processLearningQueue(
 
   let processed = 0;
   let failed = 0;
+  const outcomes={};
 
   try {
 
     const tasks =
-      await getPendingLearningTasks(limit);
+      await getPendingLearningTasks(limit,after);
 
     for (const task of tasks) {
 
       try {
 
-        await processLearningTask(task);
-
-        processed++;
+        const outcome=await processLearningTask(task);
+        const key=outcome?.status||outcome?.verificationStatus||"unknown";
+        outcomes[key]=(outcomes[key]||0)+1;
+        if(!["missing","skipped"].includes(key))processed++;
+        else failed++;
 
       } catch (error) {
 
@@ -148,11 +150,13 @@ export async function processLearningQueue(
 
     return {
 
-      status: "finished",
+      status: failed?"partial":"finished",
 
       processed,
-
-      failed
+      failed,
+      outcomes,
+      checkpoint:tasks.length===Math.min(20,Math.max(1,Math.floor(Number(limit)||5)))
+        ?{after:tasks.at(-1).taskId}:null
     };
 
   } finally {
