@@ -73,7 +73,7 @@ final class RequestAlerts {
           .setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text+"\nExpires in up to 10 minutes for app launches."))
           .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setTimeoutAfter(remaining)
           .setContentIntent(main(c)).setAutoCancel(false);
-        b.addAction(decision(c,t,true));
+        if(t.pkg!=null)b.addAction(decision(c,t,true));
         b.addAction(decision(c,t,false));
         manager(c).notify("request:"+t.id,0,b.build());
     }

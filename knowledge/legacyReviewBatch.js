@@ -1,3 +1,5 @@
+import {randomUUID} from "node:crypto";
+import {sweepLease,RETRY_MS} from "./managedSweepLease.js";
 import { workerLifecycle } from "./workerLifecycle.js";
 
 import {
@@ -32,42 +34,10 @@ async function runLegacyReviewBatchInternal() {
     .collection("athena_worker_status")
     .doc("legacy_review_v1");
 
-  const claimed =
-    await firestore.runTransaction(
-      async tx => {
-
-        const snap = await tx.get(state);
-
-        if (
-  snap.exists &&
-  !["ready", "completed"].includes(
-    snap.data().status
-  )
-) return false;
-
-        
-tx.set(state, {
-
-  status: "running",
-
-  automaticRetry: false,
-
-  startedAt:
-    admin.firestore.FieldValue
-      .serverTimestamp(),
-
-  completedAt: null,
-
-  failedAt: null
-
-}, { merge: true });
-
-
-        return true;
-      },
-
-      { maxAttempts: 1 }
-    );
+  const timestamp=()=>admin.firestore.FieldValue.serverTimestamp();
+  const lease=sweepLease(firestore,state,timestamp);
+  const id=randomUUID();
+  const claimed=await lease.claim(id);
 
   if (!claimed) {
 
@@ -90,10 +60,12 @@ tx.set(state, {
 
     for (const candidate of batch.docs) {
 
+      await lease.renew(id);
       const result =
         await firestore.runTransaction(
           async tx => {
 
+            await lease.fence(tx,id);
             const current =
               await tx.get(candidate.ref);
 
@@ -104,6 +76,11 @@ tx.set(state, {
 
             const data = current.data();
 
+            if(data.migrationId!==candidate.id||data.sourceCollection!==COLLECTIONS.knowledge||typeof data.legacyId!=="string"||!data.legacyId||data.legacyId.length>1500||data.legacyId.includes("/")){
+              tx.update(candidate.ref,{status:"triaged",reviewRoute:"source_missing",
+                privacyReason:"invalid_source_id",triagedAt:timestamp()});
+              return "invalid_source_id";
+            }
             const source = await tx.get(
               firestore
                 .collection(COLLECTIONS.knowledge)
@@ -112,9 +89,7 @@ tx.set(state, {
 
             const unchanged =
               source.exists &&
-              source.updateTime.isEqual(
-                data.sourceUpdatedAt
-              );
+              data.sourceUpdatedAt && typeof data.sourceUpdatedAt.isEqual==="function" && source.updateTime?.isEqual(data.sourceUpdatedAt);
 
             const route = classifyLegacyReview(
               source.exists ? source.data() : null,
@@ -148,7 +123,7 @@ tx.set(state, {
     }
 
     
-await state.set({
+await lease.finish(id,{
 
   status: "completed",
 
@@ -164,9 +139,9 @@ await state.set({
     admin.firestore.FieldValue
       .serverTimestamp(),
 
-  automaticRetry: false
+  nextRunAt: Date.now()+REVIEW_INTERVAL_MS
 
-}, { merge: true });
+});
 
 
     console.log(
@@ -179,18 +154,9 @@ await state.set({
   } catch (error) {
 
     
-await state.set({
-
-  status: "held_after_failure",
-
-  automaticRetry: false,
-
-  failedAt:
-    admin.firestore.FieldValue
-      .serverTimestamp()
-
-}, { merge: true });
-
+await lease.finish(id,{
+  status:"held_after_failure",failedAt:timestamp(),nextRunAt:Date.now()+RETRY_MS
+}).catch(()=>console.warn("[LegacyReview] Lease expired; another worker may resume."));
 
     throw error;
   }
@@ -211,19 +177,19 @@ export async function runLegacyReviewBatch() {
       false
     );
 
-    if (success === true &&
-        process.env.ATHENA_LEGACY_REVIEW === "true") {
+    return success;
+  } finally {
+    reviewRunning = false;
+    if (process.env.ATHENA_LEGACY_REVIEW === "true") {
       reviewTimer = setTimeout(() => {
         reviewTimer = null;
         void runLegacyReviewBatch().catch(() => {
-          console.error("[LegacyReview] Scheduling stopped after failure.");
+          console.error("[LegacyReview] Batch failed; scheduler will retry.");
         });
       }, REVIEW_INTERVAL_MS);
       reviewTimer.unref();
     }
 
-    return success;
-  } finally {
-    reviewRunning = false;
-  }
+
+}
 }

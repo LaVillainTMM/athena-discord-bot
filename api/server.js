@@ -1,3 +1,6 @@
+import {structuredFactRequest,structuredFactReply} from "../knowledge/structuredFactRouting.js";
+import {deviceCommand,handleDeviceDM} from "./deviceCommands.js";
+import {randomUUID} from "node:crypto";
 
 import express from "express";
 import { resourceRequest, searchCreative, readCreative } from "../knowledge/creativeResourcePolicy.js";
@@ -11,7 +14,7 @@ import { caseMediaRequest, caseMediaReply } from "../knowledge/caseMediaPolicy.j
 import { preflightCaseMedia, saveCaseMedia } from "../knowledge/caseMediaRepository.js";
 import { loadActiveMemory } from "../memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS } from "../knowledge/eventEvidencePolicy.js";
-import { buildLiveInvestigationBlock } from "../knowledge/investigationContext.js";
+import { buildLiveInvestigationBlock,localInvestigationBlock } from "../knowledge/investigationContext.js";
 import { timingSafeEqual } from "node:crypto";
 import { COLLECTION, authenticateRegisteredDevice } from "./deviceRegistryPolicy.js";
 import { registerTaskHandoff } from "./taskHandoff.js";
@@ -28,7 +31,7 @@ import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js
 import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasurementPolicy.js";
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
 import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "../knowledge/publicEvidenceIntegration.js";
-import {cloudChatReady,geminiCall,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
+import {localAcknowledgement,cloudChatReady,geminiCall,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
 import {chatModels,recoverConversation} from "../core/conversationRecovery.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
@@ -484,6 +487,15 @@ function registerClientRoutes(app) {
     }
   });
 
+  // Explicit private owner-history request from a currently verified registered device.
+  app.post("/api/client/device-history",auth,express.json({limit:"2kb",inflate:false}),async(req,res)=>{
+    const a=req.athenaClient;
+    if(!a.device?.scopes.includes("owner_chat")||req.body?.consent!==true)return res.sendStatus(403);
+    const cursor=req.body?.cursor??null;
+    try{return res.json(await accountHistory(firestore,{...a,privateOnly:true},cursor));}
+    catch(e){return res.sendStatus(e.message==="Invalid cursor"?400:503);}
+  });
+
   // Explicit optional enrollment, not granted merely by signing in.
 
   app.post("/api/client/enroll",auth,
@@ -760,6 +772,16 @@ function registerClientRoutes(app) {
 
       // Only explicit supported user commands can request actions.
 
+      const remote=!image&&deviceCommand(/^athena[, ]/i.test(text.trim())?text.trim():"Athena "+text.trim());
+      if(remote&&["launch","devices","list","android_status"].includes(remote.action)){
+        const a=req.athenaClient;
+        if(!a.device&&a.authKind!=="discord")return res.sendStatus(403);
+        // No enrollment transitions, no implicit approvals. Target still enforces consent.
+        const requestId=typeof req.body?.requestId==="string"&&/^[a-f0-9-]{36}$/i.test(req.body.requestId)
+          ?req.body.requestId:randomUUID();
+        try{return res.json({reply:await handleDeviceDM(firestore,a.owner,requestId,remote,async owner=>owner===a.owner?a.identity:null),replyStatus:"device_task"});}
+        catch{return res.json({reply:"Device task service unavailable. No launch confirmed.",replyStatus:"unavailable"});}
+      }
       const action = !image && desktopAction(text);
 
       if (action) {
@@ -789,22 +811,31 @@ function registerClientRoutes(app) {
         });
 
       try {
-
+        async function directReply(reply,replyStatus="source_attributed"){
+          let historySaved=false;
+          try{
+            await firestore.collection("messages").add({
+              athena_user_id:identity,discord_user_id:owner,text,response:reply,
+              platform:clientPlatform(device),is_ai_response:true,conversation_scope:"private_dm",
+              createdAt:admin.firestore.FieldValue.serverTimestamp()
+            });
+            historySaved=true;
+          }catch{console.warn("[ClientChat] Direct reply history write failed");}
+          return res.json({reply,replyStatus,historySaved});
+        }
+        const registry=!image&&structuredFactRequest(text);
+        if(registry)return directReply(await structuredFactReply(firestore,registry,{fetchJSON:fetchResearchJSON,runJob:runDueJob}));
         if (!image && publicFactQuestion(text)) {
 
-          return res.json({
-            reply:await publicFactAnswer(firestore,text)
-          });
+          return directReply(await publicFactAnswer(firestore,text));
         }
 
         const claim=!image&&claimRequest(text);
 
-        if(claim)return res.json({
-          reply:await assessClaim(firestore,claim,{
+        if(claim)return directReply(await assessClaim(firestore,claim,{
             enabled:process.env.ATHENA_PUBLIC_SEMANTIC_ASSESSMENT==='true',
             classify:semanticClassifier(new GoogleGenerativeAI(process.env.GOOGLE_GENAI_API_KEY))
-          })
-        });
+          }),"provisional_assessment");
 
         if (!image && sourceAssessmentQuestion(text)) {
 
@@ -991,6 +1022,7 @@ function registerClientRoutes(app) {
             reply=await localAnswer(
               text,
               buildCognitiveKnowledgeBlock(knowledge)+
+              localInvestigationBlock(text,knowledge)+
               JSON.stringify({
                 history:history.slice(-8),
                 recalled:memory.recalled
@@ -1001,6 +1033,7 @@ function registerClientRoutes(app) {
           }
         }
 
+        if(!reply&&!image){reply=localAcknowledgement(text);if(reply)replySource="local_acknowledgement";}
         if(!reply){
           return res.json({
             reply:continuityUnavailable,

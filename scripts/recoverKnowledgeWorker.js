@@ -71,6 +71,8 @@ async function recoverWorker() {
           );
         }
 
+        if(state.leaseVersion===1&&state.status==="running"&&state.leaseUntil>Date.now())throw Error("Managed lease is still active; wait for expiry.");
+
         const timestamp =
           admin.firestore.FieldValue
             .serverTimestamp();

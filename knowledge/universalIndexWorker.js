@@ -1,10 +1,11 @@
+import {sweepLease,RETRY_MS,SWEEP_PAUSE_MS} from "./managedSweepLease.js";
 import { randomUUID } from "node:crypto";
 import { workerLifecycle } from "./workerLifecycle.js";
 import { admin, firestore } from "../firebase.js";
 import { COLLECTIONS } from "./knowledgeRepository.js";
 import { indexKnowledgeRecord } from "./universalIndexRepository.js";
 import { initializeCategoryDirectory } from "./universalCategoryRepository.js";
-import { canClaimWorker, WORKER_LIMITS } from "./workerExecutionPolicy.js";
+import { WORKER_LIMITS } from "./workerExecutionPolicy.js";
 
 const BATCH_SIZE = WORKER_LIMITS.INDEX_BATCH_SIZE;
 
@@ -18,26 +19,8 @@ const timestamp = () =>
 let running = false;
 let nextTimer = null;
 
-async function finish(executionId, fields) {
-  await firestore.runTransaction(async tx => {
-    const snapshot = await tx.get(stateRef);
-    const state = snapshot.data();
-
-    if (
-      !snapshot.exists ||
-      state.status !== "running" ||
-      state.executionId !== executionId
-    ) {
-      throw new Error("Index worker ownership lost");
-    }
-
-    tx.update(stateRef, {
-      ...fields,
-      finishedAt: timestamp(),
-      automaticRetry: false
-    });
-  }, { maxAttempts: 1 });
-}
+const lease=sweepLease(firestore,stateRef,timestamp);
+const finish=(id,fields)=>lease.finish(id,fields);
 
 async function runBatch() {
   if (process.env.ATHENA_INDEX_WORKER !== "true") {
@@ -55,26 +38,7 @@ async function runBatch() {
   let knowledgeId = null;
 
   try {
-    const state = await firestore.runTransaction(async tx => {
-      const snapshot = await tx.get(stateRef);
-
-      const previous = snapshot.exists
-        ? snapshot.data()
-        : null;
-
-      if (!canClaimWorker(previous, { continuous: true })) {
-        return null;
-      }
-
-      tx.set(stateRef, {
-        status: "running",
-        executionId,
-        startedAt: timestamp(),
-        automaticRetry: false
-      }, { merge: true });
-
-      return previous || {};
-    }, { maxAttempts: 1 });
+    const state=await lease.claim(executionId);
 
     if (!state) {
       console.log(
@@ -95,27 +59,51 @@ async function runBatch() {
       categories = directory.categories;
     }
 
+    // Independently sweep explicitly shared candidates first. The audit gate
+    // still decides each record. New promotions need not wait for the full
+    // 83k-document legacy scan.
+    let priority=firestore.collection(COLLECTIONS.knowledge)
+      .where("sharedRetrievalAllowed","==",true)
+      .orderBy(admin.firestore.FieldPath.documentId()).limit(5);
+    if(typeof state.priorityCursor==="string"&&state.priorityCursor.length<=1500&&!state.priorityCursor.includes("/"))
+      priority=priority.startAfter(state.priorityCursor);
+    const priorityPage=await priority.get();
+    const priorityIds=new Set();let priorityIndexed=0;
+    for(const doc of priorityPage.docs){
+      await lease.renew(executionId);
+      knowledgeId=doc.id;
+      const result=await indexKnowledgeRecord(doc.id,tx=>lease.fence(tx,executionId));
+      if(result.status==="indexed")priorityIndexed++;
+      else if(!["unsupported_id","missing","not_authorized","audit_not_authorized"].includes(result.status))
+        throw Error("Unexpected priority index result");
+      priorityIds.add(doc.id);
+    }
+    const priorityCursor=priorityPage.size===5?priorityPage.docs.at(-1).id:null;
+
     let query = firestore
       .collection(COLLECTIONS.knowledge)
       .orderBy(admin.firestore.FieldPath.documentId())
       .limit(BATCH_SIZE);
 
-    if (state.cursor) {
+    if (state.cursor && state.endOfCollection!==true) {
       query = query.startAfter(state.cursor);
     }
 
-    const snapshot = await query.get();
+    const broadDue=!(state.endOfCollection===true&&state.nextBroadSweepAt>Date.now());
+    const snapshot=broadDue?await query.get():{docs:[],size:0};
 
     let indexed = 0;
     let skipped = 0;
 
-    let cursor = state.cursor || null;
+    let cursor = broadDue&&state.endOfCollection===true?null:state.cursor||null;
 
     for (const doc of snapshot.docs) {
+      if(priorityIds.has(doc.id)){cursor=doc.id;continue;}
+      await lease.renew(executionId);
       knowledgeId = doc.id;
 
       const result =
-        await indexKnowledgeRecord(knowledgeId);
+        await indexKnowledgeRecord(knowledgeId,tx=>lease.fence(tx,executionId));
 
       if (result.status === "indexed") {
         indexed++;
@@ -138,8 +126,7 @@ async function runBatch() {
 
     knowledgeId = null;
 
-    const endOfCollection =
-      snapshot.size < BATCH_SIZE;
+    const endOfCollection = !broadDue||snapshot.size < BATCH_SIZE;
 
     const previousTotal =
       state.totalInspected ?? state.inspected ?? 0;
@@ -147,18 +134,21 @@ async function runBatch() {
     await finish(executionId, {
       status: "completed",
       cursor,
+      priorityCursor,priorityInspected:priorityPage.size,priorityIndexed,
       inspected: snapshot.size,
       totalInspected: previousTotal + snapshot.size,
       indexed,
       skipped,
       endOfCollection,
+      nextBroadSweepAt:endOfCollection?(broadDue?Date.now()+SWEEP_PAUSE_MS:state.nextBroadSweepAt):0,
       directoryInitialized: true,
       categories:
         Number.isSafeInteger(categories)
           ? categories
           : null,
       completedAt: timestamp(),
-      lastFailure: null
+      lastFailure: null,
+      nextRunAt:Date.now()+WORKER_LIMITS.INTERVAL_MS
     });
 
     console.log(
@@ -167,6 +157,7 @@ async function runBatch() {
         inspected: snapshot.size,
         indexed,
         skipped,
+        priorityInspected:priorityPage.size,priorityIndexed,
         endOfCollection
       })
     );
@@ -184,6 +175,7 @@ async function runBatch() {
         await finish(executionId, {
           status: "held_after_failure",
           failedAt: timestamp(),
+          nextRunAt:Date.now()+RETRY_MS,
 
           lastFailure: {
             executionId,
@@ -199,7 +191,7 @@ async function runBatch() {
                 ? knowledgeId
                 : null,
 
-            automaticRetry: false,
+            automaticRetry: true,
 
             recordedAt: timestamp()
           }
@@ -223,23 +215,15 @@ export async function startUniversalIndexWorker() {
     return false;
   }
 
-  const more =
-    await workerLifecycle.run(runBatch, false);
-
-  if (more === true && nextTimer === null) {
-    nextTimer = setTimeout(() => {
-      nextTimer = null;
-
-      void startUniversalIndexWorker().catch(() => {
-        console.error(
-          "[UniversalIndexWorker] Scheduling failed."
-        );
-      });
-
-    }, WORKER_LIMITS.INTERVAL_MS);
-
-    nextTimer.unref();
+  try {
+    return await workerLifecycle.run(runBatch,false);
+  } finally {
+    if(process.env.ATHENA_INDEX_WORKER==="true"&&nextTimer===null){
+      nextTimer=setTimeout(()=>{
+        nextTimer=null;
+        void startUniversalIndexWorker().catch(()=>console.warn("[UniversalIndexWorker] Batch failed; retry scheduled."));
+      },WORKER_LIMITS.INTERVAL_MS);
+      nextTimer.unref();
+    }
   }
-
-  return more;
 }

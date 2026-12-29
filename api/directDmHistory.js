@@ -17,8 +17,12 @@ export function parseDmRequest(body){
   return body.cursor;
 }
 
-export async function dmPage(client,account,cursor){
-  if(account?.authKind!=='discord'||!snow(account.owner)||
+function registeredHistoryAccount(account){
+  return account?.device?.platform==="android"&&account.device.scopes?.includes("owner_chat")&&
+    snow(account.owner)&&typeof account.identity==="string"&&Boolean(account.identity);
+}
+export async function dmPage(client,account,cursor,allowRegistered=false){
+  if((account?.authKind!=='discord'&&!(allowRegistered&&registeredHistoryAccount(account)))||!snow(account.owner)||
     !(cursor===null||snow(cursor))||!client?.isReady?.()||
     client.user?.bot!==true||!snow(client.user.id)||
     client.user.id===account.owner)
@@ -82,14 +86,14 @@ export function registerDirectDmHistory(app,auth,json,client){
   let active=0;
   const cooldown=new Map();
 
-  app.post(
-    '/api/client/discord-dm-history',
+  function route(path,registered){app.post(
+    path,
     auth,
     json({limit:'2kb',inflate:false}),
     async(req,res)=>{
       const a=req.athenaClient;
 
-      if(a?.authKind!=='discord'||!snow(a.owner))
+      if((registered?!registeredHistoryAccount(a):a?.authKind!=='discord')||!snow(a.owner))
         return res.sendStatus(403);
 
       let cursor;
@@ -109,12 +113,14 @@ export function registerDirectDmHistory(app,auth,json,client){
       active++;
 
       try{
-        return res.json(await dmPage(client,a,cursor));
+        return res.json(await dmPage(client,a,cursor,registered));
       }catch{
         return res.sendStatus(503);
       }finally{
         active--;
       }
     }
-  );
+  );}
+  route('/api/client/discord-dm-history',false);
+  route('/api/client/device-discord-dm-history',true);
 }

@@ -57,7 +57,7 @@ class GamingTests(unittest.TestCase):
         self.assertEqual(f.events,[])
     def test_slots_and_blocked_exe(self):
         f,_=self.fixture()
-        for slots,want in [([1],2),([1,2],3),([1,2,3],4),([],None),([1,3],None),([1,2,3,4],None)]:
+        for slots,want in [([1],2),([1,2],3),([1,2,3],4),([],None),([1,3],2),([1,2,3,4],None)]:
             self.assertEqual(g.snapshot(f.target,slots,True)['next'],want)
         exe=Path(self.tmp.name)/'powershell.exe';exe.write_bytes(b'test')
         with self.assertRaises(Player2Error): g.approved_target([str(exe),1,2,3])

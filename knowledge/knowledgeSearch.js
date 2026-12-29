@@ -118,6 +118,30 @@ export async function searchKnowledge(
     };
     await inspect(candidates);
 
+    let universalRaw=0,universalFailures=0;
+    if(records.length<limit){
+      try{
+        const page=await firestore.collection("athena_knowledge_index")
+          .where("searchTerms","array-contains-any",terms).limit(15).get();
+        universalRaw=page.size;
+        const current=[];
+        for(const doc of page.docs){
+          if(records.some(r=>r.knowledgeId===doc.id)||! /^[a-f0-9]{64}$/.test(doc.id))continue;
+          const hint=doc.data();
+          try{
+            const r=await getSynchronizedKnowledge(doc.id);
+            if(r&&isSearchableKnowledge(r)&&r.knowledgeId===doc.id&&
+              r.revision===hint.revision&&r.evidenceRevision===hint.evidenceRevision&&
+              r.sharingAuditId===hint.sharingAuditId)current.push(r);
+          }catch{universalFailures++;}
+        }
+        for(const r of rankKnowledgeRecords(query,current,limit)){
+          if(records.length>=limit||records.some(x=>x.knowledgeId===r.knowledgeId))continue;
+          seen.add(r.knowledgeId);records.push(r);
+        }
+      }catch{universalFailures++;}
+    }
+
     if (!records.length) {
       try {
         const fallback=await approvedFallback(
@@ -141,10 +165,10 @@ export async function searchKnowledge(
 
     const diagnostic = records.length
       ? "authorized_match"
-      : primaryFailed || fallbackIncomplete ||
+      : primaryFailed || fallbackIncomplete || universalFailures ||
         failures || scan.secondPageFailed
         ? "retrieval_incomplete"
-        : scan.rawCandidateCount === 0 && fallbackRaw === 0
+        : scan.rawCandidateCount === 0 && fallbackRaw === 0 && universalRaw===0
           ? "no_indexed_or_shared_candidates"
           : !candidates.length && !fallbackEligible
             ? "no_eligible_candidates"
@@ -153,6 +177,7 @@ export async function searchKnowledge(
     Object.assign(scan,{
       diagnostic,
       primaryFailed,
+      universalRaw,universalFailures,
       fallbackRaw,
       fallbackEligible,
       fallbackIncomplete,
@@ -162,7 +187,7 @@ export async function searchKnowledge(
     const result = {
       status: records.length > 0
         ? "found"
-        : failures > 0 || scan.secondPageFailed || primaryFailed || fallbackIncomplete
+        : failures > 0 || universalFailures || scan.secondPageFailed || primaryFailed || fallbackIncomplete
           ? "unavailable"
           : "no_matching_knowledge",
       candidateCount: candidates.length,

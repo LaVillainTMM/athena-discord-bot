@@ -625,12 +625,13 @@ export async function synthesizeSpeech(
     localFirst=
       process.env.ATHENA_LOCAL_TTS_FIRST==='true',
 
-    gate=cloudTts
+    gate=cloudTts,
+    strictVoice=process.env.ATHENA_STRICT_VOICE==="true"
   }={}
 ){
 
   for(const engine of
-    localFirst?['local','cloud']:['cloud','local']
+    strictVoice?['cloud']:localFirst?['local','cloud']:['cloud','local']
   ){
 
     if(
@@ -802,3 +803,30 @@ export async function localAnswer(
 
 export const continuityUnavailable=
   'I heard your request, but my conversation models are temporarily unavailable. I can still answer supported questions from my saved verified research.';
+
+// Configuration is not a running model. Probe the same private endpoint
+// without sending user messages or pulling models.
+export async function localChatHealth({
+  host=process.env.ATHENA_LOCAL_CHAT_HOST,
+  model=process.env.ATHENA_LOCAL_CHAT_MODEL,
+  fetcher=fetch
+}={}){
+  const url=localChatURL(host);
+  if(!url||!["qwen2.5:1.5b","qwen2.5:3b","qwen2.5:7b"].includes(model))
+    return {status:"not_configured"};
+  try{
+    const response=await fetcher(url.replace(/\/chat$/,"/tags"),{redirect:"error",signal:AbortSignal.timeout(3000)});
+    if(!response.ok)return {status:"runtime_unavailable"};
+    const data=await response.json();
+    return {status:Array.isArray(data.models)&&data.models.some(m=>m?.name===model||m?.model===model)
+      ?"model_present":"model_missing",model};
+  }catch{return {status:"runtime_unavailable"};}
+}
+
+// Only narrow conversational acknowledgements; never pretend this is a model.
+export function localAcknowledgement(text){
+  const q=String(text||"").trim().toLowerCase().replace(/^(?:(?:hey|ok|okay)\s+)?athena[,\s]+/,"").replace(/[?.!]+$/,"");
+  if(["hi","hello","hey","are you there","can you hear me","are you listening"].includes(q))
+    return "I received your message. I'm Athena. My conversation service may be limited, but supported local tasks and verified fact lookups can still run.";
+  return null;
+}

@@ -3,7 +3,7 @@ import copy,hashlib,json,os,re,subprocess,sys,tempfile,time
 from pathlib import Path
 from desktopExperience import scope_key,protect,unprotect,ExperienceStore
 from desktopGameAI import capture_client,same_aspect
-from desktopPlayer2 import Player2Error,check,target_path,next_slot
+from desktopPlayer2 import Player2Error,check,target_path,next_slot,next_managed_slot
 from desktopTaskPolicy import safe_file
 
 STATES=('approach','attack','defend','halt')
@@ -373,7 +373,7 @@ def match_session(game,p,seconds,active,foreground,read,make,confirm,emergency,
     focus(); before=set(read())
     if strict_snapshot is not None and before!=set(strict_snapshot['slots']):
         raise Player2Error('Approved controller inventory changed; inspect again')
-    expected=next_slot(before)
+    expected=next_managed_slot(before) if strict_snapshot is not None else next_slot(before)
     if p['version']==3 and expected!=p['slot']:
         raise Player2Error('Controller count changed; select calibration for next available slot')
     focus(); pad=make(); new=None

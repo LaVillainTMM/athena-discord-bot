@@ -40,7 +40,18 @@ public final class RequestMonitor extends Service {
                 token=new DeviceVault(this).load();
                 if(token==null)throw new SecurityException("No enrolled device");
                 rows=AthenaApi.call(token,"android/tasks",AthenaApi.obj("action","list")).getJSONArray("tasks");
-            }catch(Exception e){error=e;}
+            }catch(Exception e){
+                error=e;
+                // A task-service 403 does not by itself revoke device enrollment.
+                if(token!=null&&"Athena HTTP 403".equals(e.getMessage())){
+                    try{AthenaApi.verify(token);error=new java.io.IOException("Task service unavailable");}
+                    catch(SecurityException rejected){error=rejected;}
+                    catch(Exception verifyFailure){
+                        if("Athena HTTP 403".equals(verifyFailure.getMessage())||"Athena HTTP 401".equals(verifyFailure.getMessage()))error=verifyFailure;
+                        else error=new java.io.IOException("Task and identity service unavailable");
+                    }
+                }
+            }
             final JSONArray result=rows;final String key=token;final Exception failure=error;
             main.post(()->{
                 busy=false;if(!running)return;

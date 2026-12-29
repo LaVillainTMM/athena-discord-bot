@@ -15,7 +15,7 @@ export const INDEX_COLLECTION =
   "athena_knowledge_index";
 
 export async function indexKnowledgeRecord(
-  knowledgeId
+  knowledgeId, fence=null
 ) {
   if (
     typeof knowledgeId !== "string" ||
@@ -33,6 +33,7 @@ export async function indexKnowledgeRecord(
 
   return firestore.runTransaction(
     async tx => {
+      if(fence)await fence(tx);
       const authorization =
         await verifyDistributionInTransaction(
           tx,

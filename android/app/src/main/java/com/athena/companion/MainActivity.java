@@ -18,6 +18,10 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService polling=Executors.newSingleThreadExecutor();
+    private boolean pollBusy;
+    private String historyCursor=null,dmCursor=null;
+    private String pendingText=null,pendingRequestId=null;
     private DeviceVault vault;
     private String token,lastReply="";
     private boolean visible,verified,busy,reviewing,vaultUnavailable;
@@ -36,7 +40,8 @@ public final class MainActivity extends Activity {
     }};
     private interface Result {void accept(JSONObject o) throws Exception;}
     private interface Job {JSONObject run() throws Exception;}
-    private void run(Job job,Result result){
+    private void run(Job job,Result result){run(job,result,false);}
+    private void run(Job job,Result result,boolean identityCheck){
         if(!visible||busy) return;
         busy=true; int version=generation;
         worker.execute(()->{
@@ -48,9 +53,9 @@ public final class MainActivity extends Activity {
                 if(!visible||version!=generation||isFinishing()||isDestroyed()) return;
                 if(err!=null){
                     if(err.getMessage()!=null&&err.getMessage().matches("Athena HTTP [0-9]{3}"))
-                        status.setText(err.getMessage()+". Verify pairing and backend.");
+                        status.setText(err.getMessage()+". Request not completed; your message draft is retained.");
                     else status.setText("Request failed ("+err.getClass().getSimpleName()+").");
-                    if(err instanceof SecurityException||"Athena HTTP 401".equals(err.getMessage())||"Athena HTTP 403".equals(err.getMessage())){
+                    if("Athena HTTP 401".equals(err.getMessage())||(identityCheck&&(err instanceof SecurityException||"Athena HTTP 403".equals(err.getMessage())))){
                         verified=false;clearTasks();
                     }
                     return;
@@ -81,6 +86,8 @@ public final class MainActivity extends Activity {
         log=txt("Enter a message or use the microphone to dictate.",15); log.setTextIsSelectable(true);
         input=new EditText(this);input.setHint("Message Athena");input.setTextColor(Color.WHITE);input.setHintTextColor(Color.LTGRAY);input.setMaxLines(4);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4000)});root.addView(input);
         button("Send",()->send());button("Dictate",()->dictate());button("Speak last reply",()->speak());
+        button("Private account history",()->history(false));button("Older account history",()->history(true));
+        button("Discord private DM history",()->discordHistory(false));button("Older Discord DMs",()->discordHistory(true));
         txt("Device requests",20);tasks=txt("Verify this phone to receive requests.",14);
         button("Refresh requests",()->refresh(true));
         button("Enable background request alerts",()->enableAlerts());
@@ -94,7 +101,7 @@ public final class MainActivity extends Activity {
     private void button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setOnClickListener(v->action.run());root.addView(b);}
     @Override protected void onResume(){super.onResume();visible=true;handler.removeCallbacks(tick);handler.post(tick);}
     @Override protected void onPause(){visible=false;verified=false;generation++;reviewing=false;handler.removeCallbacks(tick);stopAudio();super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacks(tick);worker.shutdown();stopAudio();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(tick);worker.shutdown();polling.shutdown();stopAudio();super.onDestroy();}
     private void append(String s){
         String all=log.getText().toString()+"\n\n"+s;
         log.setText(all.substring(Math.max(0,all.length()-18000)));
@@ -117,11 +124,12 @@ public final class MainActivity extends Activity {
         if(!visible||busy) return;
         String id=token==null?"the old device":LaunchPolicy.id(token);
         new AlertDialog.Builder(this).setTitle("Forget local pairing?").setMessage("First revoke the enrollment in your private Athena Discord DM: Athena revoke android "+id+". Forgetting locally does not revoke the server record.").setNegativeButton("Cancel",null).setPositiveButton("Forget locally",(d,w)->{
-            try{RequestAlerts.stop(this);vault.forget();vaultUnavailable=false;token=null;verified=false;generation++;clearTasks();status.setText("Local pairing removed.");}catch(Exception e){status.setText("Could not clear pairing.");}
+            try{RequestAlerts.stop(this);vault.forget();vaultUnavailable=false;token=null;verified=false;historyCursor=null;dmCursor=null;pendingText=null;pendingRequestId=null;generation++;clearTasks();status.setText("Local pairing removed.");}catch(Exception e){status.setText("Could not clear pairing.");}
         }).show();
     }
     private void verify(){
         if(token==null){status.setText("Copy a pairing request first.");return;}
+        if(busy)return;
         final String key=token;
         run(()->AthenaApi.verify(key),o->{verified=true;status.setText("Authenticated Android device. Owner "+o.getString("discordId").substring(0,4)+"…");
             if(RequestAlerts.enabled(this)){
@@ -129,7 +137,7 @@ public final class MainActivity extends Activity {
             }else if(!askedAlerts){
                 askedAlerts=true;enableAlerts();
             }
-            refresh(false);});
+            refresh(false);},true);
     }
     private void enableAlerts(){
         if(!ready())return;
@@ -172,7 +180,7 @@ public final class MainActivity extends Activity {
     private void send(){
         if(!ready())return;
         String text=input.getText().toString().trim();if(text.isEmpty())return;
-        stopAudio();String name=LaunchPolicy.directLaunch(text);
+        stopAudio();String name=LaunchPolicy.remoteLaunch(text)?null:LaunchPolicy.directLaunch(text);
         if(name!=null){
             String pkg=resolve(name);
             if(pkg==null){append("Athena: No unique installed launchable app. Use exact displayed name or package.");return;}
@@ -185,9 +193,45 @@ public final class MainActivity extends Activity {
                 });
             }).show();return;
         }
-        final String key=token;append("You: "+text);input.setText("");
-        run(()->AthenaApi.call(key,"chat",AthenaApi.obj("text",text,"fullSystem",false)),o->{
-            lastReply=o.getString("reply");append("Athena: "+lastReply);
+        final String key=token;
+        if(!text.equals(pendingText)){pendingText=text;pendingRequestId=UUID.randomUUID().toString();}
+        final String requestId=pendingRequestId;
+        status.setText("Sending message to Athena…");
+        run(()->AthenaApi.call(key,"chat",AthenaApi.obj("text",text,"fullSystem",false,"requestId",requestId)),o->{
+            lastReply=o.getString("reply");
+            append("You: "+text+"\nAthena: "+lastReply);
+            if(!"unavailable".equals(o.optString("replyStatus"))&&text.equals(input.getText().toString().trim())){input.setText("");pendingText=null;pendingRequestId=null;}
+            status.setText("unavailable".equals(o.optString("replyStatus"))?"Reply unavailable; draft retained.":o.optBoolean("historySaved",true)?"Reply received.":"Reply received; account history storage failed.");
+        });
+    }
+    private void history(boolean older){
+        if(!ready())return;
+        if(older&&historyCursor==null){status.setText("No older page is available.");return;}
+        final String cursor=older?historyCursor:null,key=token;
+        run(()->AthenaApi.call(key,"device-history",AthenaApi.obj("cursor",cursor==null?JSONObject.NULL:cursor,"consent",true)),o->{
+            JSONArray rows=o.getJSONArray("messages");
+            if(rows.length()==0)append("No matching private conversation pairs in this page; older records may exist.");
+            for(int i=0;i<Math.min(rows.length(),25);i++){
+                JSONObject row=rows.getJSONObject(i);
+                append(row.optString("at")+" | "+row.optString("platform")+"\nYou: "+row.optString("text")+"\nAthena: "+row.optString("reply"));
+            }
+            historyCursor=o.isNull("nextCursor")?null:o.optString("nextCursor",null);
+            status.setText(historyCursor==null?"End of available account history.":"Older page available.");
+        });
+    }
+    private void discordHistory(boolean older){
+        if(!ready())return;
+        if(older&&dmCursor==null){status.setText("No older Discord page available.");return;}
+        final String cursor=older?dmCursor:null,key=token;
+        run(()->AthenaApi.call(key,"device-discord-dm-history",AthenaApi.obj("cursor",cursor==null?JSONObject.NULL:cursor,"consent",true)),o->{
+            JSONArray rows=o.getJSONArray("messages");
+            for(int i=0;i<Math.min(rows.length(),25);i++){
+                JSONObject row=rows.getJSONObject(i);
+                append(row.optString("at")+" | Discord "+row.optString("speaker")+"\n"+row.optString("text"));
+            }
+            if(rows.length()==0)append("No displayable messages in this private Discord page.");
+            dmCursor=o.isNull("nextCursor")?null:o.optString("nextCursor",null);
+            status.setText(dmCursor==null?"End of available Discord DMs.":"Older Discord messages available.");
         });
     }
     private void dictate(){
@@ -211,6 +255,7 @@ public final class MainActivity extends Activity {
         final String key=token,reply=lastReply.substring(0,Math.min(600,lastReply.length()));
         stopAudio();
         run(()->AthenaApi.call(key,"speech",AthenaApi.obj("text",reply)),o->{
+            status.setText("Speaking using "+o.optString("voice","configured voice"));
             byte[] bytes=Base64.decode(o.getString("audio"),Base64.DEFAULT);
             if(bytes.length<100||bytes.length>1000000)throw new IOException("Invalid speech");
             audioFile=File.createTempFile("athena-voice-",".mp3",getCacheDir());
@@ -229,12 +274,22 @@ public final class MainActivity extends Activity {
             row.optString("app"),row.optString("status"),row.optLong("expiresAt"),System.currentTimeMillis());
     }
     private void refresh(boolean manual){
-        if(!visible||busy||reviewing||!verified||token==null){
+        if(!visible||pollBusy||reviewing||!verified||token==null){
             if(manual)status.setText("Verify this phone and finish any active request.");
             return;
         }
         String key=token,own=LaunchPolicy.id(key);
-        run(()->AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","list")),o->{
+        final int version=generation;
+        pollBusy=true;
+        polling.execute(()->{
+            JSONObject result=null;
+            try{result=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","list"));}catch(Exception ignored){}
+            final JSONObject o=result;
+            handler.post(()->{
+            pollBusy=false;
+            if(!visible||version!=generation||isDestroyed()||reviewing)return;
+            if(o==null){tasks.setText("Task queue unavailable; chat and pairing are unchanged.");return;}
+            try{
             taskButtons.removeAllViews();JSONArray rows=o.getJSONArray("tasks");int count=0;
             for(int i=0;i<Math.min(rows.length(),32);i++){
                 JSONObject row=rows.getJSONObject(i);
@@ -243,6 +298,8 @@ public final class MainActivity extends Activity {
                 b.setOnClickListener(v->review(row));taskButtons.addView(b);count++;
             }
             tasks.setText(count==0?"No queued requests.":count+" request(s) need local approval.");
+            }catch(Exception ex){tasks.setText("Task response invalid.");}
+            });
         });
     }
     private void review(JSONObject row){
@@ -258,6 +315,7 @@ public final class MainActivity extends Activity {
     }
     private void claim(JSONObject row,String key,String pkg){
         if(!ready()||!validTask(row,LaunchPolicy.id(key)))return;
+        if(pkg==null){status.setText("No exact installed launcher. Open Show installed app names and request the exact label or package.");return;}
         TaskTicket t=new TaskTicket(row.optString("id"),row.optString("target"),row.optString("kind"),
             row.optString("app"),pkg,row.optLong("expiresAt"));
         startActivity(RequestAlerts.intent(this,t,true));

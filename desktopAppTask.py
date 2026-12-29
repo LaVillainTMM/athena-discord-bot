@@ -222,6 +222,7 @@ def run(store,expected,active,authorize,notify=lambda _:None,act=apply):
         elif outcome in ('blocked','uncertain') and state is None: updated=dict(pending,status=outcome)
         else: raise ValueError('Invalid operation outcome')
         store.save(updated,pending,active);current=updated
+        notify('Operation '+outcome+' | '+str(len(current['done']))+'/'+str(len(current['plan']))+' controls verified')
         if outcome!='verified': break
     return current
 

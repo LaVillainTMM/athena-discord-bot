@@ -1,3 +1,5 @@
+import {observedCommunication} from "./core/observedCommunication.js";
+import {cloudChatReady,geminiCall} from "./core/serviceContinuity.js";
 import { admin, firestore } from "./firebase.js";
 import { v4 as uuidv4 } from "uuid";
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -52,6 +54,7 @@ function messagesCol(athenaUserId) {
 ────────────────────────────────────────────────────── */
 async function analyzeIndividualStyle(displayName, messages) {
   if (!messages || messages.length < 2) return null;
+  if(!cloudChatReady())return observedCommunication(messages);
 
   const sample = messages.slice(-80).join("\n");
   const prompt = `
@@ -78,12 +81,12 @@ Respond with this exact JSON shape:
 
   try {
     const model = await getGeminiModel();
-    const result = await model.generateContent(prompt);
+    const result = await geminiCall(()=>model.generateContent(prompt));
     const text = result.response.text().trim().replace(/```json|```/g, "").trim();
     return JSON.parse(text);
   } catch (err) {
     console.error(`[VoiceRecognition] Style analysis failed for ${displayName}:`, err.message);
-    return null;
+    return observedCommunication(messages);
   }
 }
 
@@ -450,38 +453,26 @@ export async function finalizeVoiceSession(session) {
 ────────────────────────────────────────────────────── */
 export async function buildStyleProfileFromHistory(athenaUserId) {
   try {
-    /* Fetch up to 200 recent messages for this user from Firebase */
-    const snap = await messagesCol(athenaUserId)
-      .orderBy("timestamp", "desc")
-      .limit(200)
-      .get();
-
-    if (snap.empty) return null;
-
-    const messages = [];
-    snap.forEach(doc => {
-      const d = doc.data();
-      if (d.role === "user" && d.content && d.content.length > 3) {
-        messages.push(d.content);
-      }
-    });
-
-    if (messages.length < 5) return null;
-
-    /* Get display name from voice profile or user profile */
-    const vpDoc = await voiceProfilesCol().doc(athenaUserId).get();
-    const displayName = vpDoc.exists
-      ? vpDoc.data().displayName
-      : athenaUserId;
-
-    const style = await analyzeIndividualStyle(displayName, messages.reverse());
-    if (!style) return null;
+    const vpDoc=await voiceProfilesCol().doc(athenaUserId).get();
+    if(!vpDoc.exists||vpDoc.data().athenaUserId!==athenaUserId)return null;
+    const discordId=vpDoc.data().discordId;
+    if(!/^\d{17,20}$/.test(discordId||""))return null;
+    // Canonical cross-platform pairs, not the unused nested message path.
+    // Bound the sample and require the same account and private scope.
+    const snap=await firestore.collection("messages").where("athena_user_id","==",athenaUserId)
+      .where("discord_user_id","==",discordId).orderBy("createdAt","desc").limit(120).get();
+    const messages=snap.docs.map(doc=>doc.data()).filter(d=>d.athena_user_id===athenaUserId&&
+      d.discord_user_id===discordId&&d.conversation_scope==="private_dm"&&d.is_ai_response===true&&typeof d.text==="string")
+      .map(d=>d.text);
+    const style=observedCommunication(messages.reverse());
+    if(!style)return null;
+    const displayName=vpDoc.data().displayName||"registered account";
 
     /* Store the derived style on the voice profile */
     await voiceProfilesCol().doc(athenaUserId).set(
       {
         communicationStyle: style,
-        "voiceCharacteristics.samplesCollected": messages.length,
+        "voiceCharacteristics.samplesCollected": style.samples,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       },
       { merge: true }

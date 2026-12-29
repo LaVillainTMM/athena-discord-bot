@@ -9,8 +9,8 @@ import {
 } from "./knowledgeRepository.js";
 
 import {
-  evaluateEvidence
-} from "./knowledgeValidator.js";
+  evaluateCorroboration
+} from "./approvedCorroborationPolicy.js";
 
 import {
   buildKnowledgeSearchTerms
@@ -309,7 +309,7 @@ export async function promoteKnowledge(
         });
 
       const assessment =
-        evaluateEvidence(evidence);
+        evaluateCorroboration(evidence);
 
       if (
         !assessment.eligibleForApproval

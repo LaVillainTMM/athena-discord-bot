@@ -706,7 +706,7 @@ export async function speak(
     state.speakingNow = true;
 
     try {
-      if (process.env.AZURE_SPEECH_KEY || localTtsEnabled()) {
+      if (process.env.ATHENA_STRICT_VOICE==="true" || process.env.AZURE_SPEECH_KEY || localTtsEnabled()) {
         const filepath =
           `/tmp/voice_${Date.now()}.mp3`;
 

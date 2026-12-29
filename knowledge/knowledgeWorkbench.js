@@ -13,6 +13,7 @@ const lanes={
   snapshots:["athena_source_snapshots","submittedBy"],
   candidates:["athena_claim_candidates","submittedBy"],
   claims:["athena_claims","knowledgeScope","general"],
+  ready_claims:["athena_claims","verificationStatus","awaiting_approval"],
   legacy:["athena_legacy_migration","status","triaged"]
 };
 export function batchItems(items) {
@@ -60,8 +61,8 @@ export function workbenchRow(lane,id,d,uid) {
   if(lane==="candidates"&&d.candidateId===id&&d.submittedBy===uid)
     return {id,snapshotId:d.snapshotId,status:d.registrationStatus||d.privacyReviewStatus,
       knowledgeId:d.knowledgeId||null,evidenceId:d.evidenceId||null};
-  if(lane==="claims"&&d.knowledgeId===id&&d.knowledgeScope==="general")
-    return {id,status:d.verificationStatus,classification:d.classification,shared:d.sharedRetrievalAllowed===true};
+  if((lane==="claims"||lane==="ready_claims")&&d.knowledgeId===id&&d.knowledgeScope==="general")
+    return {id,status:d.verificationStatus,classification:d.classification,shared:d.sharedRetrievalAllowed===true,...(lane==="ready_claims"?{evidenceRevision:d.evidenceRevision??null,assessedEvidenceRevision:d.assessedEvidenceRevision??null,eligible:d.evidenceAssessment?.eligibleForApproval===true&&d.evidenceRevision===d.assessedEvidenceRevision}:{} )};
   if(lane==="legacy"&&d.migrationId===id&&d.status==="triaged")
     return {id,status:d.status,reviewRoute:d.reviewRoute,preparationStatus:d.preparationStatus};
   return null;

@@ -9,7 +9,7 @@ import desktopCombat as combat
 import desktopGameLive as live
 from desktopExperience import ExperienceStore,scope_key,protect,unprotect
 from desktopGameAI import capture_client
-from desktopPlayer2 import Player2Error,check,target_path,foreground_target,xinput_reader,next_slot
+from desktopPlayer2 import Player2Error,check,target_path,foreground_target,xinput_reader,next_managed_slot
 
 LIMIT=131072
 MAX_COUNT=1000
@@ -49,7 +49,7 @@ def snapshot(t,slots,adapter):
     if (not isinstance(slots,list) or slots!=sorted(set(slots)) or
         any(type(v) is not int or not 1<=v<=4 for v in slots) or type(adapter) is not bool):
         raise ValueError('Invalid controller inventory')
-    try: available=next_slot(slots)
+    try: available=next_managed_slot(slots)
     except Player2Error: available=None
     return dict(target=list(t),slots=slots,next=available,adapter=adapter)
 
@@ -268,7 +268,9 @@ def adaptive(p,data,target,guard,pulse,seconds,clock,sleep,capture=None):
         until=min(end-.35,clock()+1.65);previous=None;stable=0
         while clock()<until and observations<1000:
             if guard()!=combat.ZERO: raise Player2Error('Controller not neutral during observation')
-            started=clock();frame=cap(target)
+            started=clock()
+            try: frame=cap(target)
+            except (ValueError,OSError): frame=None
             if guard()!=combat.ZERO: raise Player2Error('Controller not neutral after observation')
             observations+=1
             state=combat.classify(frame,p) if frame is not None and clock()-started<=.65 else None

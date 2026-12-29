@@ -138,15 +138,14 @@ test('cursor and text length validated',async()=>{
 });
 
 test('route authorization and rate limit',async()=>{
-  let handler;
+  const handlers=new Map();
 
   const {client,calls}=fixture([]);
 
   registerDirectDmHistory(
     {
       post:(path,...f)=>{
-        assert.equal(path,'/api/client/discord-dm-history');
-        handler=f.at(-1);
+        handlers.set(path,f.at(-1));
       }
     },
     ()=>{},
@@ -154,10 +153,10 @@ test('route authorization and rate limit',async()=>{
     client
   );
 
-  const run=async(account,body)=>{
+  const run=async(account,body,path="/api/client/discord-dm-history")=>{
     let result;
 
-    await handler(
+    await handlers.get(path)(
       {athenaClient:account,body},
       {
         sendStatus(n){result=n},
@@ -186,4 +185,8 @@ test('route authorization and rate limit',async()=>{
   );
 
   assert.equal(calls.length,2);
+  const devicePath="/api/client/device-discord-dm-history";
+  assert.equal(await run({owner,identity:"i",device:{platform:"android",scopes:[]}}, {cursor:null,consent:true},devicePath),403);
+  assert.equal(await run({owner,identity:"i",device:{platform:"android",scopes:["owner_chat"]}}, {cursor:null,consent:false},devicePath),400);
+  assert.equal(await run({owner,identity:"i",device:{platform:"android",scopes:["owner_chat"]}}, {cursor:null,consent:true},devicePath),429);
 });

@@ -20,6 +20,7 @@ export function voiceProfileStatus(env=process.env){
   const cloud=Boolean(env.AZURE_SPEECH_KEY);
   const local=env.ATHENA_LOCAL_TTS==="true";
 
+  if(env.ATHENA_STRICT_VOICE==="true")return "Strict preferred voice: "+AZURE_VOICE+". "+(cloud?"Azure configured; playback not tested.":"Azure not configured; speech unavailable. No alternate voice.");
   const order=local&&env.ATHENA_LOCAL_TTS_FIRST==="true"
     ? ["configured local",...(cloud?[AZURE_VOICE]:[])]
     : [...(cloud?[AZURE_VOICE]:[]),...(local?["configured local"]:[])];

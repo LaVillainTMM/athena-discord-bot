@@ -2,7 +2,7 @@ import {admin,firestore} from "../firebase.js";
 import {runDueJob} from "../lib/researchControl.js";
 import {workerLifecycle} from "./workerLifecycle.js";
 import {createCompletion} from "./knowledgeCompletion.js";
-import {runAutonomousMetadata} from "./autonomousMetadataWorker.js";
+import {runAutonomousMetadata,acquireLegacyMetadata} from "./autonomousMetadataWorker.js";
 import {recoverSearchIndex} from "./recoveryPolicy.js";
 import {verifyDistributionInTransaction} from "./knowledgeDistributionGateRepository.js";
 
@@ -72,7 +72,7 @@ export function startKnowledgeCompletion() {
   const tick=()=>void workerLifecycle.run(async()=>{
     // Separate outcomes: a failed index or preparation job must not starve
     // independently leased registry acquisition and approval.
-    for (const job of [completion.cycle,repairAuthorizedIndex,runAutonomousMetadata]) {
+    for (const job of [completion.cycle,repairAuthorizedIndex,runAutonomousMetadata,acquireLegacyMetadata]) {
       try { await job(); } catch { console.warn("[KnowledgeCompletion] Job held:",job.name); }
     }
   }).catch(()=>console.warn(

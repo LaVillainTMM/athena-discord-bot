@@ -8,6 +8,7 @@ export function historyRow(data,account){
     data.athena_user_id!==account.identity||
     data.discord_user_id!==account.owner||
     !['private_dm','shared'].includes(data.conversation_scope)||
+    (account.privateOnly===true&&data.conversation_scope!=="private_dm")||
     !['discord','desktop','mobile','web','xbox'].includes(data.platform)||
     data.is_ai_response!==true||
     typeof data.text!=='string'||

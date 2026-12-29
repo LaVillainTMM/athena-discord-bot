@@ -14,7 +14,7 @@ final class AthenaApi {
         return o;
     }
     static JSONObject call(String token,String endpoint,JSONObject body) throws Exception {
-        if(!LaunchPolicy.token(token)||!endpoint.matches("me|chat|speech|android/tasks"))
+        if(!LaunchPolicy.token(token)||!endpoint.matches("me|chat|speech|android/tasks|device-history|device-discord-dm-history"))
             throw new IllegalArgumentException("Invalid request");
         HttpsURLConnection c=(HttpsURLConnection)new URL(BASE+endpoint).openConnection();
         try{

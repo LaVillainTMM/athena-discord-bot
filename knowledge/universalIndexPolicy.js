@@ -1,3 +1,4 @@
+import {buildKnowledgeSearchTerms} from "./knowledgeSearchPolicy.js";
 
 import {
   isSharedKnowledgeAuthorized
@@ -84,20 +85,7 @@ export function buildUniversalIndexEntry(
     );
   }
 
-  const searchTerms = [
-    record.title,
-    record.subject,
-    ...subjects,
-    ...(Array.isArray(record.concepts)
-      ? record.concepts
-      : [])
-  ]
-    .filter(value => typeof value === "string")
-    .join(" ")
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(term => term.length >= 2);
+  const searchTerms=buildKnowledgeSearchTerms(record);
 
   return {
     knowledgeId,

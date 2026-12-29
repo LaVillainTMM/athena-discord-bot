@@ -70,6 +70,7 @@ public final class TaskApprovalActivity extends Activity {
                 if(!ticket.id.equals(result.optString("id"))||!"declined".equals(result.optString("status")))throw new SecurityException("Invalid receipt");
                 showResult(ticket.app+": request denied.");return;
             }
+            if(!ticket.exactPackage(AppLauncher.resolve(this,ticket.app))){showResult(ticket.app+": no exact installed launcher; request not claimed.");return;}
             JSONObject response=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","claim","id",ticket.id,"consent",true));
             nonce=response.optString("claim");
             JSONObject claimed=response.getJSONObject("task");
@@ -85,7 +86,7 @@ public final class TaskApprovalActivity extends Activity {
             });
             main.post(action);
             String outcome;
-            try{outcome=action.get(15,TimeUnit.SECONDS);}catch(Exception e){action.cancel(false);outcome="failed";}
+            try{outcome=action.get(15,TimeUnit.SECONDS);}catch(Exception e){action.cancel(false);showResult(ticket.app+": execution outcome uncertain. Check the phone; do not automatically retry.");return;}
             JSONObject result=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","finish","id",ticket.id,"claim",nonce,
               "outcome",AthenaApi.obj("status",outcome))).getJSONObject("task");
             if(!ticket.id.equals(result.optString("id"))||result.optJSONObject("outcome")==null||

@@ -10,6 +10,8 @@ public class LaunchPolicyTest {
         check(pair.startsWith("Athena pair android "+id+" "));check(!pair.contains(token));
         check("Dragon Ball Legends".equals(LaunchPolicy.directLaunch("Athena, open Dragon Ball Legends")));
         check("".equals(LaunchPolicy.directLaunch("open https://example.com")));
+        check(LaunchPolicy.remoteLaunch("Athena, start Dragon Ball Legends on my phone"));
+        check(!LaunchPolicy.remoteLaunch("open OneNote"));
         Map<String,String> apps=new HashMap<>();apps.put("com.a","OneNote");apps.put("com.b","Dragon Ball Legends");
         check("com.a".equals(LaunchPolicy.unique("OneNote",apps,"own")));
         check("com.b".equals(LaunchPolicy.unique("com.b",apps,"own")));

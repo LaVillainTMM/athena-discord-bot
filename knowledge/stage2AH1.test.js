@@ -171,6 +171,7 @@ function fixture(
       json:()=> (req,res,next)=>next()
     },
 
+    deviceCommand:()=>null,
     desktopAction:()=> 'open_blender'
   };
 

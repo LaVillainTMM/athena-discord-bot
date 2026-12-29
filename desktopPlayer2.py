@@ -171,6 +171,13 @@ def next_slot(before):
     return len(before)+1
 
 
+def next_managed_slot(before):
+    slots=set(before)
+    if 1 not in slots or len(slots)>3 or any(type(v) is not int or v not in (1,2,3,4) for v in slots):
+        raise Player2Error('Require a human controller in slot 1 and a free slot 2-4')
+    return next(i for i in (2,3,4) if i not in slots)
+
+
 def practice(game,active,foreground,read,make,confirm,
              clock=time.monotonic,sleep=time.sleep,adaptive=None):
     def pause():

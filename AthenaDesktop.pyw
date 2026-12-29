@@ -4814,7 +4814,7 @@ def managed_game_task(action):
             label+'\nIs this the exact permitted offline local game you intend Athena to use?'):
             return
         if action=='play' and (next_player is None or not s['adapter']):
-            info('No eligible next XInput slot or existing virtual controller package. Connect 1–3 controllers in contiguous slots starting at 1. '
+            info('No eligible next XInput slot or existing virtual controller package. Connect a human controller in slot 1 and leave a free slot 2–4. Confirm actual in-game player assignment. '
                  'An installed compatible adapter and driver are required; no installation attempted.');return
         mode=resource_dialog(simpledialog.askstring,'Local game mode',
             'Type versus or coop. Only local/offline modes where automated accessibility/controller input is permitted.',initialvalue='versus')

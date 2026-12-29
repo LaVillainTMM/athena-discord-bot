@@ -42,7 +42,8 @@ public final class LaunchPolicy {
         String goal=m.group(1).trim();
         return appName(goal)?goal:"";
     }
-    private static String norm(String s){return s.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
+    public static boolean remoteLaunch(String text){return text!=null&&text.trim().matches("(?i)^(?:athena[,\\s]+)?(?:open|start|launch)\\s+.{1,100}\\s+on\\s+.{1,48}$");}
+    private static String norm(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKC).trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
     public static String unique(String name,Map<String,String> labels,String own){
         if(!appName(name)) return null;
         Set<String> matches=new HashSet<>();

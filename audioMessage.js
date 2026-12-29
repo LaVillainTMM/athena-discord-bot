@@ -90,7 +90,7 @@ export async function renderAssistantSpeech(text) {
   const filepath=join(tmpdir(),'athena_shared_'+randomBytes(16).toString('hex')+'.mp3');
   try {
     let engine='gtts';
-    if(process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
+    if(process.env.ATHENA_STRICT_VOICE==="true"||process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
       engine=await synthesizeSpeech(text,filepath,{
         cloud:process.env.AZURE_SPEECH_KEY?generateWithAzure:undefined
       });
@@ -131,7 +131,7 @@ export async function sendAudioMessage(channel, text, label = "athena_voice") {
   const filepath = `/tmp/${safeName}_${Date.now()}.mp3`;
 
   try {
-    if(process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
+    if(process.env.ATHENA_STRICT_VOICE==="true"||process.env.AZURE_SPEECH_KEY||localTtsEnabled()){
 
       await synthesizeSpeech(audioText,filepath,{
         cloud:process.env.AZURE_SPEECH_KEY?generateWithAzure:undefined

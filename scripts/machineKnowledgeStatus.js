@@ -22,10 +22,10 @@ try{
   const states={};
   for(const id of ["knowledge_inventory","legacy_review_v1","universal_index"]){
     const d=(await col("athena_worker_status").doc(id).get()).data()||{};
-    states[id]={status:d.status||"missing",endOfCollection:d.endOfCollection??null,totalInspected:d.totalInspected??null,completedSweeps:d.completedSweeps??null};
+    states[id]={status:d.status||"missing",endOfCollection:d.endOfCollection??null,totalInspected:d.totalInspected??null,completedSweeps:d.completedSweeps??null,leaseVersion:d.leaseVersion??null,leaseUntil:d.leaseUntil??null,nextRunAt:d.nextRunAt??null,requiresLegacyRecovery:["running","held_after_failure"].includes(d.status)&&d.leaseVersion!==1};
   }
   const jobs={};
-  for(const id of ["machine_metadata_approval_v1","knowledge_completion_v1","knowledge_completion_index_v1","reviewed_knowledge_assessment"]){
+  for(const id of ["machine_metadata_approval_v1","machine_legacy_metadata_acquisition_v1","knowledge_completion_v1","knowledge_completion_index_v1","reviewed_knowledge_assessment"]){
     const d=(await col("athena_research_jobs").doc(id).get()).data()||{};
     jobs[id]={lastSuccessAt:d.lastSuccessAt||null,lastAttemptAt:d.lastAttemptAt||null,leaseUntil:d.leaseUntil||null};
   }
@@ -33,6 +33,8 @@ try{
   const result={
     enabled:metadataApprovalEnabled(),
     inventory:await count(col("athena_knowledge")),
+    generalIndexEntries:await count(col("athena_knowledge_index")),
+    officialRecallRecords:await count(col("athena_verified_official_recalls")),
     generalSharedFlags:await count(col("athena_knowledge").where("sharedRetrievalAllowed","==",true)),
     preparedMigrations:await count(col("athena_legacy_migration").where("preparationStatus","==","proposal_prepared")),
     discoveredSourceRecords:await count(col("athena_research_sources")),
@@ -42,7 +44,7 @@ try{
     unexpiredMachineReceipts:await count(approvals.where("expiresAt",">",Date.now())),
     matchedMetadataReceipts:await count(col(MATCHES)),
     statuses,states,jobs,
-    flags:Object.fromEntries(["ATHENA_INVENTORY_WORKER","ATHENA_INVENTORY_CONTINUOUS","ATHENA_LEGACY_MIGRATION","ATHENA_AUTO_PUBLIC_METADATA_APPROVAL","ATHENA_KNOWLEDGE_COMPLETION"].map(k=>[k,process.env[k]==="true"])),
+    flags:Object.fromEntries(["ATHENA_LEGACY_REVIEW","ATHENA_INDEX_WORKER","ATHENA_SOURCE_DISCOVERY","ATHENA_KNOWLEDGE_ACQUISITION","ATHENA_KNOWLEDGE_ASSESSMENT","ATHENA_INVENTORY_WORKER","ATHENA_INVENTORY_CONTINUOUS","ATHENA_LEGACY_MIGRATION","ATHENA_AUTO_PUBLIC_METADATA_APPROVAL","ATHENA_KNOWLEDGE_COMPLETION"].map(k=>[k,process.env[k]==="true"])),
     notice:"Receipt counts are not unique claims or proof of current retrieval. Only revalidated rows are usable; general verification remains separate."
   };
   // An actual proof of live registry retrieval, without printing the title or record.

@@ -1,3 +1,6 @@
+import {structuredFactRequest,structuredFactReply} from "./knowledge/structuredFactRouting.js";
+import {fetchResearchJSON as registryFetch} from "./knowledge/sourceDiscovery.js";
+import {runDueJob as registryJob} from "./lib/researchControl.js";
 import {
   workerLifecycle
 } from "./knowledge/workerLifecycle.js";
@@ -63,12 +66,12 @@ import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "./knowledge/pu
 import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "./knowledge/publicEvidenceIntegration.js";
 import { loadActiveMemory, memoryBlock } from "./memory/memoryIndex.js";
 import { EVENT_REASONING_INSTRUCTIONS, groundedSourceLinks } from "./knowledge/eventEvidencePolicy.js";
-import { buildLiveInvestigationBlock } from "./knowledge/investigationContext.js";
+import { buildLiveInvestigationBlock,localInvestigationBlock } from "./knowledge/investigationContext.js";
 import { handlePersonalTaskCommand } from "./strategy/athenaGoalManager.js";
 import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import {cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
+import {localAcknowledgement,cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
 import {chatModels,recoverConversation} from "./core/conversationRecovery.js";
 import { admin, firestore } from "./firebase.js";
 import {deviceCommand,handleDeviceDM} from "./api/deviceCommands.js";
@@ -1000,6 +1003,12 @@ async function getAthenaResponse(
     return recentLearning(firestore,{voice:Boolean(options.voice)});
   }
 
+  const registryRequest=structuredFactRequest(options.recallQuery||content);
+  if(registryRequest){
+    if(options.isCurrent&&!options.isCurrent())return "";
+    const reply=await structuredFactReply(firestore,registryRequest,{fetchJSON:registryFetch,runJob:registryJob});
+    return options.isCurrent&&!options.isCurrent()?"":reply;
+  }
   if(publicFactQuestion(options.recallQuery || content)){
 
     if(options.isCurrent && !options.isCurrent())return "";
@@ -1365,6 +1374,7 @@ const fullMessage =
 
       publicEvidenceBlock(publicEvidence)+
       buildCognitiveKnowledgeBlock(knowledgeResult)+
+      localInvestigationBlock(content,knowledgeResult)+
       olderMemoryBlock+
       JSON.stringify(historyEntries.slice(-8)),
 
@@ -1385,7 +1395,7 @@ const fullMessage =
         replySource
       );
 
-      return continuityUnavailable;
+      return localAcknowledgement(options.recallQuery||content)||continuityUnavailable;
     }
   }
 
@@ -1934,6 +1944,11 @@ async function generateRetainedVoiceResponse(
     return isActive()?answer:null;
   }
 
+  const registryRequest=structuredFactRequest(request.request);
+  if(registryRequest){
+    const reply=await structuredFactReply(firestore,registryRequest,{fetchJSON:registryFetch,runJob:registryJob});
+    return isActive()?reply:null;
+  }
   if(publicFactQuestion(request.request)){
 
     const reply=await publicFactAnswer(
@@ -2033,7 +2048,7 @@ Provide additional detail when requested.
       {voice:true,current:isActive}
     );
 
-    return isActive()?(fallback||continuityUnavailable):null;
+    return isActive()?(fallback||localAcknowledgement(request.request)||continuityUnavailable):null;
   }
 
   if (!isActive()) return null;
@@ -2053,7 +2068,7 @@ Provide additional detail when requested.
     {voice:true,current:isActive}
   );
 
-  return isActive()?(fallback||continuityUnavailable):null;
+  return isActive()?(fallback||localAcknowledgement(request.request)||continuityUnavailable):null;
 }
 
 /* ---------------- DELIVERY AUTHORIZATION ---------------- */

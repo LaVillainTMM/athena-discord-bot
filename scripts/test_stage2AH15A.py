@@ -33,5 +33,5 @@ class NotificationRoutes(unittest.TestCase):
         self.assertNotIn('startActivity(',approval)
     def test_desktop_syntax_and_android_version(self):
         ast.parse(pathlib.Path('AthenaDesktop.pyw').read_text(encoding='utf-8-sig'))
-        self.assertIn('versionCode 2',pathlib.Path('android/app/build.gradle').read_text())
+        self.assertGreaterEqual(int(__import__('re').search(r'versionCode\s+(\d+)',pathlib.Path('android/app/build.gradle').read_text()).group(1)),2)
 if __name__=='__main__':unittest.main()
