@@ -271,3 +271,150 @@ window.athenaMakeFace = (root,advanced=false) => {
         }
     };
 };
+
+// Opt-in adapter for independently verified existing-rig exports.
+// The generated-avatar path is unchanged.
+
+window.athenaMakeExistingFace = (root,roles) => {
+
+    const allowed=new Set([
+        'A','O','E','M',
+        'Blink','Blink.L','Blink.R',
+        'Smile','Frown','BrowUp','BrowDown'
+    ]);
+
+    if (
+        !Array.isArray(roles)
+        || !roles.length
+        || new Set(roles).size!==roles.length
+        || roles.some(n=>!allowed.has(n))
+        || (
+            roles.includes('Blink')
+            && (
+                roles.includes('Blink.L')
+                || roles.includes('Blink.R')
+            )
+        )
+    ) return null;
+
+    const names=new Set(roles);
+    const controls=[];
+    const found=new Set();
+
+    let invalid=false;
+
+    root.traverse(o=>{
+
+        const influences=o.morphTargetInfluences;
+        const dict=o.morphTargetDictionary;
+
+        if (!dict || !influences) return;
+
+        const indices=new Set();
+
+        for (const [name,index] of Object.entries(dict)) {
+
+            if (!name.startsWith('AthenaExisting_')) continue;
+
+            const role=name.slice('AthenaExisting_'.length);
+
+            if (
+                !names.has(role)
+                || !Number.isInteger(index)
+                || index<0
+                || index>=influences.length
+                || indices.has(index)
+            ) {
+
+                invalid=true;
+                continue;
+            }
+
+            indices.add(index);
+            found.add(role);
+
+            controls.push({role,influences,index});
+        }
+    });
+
+    if (
+        invalid
+        || found.size!==names.size
+    ) return null;
+
+    return (state,seconds,dt)=>{
+
+        if (
+            !Number.isFinite(seconds)
+            || !Number.isFinite(dt)
+            || seconds<0
+        ) return;
+
+        const blink=Math.max(
+            0,
+            1-Math.abs(seconds%4.2-3.88)/.14
+        );
+
+        const next={
+            Blink:blink,
+            'Blink.L':blink,
+            'Blink.R':blink
+        };
+
+        const talking=window.athenaFaceSpeaking===true;
+
+        const mouth=speechMouth(seconds);
+
+        ['A','O','E','M'].forEach(
+            (n,i)=>next[n]=talking?mouth[i]:0
+        );
+
+        if (
+            !talking
+            && (state==='wave'||state==='appear')
+        ) next.Smile=.6;
+
+        if (
+            !talking && state==='thinking'
+        ) next.Frown=.15;
+
+        if (
+            state==='thinking'
+        ) next.BrowDown=.35;
+
+        if (
+            state==='listening'
+            || state==='observe'
+        ) next.BrowUp=.25;
+
+        const t=Math.min(
+            1,Math.max(0,dt*20)
+        );
+
+        for (
+            const {role,influences,index}
+            of controls
+        ) {
+
+            if (
+                !talking
+                && ['A','O','E','M'].includes(role)
+            ) {
+
+                influences[index]=0;
+                continue;
+            }
+
+            const old=Number.isFinite(influences[index])
+                ?influences[index]:0;
+
+            influences[index]=Math.max(
+                0,
+                Math.min(
+                    1,
+                    old+((next[role]||0)-old)*t
+                )
+            );
+        }
+    };
+};
