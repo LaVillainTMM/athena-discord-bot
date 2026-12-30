@@ -43,7 +43,7 @@ class LocalCharacterTests(unittest.TestCase):
                     numbered=True,studio=False,atelier=False)])
             else:
                 self.assertEqual(calls,[])
-        self.assertLess(SOURCE.index('if not image and route_desktop_intent(text):'),
+        self.assertLess(SOURCE.index('if not image and not mobile_match_request and route_desktop_intent(text):'),
                         SOURCE.index('API + ("/api/client/evidence" if evidence_request else "/api/client/chat")'))
 
     def test_missing_spec_starts_reference_setup(self):

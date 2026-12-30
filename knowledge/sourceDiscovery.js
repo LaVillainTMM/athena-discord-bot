@@ -1,3 +1,4 @@
+import {permittedStatisticURL} from "./officialStatistics.js";
 import { researchFetch, runDirectWebJob, researchFailureCode } from "../lib/researchControl.js";
 import { buildEventResearchPlan } from "./eventEvidencePolicy.js";
 import {
@@ -12,7 +13,8 @@ const ALLOWED_HOSTS = new Set([
   "api.crossref.org",
   "eutils.ncbi.nlm.nih.gov",
   "api.search.brave.com",
-  "api.nhtsa.gov"
+  "api.nhtsa.gov",
+  "api.worldbank.org"
 ]);
 
 function validateQuery(value) {
@@ -69,6 +71,8 @@ export async function fetchResearchJSON(url) {
        !/^\?campaignNumber=\d{2}V\d{6}$/.test(target.search) || target.hash)) {
     throw new Error("NHTSA endpoint not permitted");
   }
+
+  if(target.hostname==="api.worldbank.org"&&!permittedStatisticURL(target.href))throw Error("Statistics endpoint not permitted");
 
   const brave = target.hostname === "api.search.brave.com";
   if (brave && (target.pathname !== "/res/v1/web/search" || !process.env.ATHENA_BRAVE_SEARCH_API_KEY)) {

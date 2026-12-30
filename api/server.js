@@ -1,3 +1,4 @@
+import {savePrivateDeviceTurn} from "./privateDeviceHistory.js";
 import {structuredFactRequest,structuredFactReply} from "../knowledge/structuredFactRouting.js";
 import {deviceCommand,handleDeviceDM} from "./deviceCommands.js";
 import {randomUUID} from "node:crypto";
@@ -773,13 +774,18 @@ function registerClientRoutes(app) {
       // Only explicit supported user commands can request actions.
 
       const remote=!image&&deviceCommand(/^athena[, ]/i.test(text.trim())?text.trim():"Athena "+text.trim());
-      if(remote&&["launch","devices","list","android_status"].includes(remote.action)){
+      if(remote&&["launch","devices","list","android_status","play_mobile_game","track_mobile_game","cancel"].includes(remote.action)){
         const a=req.athenaClient;
         if(!a.device&&a.authKind!=="discord")return res.sendStatus(403);
         // No enrollment transitions, no implicit approvals. Target still enforces consent.
         const requestId=typeof req.body?.requestId==="string"&&/^[a-f0-9-]{36}$/i.test(req.body.requestId)
           ?req.body.requestId:randomUUID();
-        try{return res.json({reply:await handleDeviceDM(firestore,a.owner,requestId,remote,async owner=>owner===a.owner?a.identity:null),replyStatus:"device_task"});}
+        try{
+          const reply=await handleDeviceDM(firestore,a.owner,requestId,remote,async owner=>owner===a.owner?a.identity:null);
+          const historySaved=await savePrivateDeviceTurn(firestore,{owner:a.owner,identity:a.identity,platform:clientPlatform(a.device),requestId,request:remote,text,reply},
+            ()=>admin.firestore.FieldValue.serverTimestamp()).catch(()=>false);
+          return res.json({reply,replyStatus:"device_task",historySaved});
+        }
         catch{return res.json({reply:"Device task service unavailable. No launch confirmed.",replyStatus:"unavailable"});}
       }
       const action = !image && desktopAction(text);

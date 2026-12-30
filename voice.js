@@ -1,3 +1,7 @@
+import {retainedCaptureAllowed,createVoiceDiagnostics} from "./core/voiceDiagnostics.js";
+const voiceDiagnostics=createVoiceDiagnostics();
+setInterval(()=>voiceDiagnostics.flush(),60000).unref();
+const voiceDebug=process.env.ATHENA_VOICE_DEBUG==="true";
 import {
   joinVoiceChannel,
   createAudioPlayer,
@@ -1089,7 +1093,7 @@ if (pcmChunks.length === 0) {
   return;
 }
 
-console.log(
+if(voiceDebug)console.log(
   `[VoiceListen] Decoded ${pcmChunks.length}/${opusChunks.length} audio packets`
 );
 
@@ -1101,9 +1105,7 @@ await pcmToMp3(pcmBuffer, mp3Path);
     
 const transcriptionStartedAt = Date.now();
 
-console.log(
-  `[VoiceTranscription] Starting: ${user.username} (${userId})`
-);
+if(voiceDebug)console.log("[VoiceTranscription] Starting");
 
 const result = await transcribeAudio(mp3Path,{
   cloud:process.env.OPENAI_API_KEY?transcribeWithWhisper:undefined,
@@ -1112,15 +1114,17 @@ const result = await transcribeAudio(mp3Path,{
 
 const transcript=result.text;
 
-console.log(
+voiceDiagnostics.record(result.status==="success"?"success_"+result.engine:result.status);
+for(const failure of result.failures||[])if(["cooldown","busy","timeout"].includes(failure))voiceDiagnostics.record(failure);
+if(voiceDebug)console.log(
   '[VoiceTranscription] outcome',
   result.status,
   result.engine||'',
   result.failures||[]
 );
 
-console.log(
-  `[VoiceTranscription] Completed: ${user.username} | ` +
+if(voiceDebug)console.log(
+  `[VoiceTranscription] Completed | ` +
   `${Date.now() - transcriptionStartedAt}ms | ` +
   `Result: ${result.status}`
 );
@@ -1152,7 +1156,7 @@ console.log(
           if(!isCurrent()||!channel?.members.has(userId)||!onTranscriptCallback)
             return;
 
-          console.log('[VoiceTranscription] dispatched',result.engine);
+          if(voiceDebug)console.log('[VoiceTranscription] dispatched',result.engine);
 
           return onTranscriptCallback({
             user,userId,guild,channel,
@@ -1208,12 +1212,7 @@ console.log(
   `[VoiceDetection] Humans present: ${humanParticipants.length}`
 );
 
-for (const member of humanParticipants) {
-  console.log(
-    `[VoiceDetection] Participant: ` +
-    `${member.user.username} (${member.id})`
-  );
-}
+// Participant identities are not needed for operational health logs.
   /* Register this listener config so immediate-recovery can re-attach it
      if the connection is unexpectedly destroyed. Keyed by current channelId. */
   const stateForGuild = voiceConnections.get(guild.id);
@@ -1235,17 +1234,14 @@ for (const member of humanParticipants) {
   }
 
   receiver.speaking.on("start", async (userId) => {
-  if(!voiceCaptureAllowed())return;
+  if(!retainedCaptureAllowed(userId)){voiceDiagnostics.record("test_mode_denied");return;}
+  if(!voiceCaptureAllowed()){voiceDiagnostics.record("capture_unavailable");return;}
   const key = `${guild.id}_${userId}`;
 
-  console.log(
-    `[VoiceDetection] Speaking event received: ${userId}`
-  );
+  if(voiceDebug)console.log("[VoiceDetection] Speaking event received");
 
   if (activeRecordings.has(key)) {
-    console.log(
-      `[VoiceDetection] Already recording: ${userId}`
-    );
+    if(voiceDebug)console.log("[VoiceDetection] Already recording");
     return;
   }
 
@@ -1273,10 +1269,7 @@ for (const member of humanParticipants) {
       return;
     }
 
-    console.log(
-      `[VoiceDetection] Human speaker identified: ` +
-      `${user.username} (${userId})`
-    );
+    if(voiceDebug)console.log("[VoiceDetection] Human speaker identified");
 
   const state = voiceConnections.get(guild.id);
 
@@ -1313,7 +1306,7 @@ const acceptTurn = () => {
     activeRecordings.delete(key);
     return;
   }
-  console.log(`[VoiceListen] Recording ${user.username}...`);
+  if(voiceDebug)console.log("[VoiceListen] Recording");
 
   const opusStream = receiver.subscribe(userId, {
     end: {
@@ -1324,7 +1317,7 @@ const acceptTurn = () => {
 
       const clipper=audioClipper((opusChunks,durationMs)=>{
 
-        console.log(
+        if(voiceDebug)console.log(
           '[VoiceListen] Audio clip ready',
           opusChunks.length,
           durationMs

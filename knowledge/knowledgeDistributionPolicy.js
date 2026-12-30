@@ -1,3 +1,4 @@
+import {MACHINE_ACTOR} from "./reviewedPromotionPolicy.js";
 
 import {
   requireReviewNotes
@@ -78,6 +79,10 @@ export function validatePromotionAudit(
     audit.knowledgeId === record.knowledgeId &&
 
     audit.reviewerUID === record.approvedBy &&
+    (record.approvedBy===MACHINE_ACTOR
+      ?record.approvalActor==="machine_reviewed_v1"&&audit.approvalActor==="machine_reviewed_v1"&&
+        audit.assessment?.eligibleForApproval===true&&audit.assessment?.independentSourceCount>=2
+      :record.approvalActor===undefined&&audit.approvalActor===undefined) &&
 
     audit.classification ===
       record.classification &&

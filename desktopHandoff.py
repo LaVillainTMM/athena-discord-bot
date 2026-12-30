@@ -14,6 +14,7 @@ KINDS={
     'player2_plan':'Prepare Player 2 workflow',
     'adaptive_gameplay':'Open adaptive Player 2 workflow'
 }
+VIEW_KINDS={**KINDS,'mobile_game_tracking':'Mobile game session'}
 PLANS={'blender_plan':'blender','repair_plan':'repair',
        'mods_plan':'mods','player2_plan':'player2'}
 STATES={'queued','claimed','completed','handed_off','failed','declined','canceled','expired'}
@@ -42,15 +43,25 @@ def check(active):
 
 def task_row(row):
     if (not isinstance(row,dict) or not ident(row.get('id')) or
-        not ident(row.get('target')) or row.get('kind') not in KINDS or
+        not ident(row.get('target')) or row.get('kind') not in VIEW_KINDS or
         row.get('status') not in STATES):
         raise ValueError('Invalid task row')
     name=row.get('app')
-    if row['kind'] in ('application_readiness','application_launch'):
+    if row['kind'] in ('application_readiness','application_launch','mobile_game_tracking'):
         if not isinstance(name,str) or not name.isprintable() or not 1<=len(name)<=100:
             raise ValueError('Invalid application label')
     elif name is not None:
         raise ValueError('Unexpected application label')
+    if row['kind']=='mobile_game_tracking':
+        plan,progress=row.get('game'),row.get('progress')
+        if not isinstance(plan,dict) or set(plan) not in ({'matches','mode'},{'matches','mode','engine'}) or type(plan.get('matches')) is not int or not 1<=plan['matches']<=20 or plan.get('mode') not in ('ranked','pride_ranked','practice','local','casual'):
+            raise ValueError('Invalid game plan')
+        builtin='engine' in plan
+        if builtin and (plan['engine']!='builtin_practice' or plan['mode']!='practice' or name!='Athena Practice'):
+            raise ValueError('Invalid practice engine')
+        counters=('requested','reported','wins','losses','draws')
+        if not isinstance(progress,dict) or set(progress)!=set(counters)|{'evidence'} or any(type(progress[k]) is not int or progress[k]<0 for k in counters) or progress['requested']!=plan['matches'] or progress['reported']>plan['matches'] or sum(progress[k] for k in ('wins','losses','draws'))!=progress['reported'] or progress['evidence']!=('deterministic_practice_receipt' if builtin else 'owner_reported'):
+            raise ValueError('Invalid game progress')
     return row
 
 
@@ -97,11 +108,14 @@ def new_request(target,kind,app):
 
 def label(row):
     task_row(row)
-    return KINDS[row['kind']]+(' - '+row['app'] if row.get('app') else '')
+    return VIEW_KINDS[row['kind']]+(' - '+row['app'] if row.get('app') else '')
 
 
 def summary(row):
     text=label(row)+' | '+row['status']+' | '+row['id'][:8]
+    if row['kind']=='mobile_game_tracking':
+        p=row['progress']
+        text+=' | '+str(p['reported'])+'/'+str(p['requested'])+' | W '+str(p['wins'])+' L '+str(p['losses'])+' D '+str(p['draws'])+' | '+p['evidence']
     outcome=row.get('outcome')
     if isinstance(outcome,dict):
         status=outcome.get('status')
@@ -116,6 +130,8 @@ def summary(row):
 def readiness(row,discovery,active,slots=controller_slots):
     check(active)
     task_row(row)
+    if row['kind']=='mobile_game_tracking':
+        raise PermissionError('Game session requires authenticated Android approval')
     if row['kind']=='application_readiness':
         kind,_,_=discovery(row['app'])
         outcome={'status':'found' if kind in ('exe','steam','app') else 'not_verified'}
@@ -130,6 +146,9 @@ def readiness(row,discovery,active,slots=controller_slots):
 
 def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller_slots,launch=None):
     check(active)
+    task_row(row)
+    if row['kind']=='mobile_game_tracking':
+        raise PermissionError('Game session requires authenticated Android approval')
     if current_device(device)!=row['target'] or row['status']!='queued':
         raise PermissionError('Task not addressed to this device')
     value=call(api,request,oauth,{'action':'claim','id':row['id'],
@@ -178,3 +197,7 @@ def mobile_target(rows):
     if len(found)!=1:
         raise ValueError('No unique Android phone. Use Send device task to select a device.')
     return found[0]
+
+def mobile_game_intent(text):
+    # Route only the bounded backend command grammar; not a general ability to play games.
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:(?:play|track|prepare) \d{1,2} (?:pride ranked|ranked|practice|local|casual) matches? (?:of|in) .{1,100}? on .{1,48}|game status|cancel device task [a-f0-9]{24})[.!]?',text.strip(),re.I))

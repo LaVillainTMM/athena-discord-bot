@@ -62,7 +62,7 @@ public final class LaunchPolicy {
     }
     public static boolean inbound(String id,String target,String own,String kind,String app,String status,long expiry,long now){
         return id!=null&&id.matches("[a-f0-9]{24}")&&own!=null&&own.equals(target)&&
-            ("application_launch".equals(kind)||"application_readiness".equals(kind))&&
+            ("application_launch".equals(kind)||"application_readiness".equals(kind)||"mobile_game_tracking".equals(kind))&&
             appName(app)&&"queued".equals(status)&&expiry>now;
     }
 }

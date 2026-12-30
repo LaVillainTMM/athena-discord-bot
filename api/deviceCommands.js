@@ -1,3 +1,4 @@
+import {GAME_KIND,mobileGameCommand} from "./mobileGamePolicy.js";
 import {createHash} from 'node:crypto';
 import {handleTask} from './taskHandoff.js';
 import {androidEnrollment} from './androidEnrollment.js';
@@ -6,9 +7,12 @@ import {deviceView} from './desktopProfilePolicy.js';
 
 export function deviceCommand(input){
   if(typeof input!=='string'||input.length>220) return null;
+  const game=mobileGameCommand(input);if(game)return game;
+  const cancel=/^athena[, ]+cancel device task ([a-f0-9]{24})[.!]?$/i.exec(input);
+  if(cancel)return {action:'cancel',id:cancel[1].toLowerCase()};
   if(/^athena[, ]+devices[.!]?$/i.test(input)) return {action:'devices'};
   if(/^athena[, ]+android status[.!]?$/i.test(input)) return {action:'android_status'};
-  if(/^athena[, ]+device tasks[.!]?$/i.test(input)) return {action:'list'};
+  if(/^athena[, ]+(?:device tasks|game status)[.!]?$/i.test(input)) return {action:'list'};
   const pair=/^athena[, ]+pair android ([a-f0-9]{24}) ([a-f0-9]{64}) ([A-Za-z0-9 _.-]{1,48})$/i.exec(input);
   if(pair) return {action:'pair_android',id:pair[1].toLowerCase(),digest:pair[2].toLowerCase(),label:pair[3].trim()};
   const revoke=/^athena[, ]+revoke android ([a-f0-9]{24})$/i.exec(input);
@@ -24,7 +28,7 @@ export function deviceCommand(input){
 export function matchDevice(rows,label){
   const key=label.toLowerCase();
   if(/^(?:my )?xbox$/.test(key)) return {error:'Xbox execution agent is not available.'};
-  const found=/^(?:my )?(?:phone|mobile|android|tablet)$/.test(key)?rows.filter(r=>r.platform==='android'):
+  const found=/^(?:my )?(?:phone|mobile(?: phone)?|android(?: phone)?|tablet)$/.test(key)?rows.filter(r=>r.platform==='android'):
     /^(?:my )?(?:desktop|pc|computer|laptop)$/.test(key)?rows.filter(r=>!r.platform||r.platform==='windows'):
     rows.filter(r=>r.label.toLowerCase()===key||r.label.toLowerCase()===key.replace(/^my /,'')||r.id===key);
   return found.length===1?{target:found[0].id,platform:found[0].platform||'windows'}:{error:'No unique eligible device. Say Athena devices, then use its exact label or ID.'};
@@ -60,18 +64,27 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   const a={owner,identity,authKind:'discord'};
   const call=b=>task(db,a,b,env.ATHENA_TASK_HANDOFF_KEY,undefined,env.ATHENA_ANDROID_ENABLED==='true');
   if(req.action==='invalid') return 'Use an exact installed application name and device label.';
+  if(req.action==='play_mobile_game'){
+    return 'No publisher-permitted autonomous game adapter is installed. I cannot play '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches on your behalf. To open the game and track your own results, say Athena track '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches of '+req.app+' on '+req.label+'.';
+  }
+  if(req.action==='cancel'){const r=await call({action:'cancel',id:req.id,consent:true});return 'Device task '+r.task.id+' | '+r.task.status;}
   if(req.action==='list'){
     const r=await call({action:'list'});
     const active=r.tasks.filter(t=>['queued','claimed'].includes(t.status)).length;
     const summary='Task records: '+r.tasks.length+'/32 | Active: '+active+
       ' | Retained terminal: '+(r.tasks.length-active);
-    return (summary+'\n'+(r.tasks.slice(-12).map(t=>t.kind+' '+(t.app||'')+' | '+t.status+' | '+(t.outcome?.status||'')+' | '+t.id).join('\n')||'No device tasks.')).slice(0,1800);
+    return (summary+'\n'+(r.tasks.slice(-12).map(t=>t.kind+' '+(t.app||'')+' | '+t.status+' | '+(t.progress?t.progress.reported+'/'+t.progress.requested+(t.progress.evidence==='deterministic_practice_receipt'?' built-in practice; W ':' owner-reported; W ')+t.progress.wins+' L '+t.progress.losses+' D '+t.progress.draws:(t.outcome?.status||''))+' | '+t.id).join('\n')||'No device tasks.')).slice(0,1800);
   }
   const r=await call({action:'devices'});
   if(req.action==='devices') return r.devices.map(d=>d.label+' | '+(d.platform||'windows')+' | '+d.id).join('\n').slice(0,1800)||'No eligible devices.';
   const match=matchDevice(r.devices,req.label);
   if(match.error) return match.error;
   const requestId=createHash('sha256').update(owner+':'+messageId).digest('hex').slice(0,24);
+  if(req.action==='track_mobile_game'){
+    if(match.platform!=='android')return 'Game tracking requires a registered Android device.';
+    const result=await call({action:'create',requestId,target:match.target,kind:GAME_KIND,app:req.app,consent:true,game:req.game});
+    return 'Device task '+result.task.id+' | '+result.task.status+'. '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches. '+(req.game.engine==='builtin_practice'?'Athena built-in take-token exercise, no external title. ':'Owner-played and reported. ')+(result.task.status==='queued'?(req.game.engine==='builtin_practice'?'Approve the phone notification within 10 minutes to run the built-in practice.':'Approve the phone notification within 10 minutes; no autonomous play.'):'Check game status; no new session queued.');
+  }
   const result=await call({action:'create',requestId,target:match.target,kind:'application_launch',app:req.app,consent:true});
   if(match.platform==='android'&&result.task.status==='queued')
     return 'Device task '+result.task.id+' | queued. approve, to execute task. Request expires in 10 minutes.';

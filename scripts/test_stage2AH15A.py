@@ -30,7 +30,11 @@ class NotificationRoutes(unittest.TestCase):
         approval=(SRC/'TaskApprovalActivity.java').read_text()
         for expected in ('ticket.matches','ticket.queued','ticket.exactPackage','!visible()','"action","claim"','"action","finish"','"action","decline"'):
             self.assertIn(expected,approval)
-        self.assertNotIn('startActivity(',approval)
+        # New private tracker handoff may open only Athena's own explicit activity.
+        self.assertEqual(approval.count('startActivity('),1)
+        self.assertIn('new Intent(this,GameSessionActivity.class)',approval)
+        self.assertIn('if(ticket.game())',approval)
+        self.assertIn('samePlan(claimed)',approval)
     def test_desktop_syntax_and_android_version(self):
         ast.parse(pathlib.Path('AthenaDesktop.pyw').read_text(encoding='utf-8-sig'))
         self.assertGreaterEqual(int(__import__('re').search(r'versionCode\s+(\d+)',pathlib.Path('android/app/build.gradle').read_text()).group(1)),2)

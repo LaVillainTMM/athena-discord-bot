@@ -44,16 +44,18 @@ final class RequestAlerts {
           .addAction(new Notification.Action.Builder(null,"Stop monitoring",stop).build()).build();
     }
     static TaskTicket ticket(Context c,JSONObject row){
-        String app=row.optString("app");
+        String app=row.optString("app");JSONObject plan=row.optJSONObject("game");
+        String engine=plan==null?"":plan.optString("engine","");
+        String pkg="builtin_practice".equals(engine)&&"Athena Practice".equals(app)?c.getPackageName():AppLauncher.resolve(c,app);
         return new TaskTicket(row.optString("id"),row.optString("target"),row.optString("kind"),app,
-          AppLauncher.resolve(c,app),row.optLong("expiresAt"));
+          pkg,row.optLong("expiresAt"),plan==null?0:plan.optInt("matches"),plan==null?"":plan.optString("mode"),engine);
     }
     static Intent intent(Context c,TaskTicket t,boolean approve){
         return new Intent(c,TaskApprovalActivity.class)
           .setData(Uri.parse("athena://request/"+t.id+"/"+(approve?"approve":"deny")))
           .putExtra("id",t.id).putExtra("target",t.target).putExtra("kind",t.kind)
           .putExtra("app",t.app).putExtra("pkg",t.pkg).putExtra("expires",t.expires)
-          .putExtra("approve",approve);
+          .putExtra("matches",t.matches).putExtra("mode",t.mode).putExtra("engine",t.engine).putExtra("approve",approve);
     }
     static PendingIntent action(Context c,TaskTicket t,boolean approve){
         return PendingIntent.getActivity(c,0,intent(c,t,approve),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -67,9 +69,9 @@ final class RequestAlerts {
         if(!allowed(c))return;
         long remaining=t.expires-System.currentTimeMillis();
         if(remaining<=0)return;
-        String text=t.app+" | "+(t.pkg==null?"No unique installed launcher":t.pkg);
+        String text=t.app+" | "+(t.pkg==null?"No unique installed launcher":t.pkg)+(t.game()?" | "+t.matches+" "+t.mode.replace('_',' ')+(t.builtin()?" built-in practice matches.":" owner-played matches. No autoplay."):"");
         Notification.Builder b=new Notification.Builder(c,REQUEST)
-          .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Athena: "+("application_launch".equals(t.kind)?"open app?":"check app?"))
+          .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Athena: "+(t.game()?"track game session?":"application_launch".equals(t.kind)?"open app?":"check app?"))
           .setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text+"\nExpires in up to 10 minutes for app launches."))
           .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setTimeoutAfter(remaining)
           .setContentIntent(main(c)).setAutoCancel(false);

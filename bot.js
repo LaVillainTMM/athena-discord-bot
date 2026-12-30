@@ -1,3 +1,4 @@
+import {savePrivateDeviceTurn} from "./api/privateDeviceHistory.js";
 import {structuredFactRequest,structuredFactReply} from "./knowledge/structuredFactRouting.js";
 import {fetchResearchJSON as registryFetch} from "./knowledge/sourceDiscovery.js";
 import {runDueJob as registryJob} from "./lib/researchControl.js";
@@ -2593,8 +2594,14 @@ client.on(Events.MessageCreate, async message => {
       return;
     }
     try{
-      const result=await handleDeviceDM(firestore,message.author.id,message.id,deviceRequest,getAthenaUserIdForDiscordId);
+      let verifiedIdentity=null;
+      const result=await handleDeviceDM(firestore,message.author.id,message.id,deviceRequest,async owner=>{
+        verifiedIdentity=await getAthenaUserIdForDiscordId(owner);return verifiedIdentity;
+      });
       await reply(result);
+      if(verifiedIdentity)await savePrivateDeviceTurn(firestore,{owner:message.author.id,identity:verifiedIdentity,platform:"discord",
+        requestId:message.id,request:deviceRequest,text:trimmed,reply:result},
+        ()=>admin.firestore.FieldValue.serverTimestamp()).catch(()=>false);
     }catch{
       await reply('Device request unavailable. Check Athena device tasks before retrying.').catch(()=>{});
     }

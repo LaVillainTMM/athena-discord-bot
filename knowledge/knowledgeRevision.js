@@ -1,3 +1,4 @@
+import {MACHINE_ACTOR,machinePromotionEnabled,machinePromotionReview,eligibleReviewedEvidence} from "./reviewedPromotionPolicy.js";
 import {
   admin,
   firestore
@@ -179,8 +180,21 @@ export async function promoteKnowledge(
       "promote_knowledge"
     );
 
-  const approval =
-    buildPromotionApproval(review);
+  return promoteWithActor(knowledgeId,review,reviewer,false);
+}
+
+// Internal worker only; never accepts client-provided actor or approval.
+export async function promotePreviouslyReviewed(knowledgeId,claim){
+  if(!machinePromotionEnabled())return {status:"disabled"};
+  const review=machinePromotionReview(claim);
+  if(!review)return {status:"held"};
+  return promoteWithActor(knowledgeId,review,{uid:MACHINE_ACTOR},true);
+}
+
+async function promoteWithActor(knowledgeId,review,reviewer,machine){
+  requirePromotionEnabled();requireRegistrationId(knowledgeId);
+  if(machine&&!machinePromotionEnabled())throw Error("Machine promotion disabled");
+  const approval = buildPromotionApproval(review);
 
   const claimRef = firestore
     .collection(COLLECTIONS.claims)
@@ -319,6 +333,8 @@ export async function promoteKnowledge(
         );
       }
 
+      if(machine&&!eligibleReviewedEvidence(evidence,assessment))return {status:"held",knowledgeId};
+
       // Verify every evidence record,
       // including rejected evidence.
 
@@ -336,6 +352,7 @@ export async function promoteKnowledge(
 
       requirePromotionEnabled();
 
+      if(machine&&!machinePromotionEnabled())throw Error("Machine promotion disabled");
       const timestamp =
         admin.firestore.FieldValue
           .serverTimestamp();
@@ -400,6 +417,7 @@ export async function promoteKnowledge(
 
         approvedBy:
           reviewer.uid,
+        ...(machine?{approvalActor:"machine_reviewed_v1"}:{}),
 
         approvalAuditId:
           auditRef.id,
@@ -439,6 +457,7 @@ export async function promoteKnowledge(
 
         approvedBy:
           reviewer.uid,
+        ...(machine?{approvalActor:"machine_reviewed_v1"}:{}),
 
         updatedAt: timestamp
       });
@@ -458,6 +477,7 @@ export async function promoteKnowledge(
         action: "promote_knowledge",
 
         reviewerUID: reviewer.uid,
+        ...(machine?{approvalActor:"machine_reviewed_v1"}:{}),
 
         knowledgeId,
 

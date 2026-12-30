@@ -1,3 +1,7 @@
+import {machinePromotionEnabled} from "./reviewedPromotionPolicy.js";
+import {promotePreviouslyReviewed} from "./knowledgeRevision.js";
+import {STATISTICS,acquireStatistic,nextStatBatch,readStatistic,statisticId} from "./officialStatistics.js";
+import {fetchResearchJSON} from "./sourceDiscovery.js";
 import {admin,firestore} from "../firebase.js";
 import {runDueJob} from "../lib/researchControl.js";
 import {workerLifecycle} from "./workerLifecycle.js";
@@ -59,6 +63,41 @@ export async function repairAuthorizedIndex() {
   );
 }
 
+export async function runReviewedPromotion(){
+  if(!machinePromotionEnabled())return {status:"disabled"};
+  return runDueJob("machine_reviewed_promotion_v1",300000,async checkpoint=>{
+    let q=firestore.collection("athena_claims").where("verificationStatus","==","awaiting_approval")
+      .orderBy(admin.firestore.FieldPath.documentId()).limit(5);
+    if(/^[a-f0-9]{64}$/.test(checkpoint?.after||""))q=q.startAfter(checkpoint.after);
+    const page=await q.get(),counts={};
+    for(const row of page.docs){
+      let status;
+      try{status=(await promotePreviouslyReviewed(row.id,row.data())).status;}
+      catch{status="held_or_changed";}
+      counts[status]=(counts[status]||0)+1;
+    }
+    console.log("[MachineReviewedPromotion]",JSON.stringify(counts));
+    return {counts,checkpoint:page.size===5?{after:page.docs.at(-1).id}:null};
+  },120000,300000);
+}
+
+export async function runOfficialStatistics(){
+  if(process.env.ATHENA_AUTO_PUBLIC_STATISTICS!=="true"||process.env.ATHENA_KNOWLEDGE_ACQUISITION!=="true")return {status:"disabled"};
+  return runDueJob("official_statistics_v1",300000,async checkpoint=>{
+    const batch=nextStatBatch(checkpoint?.offset),counts={};
+    const tally=k=>counts[k]=(counts[k]||0)+1;
+    for(const req of batch.rows){
+      try{
+        const saved=readStatistic((await firestore.collection(STATISTICS).doc(statisticId(req)).get()).data(),req);
+        if(saved){tally("current");continue;}
+        tally(await acquireStatistic(firestore,req,fetchResearchJSON)?"source_confirmed":"no_exact_value");
+      }catch(e){tally(e?.code==="PROVIDER_COOLDOWN"?"provider_cooldown":"unavailable");if(e?.code==="PROVIDER_COOLDOWN"||e?.status===429)break;}
+    }
+    console.log("[OfficialStatistics]",JSON.stringify(counts));
+    return {counts,checkpoint:{offset:batch.next}};
+  },120000,300000);
+}
+
 export function startKnowledgeCompletion() {
   if (process.env.ATHENA_KNOWLEDGE_COMPLETION!=="true") {
     console.log("[KnowledgeCompletion] Disabled");
@@ -72,7 +111,7 @@ export function startKnowledgeCompletion() {
   const tick=()=>void workerLifecycle.run(async()=>{
     // Separate outcomes: a failed index or preparation job must not starve
     // independently leased registry acquisition and approval.
-    for (const job of [completion.cycle,repairAuthorizedIndex,runAutonomousMetadata,acquireLegacyMetadata]) {
+    for (const job of [completion.cycle,repairAuthorizedIndex,runAutonomousMetadata,acquireLegacyMetadata,runOfficialStatistics,runReviewedPromotion]) {
       try { await job(); } catch { console.warn("[KnowledgeCompletion] Job held:",job.name); }
     }
   }).catch(()=>console.warn(

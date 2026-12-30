@@ -6,8 +6,8 @@ android {
         applicationId 'com.athena.companion'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '2AH26D-29A'
+        versionCode 4
+        versionName '2AH30-35'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

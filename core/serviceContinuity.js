@@ -13,6 +13,8 @@ const hour=3600000;
 export function failureCode(e){
 
   const status=Number(e?.status);
+  if(e?.code==='PROVIDER_BUSY')return 'busy';
+  if(e?.code==='PROVIDER_COOLDOWN')return 'cooldown';
   const msg=String(e?.message||'');
 
   if(
@@ -513,8 +515,8 @@ export async function transcribeAudio(
       failures.push(
         e?.code==='PROVIDER_COOLDOWN'
           ?'cooldown'
-          :e?.code==='busy'
-            ?'busy'
+          :['busy','stale','timeout','restart_wait','closed','not_installed','PROVIDER_BUSY'].includes(e?.code)
+            ?e.code
             :failureCode(e)
       );
     }
@@ -682,7 +684,7 @@ export function localChatURL(host){
   return null;
 }
 
-let localBusy=false;
+const localChatQueue=boundedQueue({limit:3,maxAge:12000});
 
 export async function localAnswer(
   question,
@@ -708,12 +710,10 @@ export async function localAnswer(
       'qwen2.5:3b',
       'qwen2.5:7b'
     ].includes(model)||
-    localBusy||
     !current()
   )return null;
 
-  localBusy=true;
-
+  const queued=await localChatQueue(async()=>{
   try{
 
     const res=await fetcher(url,{
@@ -795,10 +795,9 @@ export async function localAnswer(
 
     return null;
 
-  }finally{
-
-    localBusy=false;
   }
+  },current);
+  return queued.status==="completed"?queued.value:null;
 }
 
 export const continuityUnavailable=

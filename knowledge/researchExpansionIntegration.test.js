@@ -13,7 +13,7 @@ async function harness(work) {
  try {
   await mkdir(join(dir,"knowledge"));await mkdir(join(dir,"lib"));
   await writeFile(join(dir,"package.json"),' {"type":"module"} ');
-  for(const f of ["lib/researchControl.js","lib/fetchFact.js","knowledge/sourceDiscovery.js","knowledge/sourceDiscoveryPolicy.js","knowledge/eventEvidencePolicy.js","knowledge/breadthExpansionPolicy.js"]) await copyFile(join(root,f),join(dir,f));
+  for(const f of ["lib/researchControl.js","lib/fetchFact.js","knowledge/sourceDiscovery.js","knowledge/officialStatistics.js","knowledge/sourceDiscoveryPolicy.js","knowledge/eventEvidencePolicy.js","knowledge/breadthExpansionPolicy.js"]) await copyFile(join(root,f),join(dir,f));
   await writeFile(join(dir,"firebase.js"),`export const state=new Map(); export const firestore={collection(name){return {doc(id){return {path:name+'/'+id}}}},async getAll(...refs){return refs.map(ref=>({data:()=>state.get(ref.path)}))},async runTransaction(work){return work({async get(ref){return {data:()=>state.get(ref.path)}},set(ref,value,options){state.set(ref.path,options?.merge?{...state.get(ref.path),...value}:value)},update(ref,value){state.set(ref.path,{...state.get(ref.path),...value})}})}};`);
   await writeFile(join(dir,"lib/knowledgeGapAnalyzer.js"),"export async function researchTargets(){return {discovered:0}};");
   await writeFile(join(dir,"lib/knowledgeUpdater.js"),"export const stored=[]; export async function storeKnowledgeResult(record){stored.push(record);return 'stored'};");

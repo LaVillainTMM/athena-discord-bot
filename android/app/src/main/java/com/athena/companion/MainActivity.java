@@ -270,8 +270,7 @@ public final class MainActivity extends Activity {
         if(audioFile!=null){audioFile.delete();audioFile=null;}
     }
     private boolean validTask(JSONObject row,String own){
-        return LaunchPolicy.inbound(row.optString("id"),row.optString("target"),own,row.optString("kind"),
-            row.optString("app"),row.optString("status"),row.optLong("expiresAt"),System.currentTimeMillis());
+        return "queued".equals(row.optString("status"))&&RequestAlerts.ticket(this,row).queued(own,System.currentTimeMillis());
     }
     private void refresh(boolean manual){
         if(!visible||pollBusy||reviewing||!verified||token==null){
@@ -294,7 +293,7 @@ public final class MainActivity extends Activity {
             for(int i=0;i<Math.min(rows.length(),32);i++){
                 JSONObject row=rows.getJSONObject(i);
                 if(!validTask(row,own))continue;
-                Button b=new Button(this);b.setAllCaps(false);b.setText(row.getString("kind").equals("application_launch")?"Open "+row.getString("app"):"Check "+row.getString("app"));
+                Button b=new Button(this);b.setAllCaps(false);b.setText(row.getString("kind").equals("mobile_game_tracking")?"Track matches: "+row.getString("app"):row.getString("kind").equals("application_launch")?"Open "+row.getString("app"):"Check "+row.getString("app"));
                 b.setOnClickListener(v->review(row));taskButtons.addView(b);count++;
             }
             tasks.setText(count==0?"No queued requests.":count+" request(s) need local approval.");
@@ -304,10 +303,11 @@ public final class MainActivity extends Activity {
     }
     private void review(JSONObject row){
         if(!ready()||reviewing||!validTask(row,LaunchPolicy.id(token)))return;
-        String key=token,id=row.optString("id"),kind=row.optString("kind"),app=row.optString("app"),pkg=resolve(app);
+        String key=token,id=row.optString("id"),kind=row.optString("kind"),app=row.optString("app"),pkg=RequestAlerts.ticket(this,row).pkg;
+        TaskTicket ticket=RequestAlerts.ticket(this,row);
         reviewing=true;
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Approve device request")
-            .setMessage(app+"\n"+(pkg==null?"No unique installed app.":pkg)+"\n"+kind+"\nOnly this requested operation is authorized.")
+            .setMessage(app+"\n"+(pkg==null?"No unique installed app.":pkg)+"\n"+kind+(ticket.game()?"\n"+ticket.matches+" "+ticket.mode.replace('_',' ')+(ticket.builtin()?" built-in practice matches.":" owner-played matches; no autoplay."):"")+"\nOnly this requested operation is authorized.")
             .setNeutralButton("Later",null).setNegativeButton("Decline",(d,w)->{
                 run(()->AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","decline","id",id,"consent",true)),o->{status.setText("Task declined.");refresh(false);});
             }).setPositiveButton("Approve",(d,w)->claim(row,key,pkg)).create();
@@ -316,8 +316,8 @@ public final class MainActivity extends Activity {
     private void claim(JSONObject row,String key,String pkg){
         if(!ready()||!validTask(row,LaunchPolicy.id(key)))return;
         if(pkg==null){status.setText("No exact installed launcher. Open Show installed app names and request the exact label or package.");return;}
-        TaskTicket t=new TaskTicket(row.optString("id"),row.optString("target"),row.optString("kind"),
-            row.optString("app"),pkg,row.optLong("expiresAt"));
+        TaskTicket t=RequestAlerts.ticket(this,row);
+        if(!t.exactPackage(pkg)){status.setText("App resolution changed; refresh request.");return;}
         startActivity(RequestAlerts.intent(this,t,true));
     }
 }

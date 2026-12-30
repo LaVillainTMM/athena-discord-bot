@@ -1,10 +1,11 @@
+import {GAME_KIND,gamePlan,gameResult,appendMatch,gameSummary,builtinPractice,practiceMatch} from "./mobileGamePolicy.js";
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {COLLECTION,authenticateRegisteredDevice,parseDeviceToken} from './deviceRegistryPolicy.js';
 import {deviceView} from './desktopProfilePolicy.js';
 
 export const TASKS='athena_device_task_handoffs';
 export const KINDS=['application_readiness','controller_readiness','blender_plan',
-  'repair_plan','mods_plan','player2_plan','adaptive_gameplay','application_launch'];
+  'repair_plan','mods_plan','player2_plan','adaptive_gameplay','application_launch',GAME_KIND];
 const ID=/^[a-f0-9]{24}$/;
 const KEY=/^[a-f0-9]{64}$/;
 const DAY=86400000;
@@ -26,8 +27,11 @@ const appName=v=>typeof v==='string'&&v.length<=100&&v.trim()===v&&
 export function parse(body){
   const b=body;
   if(exact(b,['action'])&&['devices','list'].includes(b.action)) return b;
+  if(exact(b,['action','requestId','target','kind','app','consent','game'])&&b.action==='create'&&b.kind===GAME_KIND&&
+      id(b.requestId)&&id(b.target)&&appName(b.app)&&b.consent===true&&gamePlan(b.game)&&(!b.game.engine||builtinPractice(b.app,b.game))&&
+      (b.app!=="Athena Practice"||builtinPractice(b.app,b.game)))return b;
   if(exact(b,['action','requestId','target','kind','app','consent'])&&b.action==='create'&&
-      id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.consent===true&&
+      id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.kind!==GAME_KIND&&b.consent===true&&
       (['application_readiness','application_launch'].includes(b.kind)?appName(b.app):b.app===null)) return b;
   if(exact(b,['action','id','consent'])&&b.action==='cancel'&&id(b.id)&&b.consent===true) return b;
   if(exact(b,['action','id','deviceToken','consent'])&&['claim','decline'].includes(b.action)&&
@@ -38,12 +42,12 @@ export function parse(body){
   reject(400);
 }
 
-const MOBILE_KINDS=['application_readiness','application_launch'];
+const MOBILE_KINDS=['application_readiness','application_launch',GAME_KIND];
 const mobile=d=>d?.platform==='android'&&d.profile==='mobile';
 const desktop=d=>d?.platform==='windows'&&d.profile==='desktop';
 export function eligible(d,owner,target,now,kind=null,androidEnabled=false){
   return d?.id===target&&d.owner===owner&&deviceView(d,now)?.authorized===true&&
-    (desktop(d)||(androidEnabled&&mobile(d)&&(!kind||MOBILE_KINDS.includes(kind))));
+    ((desktop(d)&&kind!==GAME_KIND)||(androidEnabled&&mobile(d)&&(!kind||MOBILE_KINDS.includes(kind))));
 }
 
 export const ledgerId=a=>hash(JSON.stringify([a.owner,a.identity]));
@@ -75,6 +79,7 @@ function outcome(kind,o){
   if(exact(o,['status'])&&o.status==='failed') return o;
   if(kind==='application_readiness'&&exact(o,['status'])&&
       ['found','not_verified'].includes(o.status)) return o;
+  if(kind===GAME_KIND&&exact(o,['status'])&&o.status==='tracking_stopped')return o;
   if(kind==='application_launch'&&exact(o,['status'])&&['launch_requested','not_verified'].includes(o.status)) return o;
   if(kind==='controller_readiness'&&exact(o,['status','count'])&&o.status==='observed'&&
       (o.count===null||Number.isInteger(o.count)&&o.count>=0&&o.count<=4)) return o;
@@ -88,15 +93,16 @@ const terminal=r=>!['queued','claimed'].includes(r.status);
 const view=r=>({
   id:r.id,target:r.target,kind:r.kind,app:r.app,status:r.status,
   createdAt:r.createdAt,updatedAt:r.updatedAt,expiresAt:r.expiresAt,
-  outcome:r.outcome??null
+  outcome:r.outcome??null,
+  ...(r.kind===GAME_KIND?{game:r.game,progress:gameSummary(r.progress||[],r.game),sessionExpiresAt:r.leaseUntil??null}:{})
 });
 
 function timeRows(rows,now){
   return rows.map(r=>{
     if((r.status==='queued'&&r.expiresAt<=now)||
-       (r.status==='claimed'&&(r.leaseUntil<=now||r.expiresAt<=now))){
+       (r.status==='claimed'&&(r.leaseUntil<=now||(r.kind!==GAME_KIND&&r.expiresAt<=now)))){
       const {claimHash,leaseUntil,...rest}=r;
-      return {...rest,status:'expired',updatedAt:r.status==='queued'?r.expiresAt:Math.min(r.leaseUntil,r.expiresAt)};
+      return {...rest,status:'expired',updatedAt:r.status==='queued'?r.expiresAt:(r.kind===GAME_KIND?r.leaseUntil:Math.min(r.leaseUntil,r.expiresAt))};
     }
     return r;
   }).filter(r=>!terminal(r)||r.updatedAt>now-7*DAY);
@@ -108,33 +114,45 @@ export function transition(previous,b,device,now,nonce){
   if(b.action==='create'){
     const old=rows.find(r=>r.id===b.requestId);
     if(old){
-      if(old.target!==b.target||old.kind!==b.kind||old.app!==b.app) reject(409);
+      if(old.target!==b.target||old.kind!==b.kind||old.app!==b.app||(b.kind===GAME_KIND&&(old.game?.matches!==b.game?.matches||old.game?.mode!==b.game?.mode||old.game?.engine!==b.game?.engine))) reject(409);
       return {rows,result:{task:view(old)},write:false};
     }
     if(rows.length>=MAX) reject(409);
+    if(b.kind===GAME_KIND&&rows.some(r=>r.target===b.target&&r.kind===GAME_KIND&&!terminal(r)))reject(409);
     const r={id:b.requestId,target:b.target,kind:b.kind,app:b.app,status:'queued',
-      createdAt:now,updatedAt:now,expiresAt:now+(b.kind==='application_launch'?600000:DAY)};
+      createdAt:now,updatedAt:now,expiresAt:now+(['application_launch',GAME_KIND].includes(b.kind)?600000:DAY),
+      ...(b.kind===GAME_KIND?{game:b.game,progress:[]}:{})};
     rows.push(r);
     return {rows,result:{task:view(r)},write:true};
   }
   const i=rows.findIndex(r=>r.id===b.id);
   if(i<0) reject(404);
   let r=rows[i];
-  if(['claim','decline','finish'].includes(b.action)&&device!==r.target) reject(403);
+  if(['claim','decline','finish','record_match'].includes(b.action)&&device!==r.target) reject(403);
   if(b.action==='cancel'||b.action==='decline'){
     if(b.action==='decline'&&r.status!=='queued'||terminal(r)) reject(409);
     const {claimHash,leaseUntil,...rest}=r;
     r={...rest,status:b.action==='cancel'?'canceled':'declined',updatedAt:now};
   }else if(b.action==='claim'){
     if(r.status!=='queued'||!key(nonce)) reject(409);
-    r={...r,status:'claimed',updatedAt:now,leaseUntil:Math.min(now+120000,r.expiresAt),
+    r={...r,status:'claimed',updatedAt:now,leaseUntil:r.kind===GAME_KIND?now+2*60*60000:Math.min(now+120000,r.expiresAt),
       claimHash:hash(nonce)};
+  }else if(b.action==='record_match'){
+    if(r.kind!==GAME_KIND||r.status!=='claimed'||r.claimHash!==hash(b.claim))reject(409);
+    if(r.game?.engine==="builtin_practice"&&practiceMatch(r.id,b.sequence).result!==b.result)reject(409);
+    let next;try{next=appendMatch(r.progress,r.game,b.sequence,b.result);}catch{reject(409);}
+    if(next.duplicate)return {rows,result:{task:view(r)},write:false};
+    r={...r,progress:next.progress,updatedAt:now};
+    if(r.progress.length===r.game.matches){
+      const {claimHash,leaseUntil,...rest}=r;
+      r={...rest,status:'completed',outcome:{status:r.game.engine==='builtin_practice'?'builtin_practice_matches':'owner_reported_matches',...gameSummary(r.progress,r.game)}};
+    }
   }else if(b.action==='finish'){
     if(r.status!=='claimed'||r.claimHash!==hash(b.claim)) reject(409);
     const result=outcome(r.kind,b.outcome);
     const {claimHash,leaseUntil,...rest}=r;
     r={...rest,status:result.status==='failed'?'failed':
-      result.status==='handoff_ready'?'handed_off':'completed',
+      result.status==='handoff_ready'?'handed_off':result.status==='tracking_stopped'?'canceled':'completed',
       outcome:result,updatedAt:now};
   }else reject(400);
   rows[i]=r;
@@ -180,6 +198,8 @@ export async function handleTask(db,account,body,secret,now,androidEnabled=proce
 // The registered bearer is verified by the existing auth middleware; recheck
 // owner, scope and current enrollment inside the transaction before each use.
 export function parseAndroidTask(b){
+  if(exact(b,['action','id','claim','sequence','result'])&&b.action==='record_match'&&id(b.id)&&key(b.claim)&&
+    Number.isInteger(b.sequence)&&b.sequence>=1&&b.sequence<=20&&gameResult(b.result))return b;
   if(exact(b,['action'])&&b.action==='list') return b;
   if(exact(b,['action','id','consent'])&&['claim','decline'].includes(b.action)&&
       id(b.id)&&b.consent===true) return b;

@@ -22,7 +22,7 @@ public final class TaskApprovalActivity extends Activity {
         setContentView(text);
         Intent i=getIntent();
         ticket=new TaskTicket(i.getStringExtra("id"),i.getStringExtra("target"),i.getStringExtra("kind"),
-          i.getStringExtra("app"),i.getStringExtra("pkg"),i.getLongExtra("expires",0));
+          i.getStringExtra("app"),i.getStringExtra("pkg"),i.getLongExtra("expires",0),i.getIntExtra("matches",0),i.getStringExtra("mode"),i.getStringExtra("engine"));
         approve=i.getBooleanExtra("approve",false);
         text.setText("Athena: "+(approve?"Approving ":"Denying ")+ticket.app);
         if(saved!=null){started=true;text.setText("Approval interrupted. Check task status before retrying.");}
@@ -50,6 +50,11 @@ public final class TaskApprovalActivity extends Activity {
             }
         });
     }
+    private boolean samePlan(JSONObject r){
+        JSONObject p=r.optJSONObject("game");
+        return !ticket.game()||p!=null&&ticket.planMatches(p.optInt("matches"),p.optString("mode"),p.optString("engine",""));
+    }
+    private String resolved(){return ticket.builtin()?getPackageName():AppLauncher.resolve(this,ticket.app);}
     private void execute(){
         String key=null,nonce=null;
         try{
@@ -60,7 +65,7 @@ public final class TaskApprovalActivity extends Activity {
             JSONObject fresh=null;
             for(int n=0;n<Math.min(32,rows.length());n++){
                 JSONObject r=rows.getJSONObject(n);
-                if(ticket.matches(r.optString("id"),r.optString("target"),r.optString("kind"),r.optString("app"),r.optLong("expiresAt"))&&
+                if(ticket.matches(r.optString("id"),r.optString("target"),r.optString("kind"),r.optString("app"),r.optLong("expiresAt"))&&samePlan(r)&&
                   "queued".equals(r.optString("status")))fresh=r;
             }
             if(fresh==null||!ticket.queued(LaunchPolicy.id(key),System.currentTimeMillis())||!resumed||!focused)
@@ -70,17 +75,34 @@ public final class TaskApprovalActivity extends Activity {
                 if(!ticket.id.equals(result.optString("id"))||!"declined".equals(result.optString("status")))throw new SecurityException("Invalid receipt");
                 showResult(ticket.app+": request denied.");return;
             }
-            if(!ticket.exactPackage(AppLauncher.resolve(this,ticket.app))){showResult(ticket.app+": no exact installed launcher; request not claimed.");return;}
+            if(!ticket.exactPackage(resolved())){showResult(ticket.app+": no exact installed launcher; request not claimed.");return;}
             JSONObject response=AthenaApi.call(key,"android/tasks",AthenaApi.obj("action","claim","id",ticket.id,"consent",true));
             nonce=response.optString("claim");
             JSONObject claimed=response.getJSONObject("task");
             if(!nonce.matches("[a-f0-9]{64}")||!ticket.matches(claimed.optString("id"),claimed.optString("target"),claimed.optString("kind"),claimed.optString("app"),claimed.optLong("expiresAt"))||
-                !"claimed".equals(claimed.optString("status")))throw new SecurityException("Invalid claim");
+                !samePlan(claimed)||!"claimed".equals(claimed.optString("status")))throw new SecurityException("Invalid claim");
+            if(ticket.game()){
+                final String claim=nonce,approvedKey=key;
+                main.post(()->{
+                    try{
+                        if(!visible()||!approvedKey.equals(new DeviceVault(this).load())||
+                           !ticket.queued(LaunchPolicy.id(approvedKey),System.currentTimeMillis())||
+                           !ticket.exactPackage(resolved()))throw new SecurityException();
+                        Intent session=new Intent(this,GameSessionActivity.class)
+                          .putExtra("id",ticket.id).putExtra("target",ticket.target).putExtra("app",ticket.app)
+                          .putExtra("pkg",ticket.pkg).putExtra("matches",ticket.matches).putExtra("mode",ticket.mode).putExtra("engine",ticket.engine)
+                          .putExtra("claim",claim);
+                        RequestAlerts.cancel(this,ticket.id);
+                        startActivity(session);finish();
+                    }catch(Exception e){showResult("Game tracking handoff interrupted; inspect task status before retrying.");}
+                });
+                return;
+            }
             final String approvedKey=key;
             FutureTask<String> action=new FutureTask<>(()->{
                 if(!visible()||!approvedKey.equals(new DeviceVault(this).load())||
                   !ticket.queued(LaunchPolicy.id(approvedKey),System.currentTimeMillis()))return "failed";
-                if(!ticket.exactPackage(AppLauncher.resolve(this,ticket.app)))return "not_verified";
+                if(!ticket.exactPackage(resolved()))return "not_verified";
                 if("application_readiness".equals(ticket.kind))return "found";
                 return AppLauncher.launch(this,ticket.pkg)?"launch_requested":"not_verified";
             });

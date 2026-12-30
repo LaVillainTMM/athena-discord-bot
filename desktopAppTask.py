@@ -122,6 +122,30 @@ def plan(raw,s):
         result.append(dict(id=id,desired=desired));seen.add(id)
     return result
 
+def local_view_plan(goal,s):
+    """Deterministic exact-label resolution, no cloud model or arbitrary actions."""
+    if not isinstance(goal,str) or len(goal)>300: return None
+    rows=available(s)
+    normalize=lambda value: ' '.join(value.casefold().split()).rstrip('.')
+    goal=normalize(goal)
+    result=[]
+    for segment in re.split(r'\s+then\s+',goal):
+        matches=[]
+        for r in rows:
+            name=normalize(r['name'])
+            for desire in choices(r):
+                phrases={name+' '+desire,'set '+name+' to '+desire}
+                if desire=='on': phrases|={'enable '+name,'turn on '+name}
+                if desire=='off': phrases|={'disable '+name,'turn off '+name}
+                if desire=='selected': phrases|={'select '+name,'switch to '+name}
+                if desire=='expanded': phrases|={'expand '+name}
+                if desire=='collapsed': phrases|={'collapse '+name}
+                if segment in phrases: matches.append(dict(id=r['id'],desired=desire))
+        if len(matches)!=1:return None
+        result.append(matches[0])
+    try:return plan(result,s)
+    except ValueError:return None
+
 def describe(s,steps=None):
     rows=available(s)
     if steps is None:

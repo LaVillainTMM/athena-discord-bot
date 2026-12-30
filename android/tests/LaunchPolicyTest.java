@@ -1,6 +1,7 @@
 import com.athena.companion.LaunchPolicy;
 import java.util.*;
 import com.athena.companion.TaskTicket;
+import com.athena.companion.PracticeMatch;
 public class LaunchPolicyTest {
     static void check(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
@@ -34,6 +35,15 @@ public class LaunchPolicyTest {
         check(!t.matches(id,id,"application_launch","OneNote",200));
         check(!t.matches(id,id,"application_launch","Dragon Ball Legends",201));
         check(t.exactPackage(legends));check(!t.exactPackage("com.impostor"));
+        TaskTicket game=new TaskTicket(id,id,"mobile_game_tracking","Dragon Ball Legends",legends,200,10,"pride_ranked");
+        check(game.queued(id,100));check(game.planMatches(10,"pride_ranked"));
+        check(!game.planMatches(9,"pride_ranked"));check(!game.planMatches(10,"ranked"));
+        check(!new TaskTicket(id,id,"mobile_game_tracking","Dragon Ball Legends",legends,200,21,"ranked").queued(id,100));
+        TaskTicket practice=new TaskTicket(id,id,"mobile_game_tracking","Athena Practice","own",200,10,"practice","builtin_practice");
+        check(practice.builtin()&&practice.queued(id,100));
+        check(!new TaskTicket(id,id,"mobile_game_tracking","Dragon Ball Legends",legends,200,10,"practice","builtin_practice").queued(id,100));
+        PracticeMatch round=PracticeMatch.play("bbbbbbbbbbbbbbbbbbbbbbbb",1);
+        check(round.initial==19&&round.result.equals("win"));check(round.moves.get(round.moves.size()-1).endsWith("0 tokens left."));
         System.out.println("PASS: Android launch and immutable approval policy");
     }
 }
