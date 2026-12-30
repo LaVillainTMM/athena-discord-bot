@@ -38,6 +38,7 @@ public final class LaunchPolicy {
     }
     public static String directLaunch(String text){
         if(text==null||text.trim().matches("(?i)^(?:(?:hey\\s+)?athena[,\\s]+)?(?:open|start|launch)\\s+and\\s+(?:play|track|prepare)\\b.*"))return null;
+        if(text.trim().matches("(?i)^(?:(?:hey\\s+)?athena[,\\s]+)?(?:open|start|launch) (?:the )?Yazar(?: app)? on (?:my |the )?(?:phone|mobile phone|android phone|tablet)\\s*[,.;]\\s*(?:and )?(?:read|review|analyze)\\b.*"))return null;
         Matcher m=REQUEST.matcher(text.trim());
         if(!m.matches()) return null;
         String goal=m.group(1).trim();

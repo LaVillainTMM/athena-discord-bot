@@ -98,7 +98,7 @@ export async function renderAssistantSpeech(text) {
       await generateWithGtts(text,filepath);
     }
     const audio=await readFile(filepath);
-    if(audio.length<100||audio.length>1000000) throw Error('Invalid speech size');
+    if(audio.length<100||audio.length>1000000) throw Object.assign(Error('Invalid speech size'),{code:'speech_size'});
     return {engine,voice:engine==='cloud'?AZURE_VOICE:engine==='gtts'?'gtts-en':'configured-local',audio:audio.toString('base64')};
   } finally {
     await unlink(filepath).catch(()=>{});
@@ -187,7 +187,8 @@ export function isAudioRequest(content) {
   if (/\bread\s*(me|it|this)\b/.test(lower)) return true;
   if (/\bread\b.{0,60}\b(for|to)\s+me\b/.test(lower)) return true;
   if (/\bspeak\s*(it|this|out|to\s*me)\b/.test(lower)) return true;
-  if (/\bread\s+(?:the|a|an)\s+\w/.test(lower)) return true;
+  // Reading a document for analysis is not a request for an audio-only answer.
+  if (/\bread\s+(?:the|a|an)\s+\w/.test(lower)&&!/\b(?:and (?:tell|explain|summarize|review|analyze)|draft|manuscript|document)\b/.test(lower)) return true;
 
   return false;
 }

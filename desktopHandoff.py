@@ -208,8 +208,11 @@ def mobile_target(rows):
 
 def mobile_game_intent(text):
     # Route only the bounded backend command grammar; not a general ability to play games.
-    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:(?:(?:open|start|launch) and )?(?:play|track|prepare) \d{1,2} (?:pride ranked|ranked|practice|local|casual) match(?:es)? (?:of|in) .{1,100}? on .{1,48}|game status|cancel device task [a-f0-9]{24})[.!]?',text.strip(),re.I))
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:(?:(?:open|start|launch) and )?(?:play|track|prepare) (?:\d{1,3}|[a-z]+) (?:(?:pride ranked|ranked|practice|local|casual) )?match(?:es)? (?:of|in) .{1,100}? on .{1,48}|game status|cancel device task [a-f0-9]{24})[.!]?',text.strip(),re.I))
 
 
 def tournament_intent(text):
-    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:start|open|launch) .{1,100}? (?:on|from) steam and (?:a )?play (?:a )?local tournament,? offline(?: by yourself)? as player (?:one|1)[.!]?\s*max(?:imum)? participants and very hard difficulty[.!]?',text.strip(),re.I))
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:start|open|launch) .{1,100}? (?:on|from) steam(?:,? on (?:my |the )?(?:desktop|pc|computer|laptop))?(?:\s+and\s+|[.,;]\s*)(?:a )?play (?:a )?local tournament,? offline(?: by yourself)? as player (?:one|1)[.!]?\s*max(?:imum)? participants and very hard (?:cpu )?difficulty[.!]?',text.strip(),re.I))
+
+def manuscript_intent(text):
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:open|start|launch) (?:the )?Yazar(?: app)? on (?:my |the )?(?:phone|mobile phone|android phone|tablet)\s*[,.;]\s*(?:and )?(?:read|review|analyze)\b.{1,550}',text.strip(),re.I))

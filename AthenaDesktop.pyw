@@ -20,7 +20,7 @@ from desktopPlayer2 import player2_command, run_player2, next_slot, xinput_reade
 from desktopHandoff import (handoff_command, call as handoff_call, KINDS as HANDOFF_KINDS,
     PLANS as HANDOFF_PLANS, current_device as handoff_current_device, new_request as new_handoff_request,
     summary as handoff_summary, execute_claim as execute_handoff_claim,
-    mobile_launch_intent, mobile_target, mobile_game_intent, tournament_intent)
+    mobile_launch_intent, mobile_target, mobile_game_intent, tournament_intent, manuscript_intent)
 from desktopCombat import (STATES as combat_states,command as combat_command,parse_region as combat_region,
     parse_actions as combat_parse,action_text as combat_text,combat_store,
     build_profile as combat_build,feedback as combat_feedback,run_combat,local_states,profile_states)
@@ -8960,10 +8960,11 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                         info('Athena: Existing character animation stopped. '+result['failure']+
                              '\nNo unverified animation copy was published. Original project not overwritten.')
                         return
-                    info('Athena: Existing character animation copy verified. '+result['path']+
+                    show('Athena: Existing character animation copy verified. '+result['path']+
                         '\nActions: '+', '.join(result['clips'])+
                         '\nReceipt: '+result['receipt']+
-                        '\nAppearance refinement, walking, greeting, facial motion and desktop export remain pending.')
+                        '\nAppearance refinement, walking, greeting, facial motion and desktop export remain pending.',speak=False)
+                    voice_say('I verified four new animation clips in your existing character. I preserved the original project. Facial animation, walking, appearance and desktop deployment remain pending.')
                     if valid() and resource_dialog(messagebox.askyesno,'Review saved project',
                         'Open the verified continued Blender copy visibly now? The original remains unchanged.'):
                         if valid():
@@ -10023,7 +10024,7 @@ def send(event=None):
         show('Athena: '+local_status)
         return
 
-    phone_app=None if mobile_game_intent(text) or tournament_intent(text) else mobile_launch_intent(text)
+    phone_app=None if mobile_game_intent(text) or tournament_intent(text) or manuscript_intent(text) else mobile_launch_intent(text)
     if phone_app is not None:
         entry.delete(0,'end')
         mobile_launch_task(phone_app)
@@ -10450,7 +10451,7 @@ def send(event=None):
 
         return
 
-    launch_name=verified_launch_command(text)
+    launch_name=None if (mobile_game_intent(text) or tournament_intent(text) or manuscript_intent(text)) else verified_launch_command(text)
 
     if not image and launch_name is not None:
         entry.delete(0,"end")
@@ -10462,7 +10463,7 @@ def send(event=None):
 
         return
 
-    mobile_match_request=not image and (mobile_game_intent(text) or tournament_intent(text))
+    mobile_match_request=not image and (mobile_game_intent(text) or tournament_intent(text) or manuscript_intent(text))
     if not image and not mobile_match_request and route_desktop_intent(text):
         entry.delete(0,'end')
         return
@@ -11144,7 +11145,7 @@ def voice_tick():
                         43:'Speech HTTP 403: device permission denied',
                         44:'Speech HTTP 404: endpoint missing',
                         49:'Speech HTTP 429: service rate limit',
-                        53:'Speech HTTP 503: Discord voice provider unavailable',
+                        53:'Speech HTTP 503: shared speech could not be rendered (provider or audio size); run speechHealth.js --speech-probe on Railway',
                         50:'Speech request failed: network or HTTP error'
                     }.get(code,'Shared Discord audio playback or local speech process failed')
 

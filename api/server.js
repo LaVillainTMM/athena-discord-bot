@@ -774,7 +774,7 @@ function registerClientRoutes(app) {
       // Only explicit supported user commands can request actions.
 
       const remote=!image&&deviceCommand(/^athena[, ]/i.test(text.trim())?text.trim():"Athena "+text.trim());
-      if(remote&&["launch","devices","list","android_status","play_mobile_game","track_mobile_game","offline_tournament","cancel","invalid"].includes(remote.action)){
+      if(remote&&["launch","devices","list","android_status","play_mobile_game","track_mobile_game","offline_tournament","manuscript_review","cancel","invalid"].includes(remote.action)){
         const a=req.athenaClient;
         if(!a.device&&a.authKind!=="discord")return res.sendStatus(403);
         // No enrollment transitions, no implicit approvals. Target still enforces consent.

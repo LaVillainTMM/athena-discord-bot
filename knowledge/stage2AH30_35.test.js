@@ -64,7 +64,7 @@ test("ranked play request cannot masquerade as approved launch",async()=>{
   assert.equal(play.action,"play_mobile_game");
   const env={ATHENA_DESKTOP_OWNER_ID:owner,ATHENA_DEVICE_REGISTRY:"true",ATHENA_TASK_HANDOFF_ENABLED:"true",ATHENA_ANDROID_ENABLED:"true"};
   const reply=await handleDeviceDM({},owner,"m",play,async()=>"identity",env,()=>{throw Error("must not queue");});
-  assert.match(reply,/No publisher-permitted/);assert.match(reply,/track 10 pride ranked/);
+  assert.match(reply,/No autonomous game adapter/);assert.match(reply,/track 10 pride ranked/);
   const track=deviceCommand("Athena track 2 pride ranked matches of Dragon Ball Legends on my mobile phone");
   const calls=[];
   const msg=await handleDeviceDM({},owner,"m",track,async()=>"identity",env,async(_,a,b)=>{calls.push(b);return b.action==="devices"?{devices:[{id:target,platform:"android",label:"Phone"}]}:{task:{id,status:"queued"}};});

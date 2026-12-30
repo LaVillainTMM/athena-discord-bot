@@ -19,7 +19,11 @@ export function registerSharedSpeech(app,auth,json,render){
     last.set(a.owner,now);
     inFlight++;
     try {return res.json(await render(s));}
-    catch {return res.sendStatus(503);}
+    catch(e) {
+      const reason=["speech_size","speech_unavailable","speech_io"].includes(e?.code)?e.code:"render_failed";
+      console.warn("[SharedSpeech]",reason);
+      return res.sendStatus(503);
+    }
     finally {inFlight--;}
   });
 }

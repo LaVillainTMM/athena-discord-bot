@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-const saveKinds=new Set(["launch","track_mobile_game","play_mobile_game","offline_tournament","cancel"]);
+const saveKinds=new Set(["launch","track_mobile_game","play_mobile_game","offline_tournament","manuscript_review","cancel"]);
 export function privateDeviceTurn({owner,identity,platform,requestId,request,text,reply}){
   if(!saveKinds.has(request?.action)||!/^\d{17,20}$/.test(owner||"")||typeof identity!=="string"||!identity||
     !["discord","desktop","mobile","web","xbox"].includes(platform)||typeof requestId!=="string"||requestId.length>100||

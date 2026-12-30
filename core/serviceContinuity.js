@@ -685,6 +685,16 @@ export function localChatURL(host){
 }
 
 const localChatQueue=boundedQueue({limit:3,maxAge:12000});
+export function localRuntimeFailure(e){
+  const code=e?.cause?.code||e?.code;
+  if(["ENOTFOUND","EAI_AGAIN","EAI_FAIL"].includes(code))return "dns_unresolved";
+  if(["ECONNREFUSED","EHOSTUNREACH","ENETUNREACH"].includes(code))return "connection_unreachable";
+  if(["UND_ERR_CONNECT_TIMEOUT","ETIMEDOUT"].includes(code)||["TimeoutError","AbortError"].includes(e?.name))return "timeout";
+  return "runtime_unavailable";
+}
+function httpFailure(status){
+  return Number.isInteger(status)&&status>=400&&status<=599?"http_"+status:"unexpected_http_response";
+}
 
 export async function localAnswer(
   question,
@@ -765,8 +775,8 @@ export async function localAnswer(
       })
     });
 
-    if(!res.ok||!current())
-      return null;
+    if(!res.ok){console.warn("[ServiceContinuity] local conversation failed",httpFailure(res.status));return null;}
+    if(!current())return null;
 
     const data=await res.json();
 
@@ -787,10 +797,10 @@ export async function localAnswer(
 
     return answer;
 
-  }catch{
+  }catch(e){
 
     console.warn(
-      '[ServiceContinuity] local conversation unavailable'
+      '[ServiceContinuity] local conversation unavailable',localRuntimeFailure(e)
     );
 
     return null;
@@ -815,11 +825,11 @@ export async function localChatHealth({
     return {status:"not_configured"};
   try{
     const response=await fetcher(url.replace(/\/chat$/,"/tags"),{redirect:"error",signal:AbortSignal.timeout(3000)});
-    if(!response.ok)return {status:"runtime_unavailable"};
+    if(!response.ok)return {status:"runtime_unavailable",reason:httpFailure(response.status)};
     const data=await response.json();
     return {status:Array.isArray(data.models)&&data.models.some(m=>m?.name===model||m?.model===model)
       ?"model_present":"model_missing",model};
-  }catch{return {status:"runtime_unavailable"};}
+  }catch(e){return {status:"runtime_unavailable",reason:localRuntimeFailure(e)};}
 }
 
 // Only narrow conversational acknowledgements; never pretend this is a model.
@@ -837,5 +847,5 @@ export function conversationHealthQuestion(text){
 export async function conversationHealth(){
   const local=await localChatHealth();
   return continuityStatus()+" Local runtime check: "+local.status+
-    (local.model?" ("+local.model+")":"")+". Model presence is not generation success. Run speechHealth.js --chat-probe for a synthetic generation test.";
+    (local.model?" ("+local.model+")":"")+(local.reason?" / "+local.reason:"")+". Model presence is not generation success. Run speechHealth.js --chat-probe for a synthetic generation test.";
 }

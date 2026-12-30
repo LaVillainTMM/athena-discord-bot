@@ -1,3 +1,4 @@
+import {manuscriptCommand} from "./compoundDeviceIntent.js";
 import {TOURNAMENT_KIND,tournamentCommand} from "./offlineTournament.js";
 import {GAME_KIND,mobileGameCommand} from "./mobileGamePolicy.js";
 import {createHash} from 'node:crypto';
@@ -7,9 +8,12 @@ import {COLLECTION} from './deviceRegistryPolicy.js';
 import {deviceView} from './desktopProfilePolicy.js';
 
 export function deviceCommand(input){
-  if(typeof input!=='string'||input.length>350) return null;
+  if(typeof input!=='string'||input.length>700) return null;
+  const manuscript=manuscriptCommand(input);if(manuscript)return manuscript;
+  if(input.length>350)return null;
   const game=mobileGameCommand(input);if(game)return game;
   const tournament=tournamentCommand(input);if(tournament)return tournament;
+  if(/^(?:(?:hey +)?athena[, ]+)?(?:open|start|launch)\s+and\s+(?:play|track|prepare)\b/i.test(input))return {action:'invalid'};
   const cancel=/^athena[, ]+cancel device task ([a-f0-9]{24})[.!]?$/i.exec(input);
   if(cancel)return {action:'cancel',id:cancel[1].toLowerCase()};
   if(/^athena[, ]+devices[.!]?$/i.test(input)) return {action:'devices'};
@@ -67,7 +71,10 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   const call=b=>task(db,a,b,env.ATHENA_TASK_HANDOFF_KEY,undefined,env.ATHENA_ANDROID_ENABLED==='true');
   if(req.action==='invalid') return 'Use an exact installed application name and device label.';
   if(req.action==='play_mobile_game'){
-    return 'No publisher-permitted autonomous game adapter is installed. I cannot play '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches on your behalf. To open the game and track your own results, say Athena track '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches of '+req.app+' on '+req.label+'.';
+    const mode=req.game.mode==="unspecified"?"":req.game.mode.replace('_',' ')+" ";
+    const matches=req.game.matches+(req.game.matches===1?" "+mode+"match":" "+mode+"matches");
+    const trackMode=req.game.mode==="unspecified"?"casual":req.game.mode.replace('_',' ');
+    return 'No autonomous game adapter is installed for this game. I cannot play '+matches+' on your behalf. To request opening it and tracking your own results, specify a supported mode, for example: Athena track '+req.game.matches+' '+trackMode+' '+(req.game.matches===1?'match':'matches')+' of '+req.app+' on '+req.label+'.';
   }
   if(req.action==='cancel'){const r=await call({action:'cancel',id:req.id,consent:true});return 'Device task '+r.task.id+' | '+r.task.status;}
   if(req.action==='list'){
@@ -92,7 +99,9 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
     const result=await call({action:'create',requestId,target:match.target,kind:GAME_KIND,app:req.app,consent:true,game:req.game});
     return 'Device task '+result.task.id+' | '+result.task.status+'. '+req.game.matches+' '+req.game.mode.replace('_',' ')+' matches. '+(req.game.engine==='builtin_practice'?'Athena built-in take-token exercise, no external title. ':'Owner-played and reported. ')+(result.task.status==='queued'?(req.game.engine==='builtin_practice'?'Approve the phone notification within 10 minutes to run the built-in practice.':'Approve the phone notification within 10 minutes; no autonomous play.'):'Check game status; no new session queued.');
   }
+  if(req.action==='manuscript_review'&&match.platform!=='android')return 'Yazar manuscript review requires the registered Android device.';
   const result=await call({action:'create',requestId,target:match.target,kind:'application_launch',app:req.app,consent:true});
+  if(req.action==='manuscript_review')return 'Device task '+result.task.id+' | '+result.task.status+'. This is approval to open Yazar only, not permission or proof of reading your manuscript. Export the complete draft as TXT, DOCX or PDF and provide it explicitly for private chapter-by-chapter review. I have not read or analyzed any of its pages.';
   if(match.platform==='android'&&result.task.status==='queued')
     return 'Device task '+result.task.id+' | queued. approve, to execute task. Request expires in 10 minutes.';
   if(result.task.status!=='queued')

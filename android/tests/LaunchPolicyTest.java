@@ -13,6 +13,8 @@ public class LaunchPolicyTest {
         check("".equals(LaunchPolicy.directLaunch("open https://example.com")));
         check(LaunchPolicy.remoteLaunch("Athena, start Dragon Ball Legends on my phone"));
         check(!LaunchPolicy.remoteLaunch("open OneNote"));
+        check(LaunchPolicy.directLaunch("Open the Yazar app on my phone, read the entire draft for my book.")==null);
+        check(LaunchPolicy.directLaunch("open and play one match of Fortnite on my phone")==null);
         check(LaunchPolicy.directLaunch("Open and play 1 Casual Match of Dragon Ball Legends on my phone.")==null);
         check(!LaunchPolicy.inbound(id,id,id,"offline_tournament_plan","Storm Connections","queued",200,100));
         Map<String,String> apps=new HashMap<>();apps.put("com.a","OneNote");apps.put("com.b","Dragon Ball Legends");

@@ -23,7 +23,7 @@ test("exact failed Discord messages bypass model fallback",async()=>{
   const task=async(_db,_a,b)=>{calls++;if(b.action==="devices")return {devices:[{id:target,platform:"windows",label:"PC"}]};assert.equal(b.kind,TOURNAMENT_KIND);return {task:{id,status:"queued"}};};
   assert.match(await handleDeviceDM({},owner,"1",t,async()=>"identity",env,task),/no match is claimed complete/);
   assert.equal(calls,2);
-  assert.match(await handleDeviceDM({},owner,"2",p,async()=>"identity",env,task),/cannot play 1 casual matches/);
+  assert.match(await handleDeviceDM({},owner,"2",p,async()=>"identity",env,task),/cannot play 1 casual match/);
   assert.equal(calls,2);
 });
 test("tournament ledger immutable and Android cannot execute it",()=>{

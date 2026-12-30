@@ -6,13 +6,17 @@ export function gamePlan(v){
   return !!v&&typeof v==="object"&&!Array.isArray(v)&&(Object.keys(v).length===2||Object.keys(v).length===3&&v.engine==="builtin_practice"&&v.mode==="practice")&&
     Number.isInteger(v.matches)&&v.matches>=1&&v.matches<=20&&GAME_MODES.includes(v.mode);
 }
+const matchWords=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty"];
 export function mobileGameCommand(input){
   if(typeof input!=="string"||input.length>220)return null;
-  const m=/^(?:(?:hey +)?athena[, ]+)?(?:(?:open|start|launch) and )?(play|track|prepare) (\d{1,2}) (pride ranked|ranked|practice|local|casual) match(?:es)? (?:of|in) (.{1,100}?) on (.{1,48})[.!]?$/i.exec(input.trim());
+  const m=/^(?:(?:hey +)?athena[, ]+)?(?:(?:open|start|launch) and )?(play|track|prepare) (\d{1,3}|[a-z]+) (?:(pride ranked|ranked|practice|local|casual) )?match(?:es)? (?:of|in) (.{1,100}?) on (.{1,48})[.!]?$/i.exec(input.trim());
   if(!m)return null;
-  const game={matches:Number(m[2]),mode:m[3].toLowerCase().replace(" ","_")};
+  const count=/^\d+$/.test(m[2])?Number(m[2]):m[2].toLowerCase()==="a"?1:matchWords.indexOf(m[2].toLowerCase());
+  const mode=m[3]?.toLowerCase().replace(" ","_")||"unspecified";
+  const game={matches:count,mode};
   const app=m[4].trim(),label=m[5].replace(/[.!]$/,"").trim();
-  if(!gamePlan(game)||!/^\p{L}[\p{L}\p{N} ._:+()!&'-]*$/u.test(app)||!/^[a-z0-9 _.-]{1,48}$/i.test(label))return {action:"invalid"};
+  if(!Number.isInteger(count)||count<1||count>20||(!gamePlan(game)&&mode!=="unspecified")||!/^\p{L}[\p{L}\p{N} ._:+()!&'-]*$/u.test(app)||!/^[a-z0-9 _.-]{1,48}$/i.test(label))return {action:"invalid"};
+  if(mode==="unspecified"&&m[1].toLowerCase()!=="play")return {action:"invalid"};
   if(m[1].toLowerCase()==="play"&&app.toLowerCase()==="athena practice"&&game.mode==="practice")
     return {action:"track_mobile_game",app:"Athena Practice",label,game:{...game,engine:"builtin_practice"}};
   return {action:m[1].toLowerCase()==="play"?"play_mobile_game":"track_mobile_game",app,label,game};
