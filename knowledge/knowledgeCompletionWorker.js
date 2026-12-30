@@ -1,6 +1,7 @@
+import {statisticsCheckpoint} from "./workerProgressPolicy.js";
 import {machinePromotionEnabled} from "./reviewedPromotionPolicy.js";
 import {promotePreviouslyReviewed} from "./knowledgeRevision.js";
-import {STATISTICS,acquireStatistic,nextStatBatch,readStatistic,statisticId} from "./officialStatistics.js";
+import {COUNTRIES,INDICATORS,STATISTICS,acquireStatistic,nextStatBatch,readStatistic,statisticId} from "./officialStatistics.js";
 import {fetchResearchJSON} from "./sourceDiscovery.js";
 import {admin,firestore} from "../firebase.js";
 import {runDueJob} from "../lib/researchControl.js";
@@ -76,7 +77,7 @@ export async function runReviewedPromotion(){
       catch{status="held_or_changed";}
       counts[status]=(counts[status]||0)+1;
     }
-    console.log("[MachineReviewedPromotion]",JSON.stringify(counts));
+    console.log("[MachineReviewedPromotion]",JSON.stringify({...counts,eligibleQueueRows:page.size,progress:page.size?"reviewed_queue_examined":"no_eligible_queue_rows"}));
     return {counts,checkpoint:page.size===5?{after:page.docs.at(-1).id}:null};
   },120000,300000);
 }
@@ -84,17 +85,19 @@ export async function runReviewedPromotion(){
 export async function runOfficialStatistics(){
   if(process.env.ATHENA_AUTO_PUBLIC_STATISTICS!=="true"||process.env.ATHENA_KNOWLEDGE_ACQUISITION!=="true")return {status:"disabled"};
   return runDueJob("official_statistics_v1",300000,async checkpoint=>{
-    const batch=nextStatBatch(checkpoint?.offset),counts={};
+    const batch=nextStatBatch(checkpoint?.offset),counts={};let advanced=0;
+    const capacity=Object.keys(COUNTRIES).length*Object.keys(INDICATORS).length;
+    const start=Number.isInteger(checkpoint?.offset)&&checkpoint.offset>=0&&checkpoint.offset<capacity?checkpoint.offset:0;
     const tally=k=>counts[k]=(counts[k]||0)+1;
     for(const req of batch.rows){
       try{
         const saved=readStatistic((await firestore.collection(STATISTICS).doc(statisticId(req)).get()).data(),req);
-        if(saved){tally("current");continue;}
-        tally(await acquireStatistic(firestore,req,fetchResearchJSON)?"source_confirmed":"no_exact_value");
-      }catch(e){tally(e?.code==="PROVIDER_COOLDOWN"?"provider_cooldown":"unavailable");if(e?.code==="PROVIDER_COOLDOWN"||e?.status===429)break;}
+        if(saved){tally("current");advanced++;continue;}
+        tally(await acquireStatistic(firestore,req,fetchResearchJSON)?"source_confirmed":"no_exact_value");advanced++;
+      }catch(e){tally(e?.code==="PROVIDER_COOLDOWN"?"provider_cooldown":"unavailable");if(e?.code==="PROVIDER_COOLDOWN"||e?.status===429)break;advanced++;}
     }
     console.log("[OfficialStatistics]",JSON.stringify(counts));
-    return {counts,checkpoint:{offset:batch.next}};
+    return {counts,checkpoint:{offset:statisticsCheckpoint(start,advanced,capacity)}};
   },120000,300000);
 }
 

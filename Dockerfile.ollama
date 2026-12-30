@@ -1,0 +1,5 @@
+# Separate opt-in inference service. For a production deployment pin a reviewed digest.
+FROM ollama/ollama:latest
+COPY scripts/ollamaPrivateStart.sh /athena-ollama-start.sh
+ENV OLLAMA_HOST="[::]:11434" OLLAMA_MODELS="/root/.ollama/models"
+ENTRYPOINT ["/bin/sh","/athena-ollama-start.sh"]

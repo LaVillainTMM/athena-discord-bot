@@ -8,7 +8,7 @@ export function gamePlan(v){
 }
 export function mobileGameCommand(input){
   if(typeof input!=="string"||input.length>220)return null;
-  const m=/^athena[, ]+(play|track|prepare) (\d{1,2}) (pride ranked|ranked|practice|local|casual) matches? (?:of|in) (.{1,100}?) on (.{1,48})[.!]?$/i.exec(input.trim());
+  const m=/^(?:(?:hey +)?athena[, ]+)?(?:(?:open|start|launch) and )?(play|track|prepare) (\d{1,2}) (pride ranked|ranked|practice|local|casual) match(?:es)? (?:of|in) (.{1,100}?) on (.{1,48})[.!]?$/i.exec(input.trim());
   if(!m)return null;
   const game={matches:Number(m[2]),mode:m[3].toLowerCase().replace(" ","_")};
   const app=m[4].trim(),label=m[5].replace(/[.!]$/,"").trim();

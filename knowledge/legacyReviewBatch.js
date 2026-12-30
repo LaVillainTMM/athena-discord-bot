@@ -1,3 +1,4 @@
+import {boundedBatch} from "./workerProgressPolicy.js";
 import {randomUUID} from "node:crypto";
 import {sweepLease,RETRY_MS} from "./managedSweepLease.js";
 import { workerLifecycle } from "./workerLifecycle.js";
@@ -53,7 +54,7 @@ async function runLegacyReviewBatchInternal() {
     const batch = await firestore
       .collection(MIGRATION_COLLECTION)
       .where("status", "==", "pending_review")
-      .limit(25)
+      .limit(boundedBatch(process.env.ATHENA_LEGACY_REVIEW_BATCH_SIZE,25,100))
       .get();
 
     const counts = {};

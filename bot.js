@@ -1,4 +1,4 @@
-import {savePrivateDeviceTurn} from "./api/privateDeviceHistory.js";
+import {savePrivateDeviceTurn,savePrivateFailedTurn} from "./api/privateDeviceHistory.js";
 import {structuredFactRequest,structuredFactReply} from "./knowledge/structuredFactRouting.js";
 import {fetchResearchJSON as registryFetch} from "./knowledge/sourceDiscovery.js";
 import {runDueJob as registryJob} from "./lib/researchControl.js";
@@ -72,7 +72,7 @@ import { handlePersonalTaskCommand } from "./strategy/athenaGoalManager.js";
 import "dotenv/config";
 import { Client, GatewayIntentBits, Events, Partials, ChannelType, AttachmentBuilder } from "discord.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import {localAcknowledgement,cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
+import {localAcknowledgement,cloudChatReady,geminiCall,failureCode,localAnswer,continuityUnavailable,conversationHealthQuestion,conversationHealth,continuityQuestion,continuityStatus,startLocalSpeech,stopLocalSpeech} from './core/serviceContinuity.js';
 import {chatModels,recoverConversation} from "./core/conversationRecovery.js";
 import { admin, firestore } from "./firebase.js";
 import {deviceCommand,handleDeviceDM} from "./api/deviceCommands.js";
@@ -996,6 +996,7 @@ async function getAthenaResponse(
 ) {
   console.log("[Athena] Processing conversation request; characters",content.length);
 
+  if(conversationHealthQuestion(options.recallQuery||content))return conversationHealth();
   if(continuityQuestion(options.recallQuery||content))
     return continuityStatus();
 
@@ -1396,7 +1397,13 @@ const fullMessage =
         replySource
       );
 
-      return localAcknowledgement(options.recallQuery||content)||continuityUnavailable;
+      const fallback=localAcknowledgement(options.recallQuery||content)||continuityUnavailable;
+      if(memoryScope?.kind==="private_dm"&&options.requestId&&(!options.isCurrent||options.isCurrent())){
+        await savePrivateFailedTurn(firestore,{owner:discordUserId,identity:athenaUserId,platform:"discord",
+          requestId:options.requestId,text:options.recallQuery||content,reply:fallback},
+          ()=>admin.firestore.FieldValue.serverTimestamp()).catch(()=>false);
+      }
+      return fallback;
     }
   }
 
@@ -1937,6 +1944,7 @@ async function generateRetainedVoiceResponse(
     return null;
   }
 
+  if(conversationHealthQuestion(request.request))return isActive()?await conversationHealth():null;
   if(continuityQuestion(request.request))
     return isActive()?continuityStatus():null;
 
@@ -2586,7 +2594,7 @@ client.on(Events.MessageCreate, async message => {
 
   const trimmed = message.content.trim();
 
-  const deviceRequest=deviceCommand(trimmed);
+  const deviceRequest=message.channel.type===ChannelType.DM||/^athena[, ]/i.test(trimmed)?deviceCommand(trimmed):null;
   if(deviceRequest){
     const reply=text=>message.reply({content:text,allowedMentions:{parse:[],repliedUser:false}});
     if(message.channel.type!==ChannelType.DM||message.channel.recipientId!==message.author.id){
@@ -3467,7 +3475,7 @@ client.on(Events.MessageCreate, async message => {
     const promptForGemini = replyContextBlock + message.content;
     let reply = await getAthenaResponse(promptForGemini, athenaUserId, message.author.id, channel, guild, {
       privateRecall: isDM && message.channel.recipientId === message.author.id,
-      recallQuery: message.content
+      recallQuery: message.content,requestId:message.id
     });
 
     /* Guard: Gemini can return an empty string when search grounding consumes the full

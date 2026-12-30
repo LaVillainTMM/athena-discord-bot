@@ -4,7 +4,10 @@ const terms = v => [...new Set((String(v || "").toLowerCase().match(/[\p{L}\p{N}
 export function selectActiveMemory(rows, identity, owner, scope, query) {
   if (!identity || !owner || !scope || !["private_dm", "shared"].includes(scope.kind)) return { history: [], recalled: [] };
   if (scope.kind === "shared" && (!scope.guildId || !scope.channelId)) return { history: [], recalled: [] };
-  const pairs = rows.filter(d => d.athena_user_id === identity && d.discord_user_id === owner && d.conversation_scope === scope.kind && (scope.kind === "private_dm" || (d.guild_id === scope.guildId && d.channel_id === scope.channelId)) && typeof d.text === "string" && d.text.trim() && typeof d.response === "string" && d.response.trim());
+  const seen=new Set();
+  const pairs = rows.filter(d => d.replyStatus!=="unavailable" && d.athena_user_id === identity && d.discord_user_id === owner && d.conversation_scope === scope.kind && (scope.kind === "private_dm" || (d.guild_id === scope.guildId && d.channel_id === scope.channelId)) && typeof d.text === "string" && d.text.trim() && typeof d.response === "string" && d.response.trim()).filter(d=>{
+    const key=JSON.stringify([d.text,d.response]);if(seen.has(key))return false;seen.add(key);return true;
+  });
   const recent = pairs.slice(0, 8);
   const keys = terms(query);
   const relevant = keys.length >= 2 ? keys : [...new Set([...keys, ...terms(recent[0]?.text)])];
@@ -18,7 +21,10 @@ export function selectActiveMemory(rows, identity, owner, scope, query) {
 export async function loadActiveMemory(identity, owner, scope, query) {
   if (!identity || !owner || !scope) return { history: [], recalled: [] };
   try {
-    const snap = await firestore.collection("messages").where("athena_user_id", "==", identity).where("discord_user_id", "==", owner).orderBy("createdAt", "desc").limit(120).get();
+    const base=firestore.collection("messages").where("athena_user_id","==",identity).where("discord_user_id","==",owner);
+    let snap;
+    try{snap=await base.where("conversation_scope","==",scope.kind).orderBy("createdAt","desc").limit(120).get();}
+    catch(e){console.warn("[ActiveMemory] Scoped query unavailable; bounded legacy fallback",e.code||"failed");snap=await base.orderBy("createdAt","desc").limit(120).get();}
     const result = selectActiveMemory(snap.docs.map(d => d.data()), identity, owner, scope, query);
     console.log("[ActiveMemory]", JSON.stringify({ inspected: snap.size, recent: result.history.length/2, recalled: result.recalled.length, scope: scope.kind }));
     return result;

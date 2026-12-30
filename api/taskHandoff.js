@@ -1,3 +1,4 @@
+import {TOURNAMENT_KIND,tournamentPlan} from "./offlineTournament.js";
 import {GAME_KIND,gamePlan,gameResult,appendMatch,gameSummary,builtinPractice,practiceMatch} from "./mobileGamePolicy.js";
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {COLLECTION,authenticateRegisteredDevice,parseDeviceToken} from './deviceRegistryPolicy.js';
@@ -5,7 +6,7 @@ import {deviceView} from './desktopProfilePolicy.js';
 
 export const TASKS='athena_device_task_handoffs';
 export const KINDS=['application_readiness','controller_readiness','blender_plan',
-  'repair_plan','mods_plan','player2_plan','adaptive_gameplay','application_launch',GAME_KIND];
+  'repair_plan','mods_plan','player2_plan','adaptive_gameplay','application_launch',GAME_KIND,TOURNAMENT_KIND];
 const ID=/^[a-f0-9]{24}$/;
 const KEY=/^[a-f0-9]{64}$/;
 const DAY=86400000;
@@ -30,8 +31,10 @@ export function parse(body){
   if(exact(b,['action','requestId','target','kind','app','consent','game'])&&b.action==='create'&&b.kind===GAME_KIND&&
       id(b.requestId)&&id(b.target)&&appName(b.app)&&b.consent===true&&gamePlan(b.game)&&(!b.game.engine||builtinPractice(b.app,b.game))&&
       (b.app!=="Athena Practice"||builtinPractice(b.app,b.game)))return b;
+  if(exact(b,['action','requestId','target','kind','app','consent','tournament'])&&b.action==='create'&&b.kind===TOURNAMENT_KIND&&
+      id(b.requestId)&&id(b.target)&&appName(b.app)&&b.consent===true&&tournamentPlan(b.tournament))return b;
   if(exact(b,['action','requestId','target','kind','app','consent'])&&b.action==='create'&&
-      id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.kind!==GAME_KIND&&b.consent===true&&
+      id(b.requestId)&&id(b.target)&&KINDS.includes(b.kind)&&b.kind!==GAME_KIND&&b.kind!==TOURNAMENT_KIND&&b.consent===true&&
       (['application_readiness','application_launch'].includes(b.kind)?appName(b.app):b.app===null)) return b;
   if(exact(b,['action','id','consent'])&&b.action==='cancel'&&id(b.id)&&b.consent===true) return b;
   if(exact(b,['action','id','deviceToken','consent'])&&['claim','decline'].includes(b.action)&&
@@ -80,7 +83,7 @@ function outcome(kind,o){
   if(kind==='application_readiness'&&exact(o,['status'])&&
       ['found','not_verified'].includes(o.status)) return o;
   if(kind===GAME_KIND&&exact(o,['status'])&&o.status==='tracking_stopped')return o;
-  if(kind==='application_launch'&&exact(o,['status'])&&['launch_requested','not_verified'].includes(o.status)) return o;
+  if([TOURNAMENT_KIND,'application_launch'].includes(kind)&&exact(o,['status'])&&['launch_requested','not_verified'].includes(o.status)) return o;
   if(kind==='controller_readiness'&&exact(o,['status','count'])&&o.status==='observed'&&
       (o.count===null||Number.isInteger(o.count)&&o.count>=0&&o.count<=4)) return o;
   if(kind.endsWith('_plan')||kind==='adaptive_gameplay'){
@@ -94,6 +97,7 @@ const view=r=>({
   id:r.id,target:r.target,kind:r.kind,app:r.app,status:r.status,
   createdAt:r.createdAt,updatedAt:r.updatedAt,expiresAt:r.expiresAt,
   outcome:r.outcome??null,
+  ...(r.kind===TOURNAMENT_KIND?{tournament:r.tournament}:{}),
   ...(r.kind===GAME_KIND?{game:r.game,progress:gameSummary(r.progress||[],r.game),sessionExpiresAt:r.leaseUntil??null}:{})
 });
 
@@ -114,14 +118,14 @@ export function transition(previous,b,device,now,nonce){
   if(b.action==='create'){
     const old=rows.find(r=>r.id===b.requestId);
     if(old){
-      if(old.target!==b.target||old.kind!==b.kind||old.app!==b.app||(b.kind===GAME_KIND&&(old.game?.matches!==b.game?.matches||old.game?.mode!==b.game?.mode||old.game?.engine!==b.game?.engine))) reject(409);
+      if(old.target!==b.target||old.kind!==b.kind||old.app!==b.app||(b.kind===GAME_KIND&&(old.game?.matches!==b.game?.matches||old.game?.mode!==b.game?.mode||old.game?.engine!==b.game?.engine))||(b.kind===TOURNAMENT_KIND&&JSON.stringify(old.tournament)!==JSON.stringify(b.tournament))) reject(409);
       return {rows,result:{task:view(old)},write:false};
     }
     if(rows.length>=MAX) reject(409);
     if(b.kind===GAME_KIND&&rows.some(r=>r.target===b.target&&r.kind===GAME_KIND&&!terminal(r)))reject(409);
     const r={id:b.requestId,target:b.target,kind:b.kind,app:b.app,status:'queued',
-      createdAt:now,updatedAt:now,expiresAt:now+(['application_launch',GAME_KIND].includes(b.kind)?600000:DAY),
-      ...(b.kind===GAME_KIND?{game:b.game,progress:[]}:{})};
+      createdAt:now,updatedAt:now,expiresAt:now+(['application_launch',GAME_KIND,TOURNAMENT_KIND].includes(b.kind)?600000:DAY),
+      ...(b.kind===GAME_KIND?{game:b.game,progress:[]}:{}),...(b.kind===TOURNAMENT_KIND?{tournament:b.tournament}:{})};
     rows.push(r);
     return {rows,result:{task:view(r)},write:true};
   }

@@ -20,7 +20,7 @@ from desktopPlayer2 import player2_command, run_player2, next_slot, xinput_reade
 from desktopHandoff import (handoff_command, call as handoff_call, KINDS as HANDOFF_KINDS,
     PLANS as HANDOFF_PLANS, current_device as handoff_current_device, new_request as new_handoff_request,
     summary as handoff_summary, execute_claim as execute_handoff_claim,
-    mobile_launch_intent, mobile_target, mobile_game_intent)
+    mobile_launch_intent, mobile_target, mobile_game_intent, tournament_intent)
 from desktopCombat import (STATES as combat_states,command as combat_command,parse_region as combat_region,
     parse_actions as combat_parse,action_text as combat_text,combat_store,
     build_profile as combat_build,feedback as combat_feedback,run_combat,local_states,profile_states)
@@ -234,6 +234,7 @@ remembered_login = None
 pending_grant = None
 history_cursor = None
 dm_history_cursor = None
+dm_import_cursor = None
 last_task = None
 task_reminder_state = None
 approving = False
@@ -244,7 +245,7 @@ blender = None
 process = None
 
 full = tk.BooleanVar(value=False)
-status = tk.StringVar(value="Assistant mode - local ready")
+status = tk.StringVar(value="Assistant mode - local controls; chat health unverified")
 
 tk.Label(
     root,
@@ -412,7 +413,7 @@ def activate_visualizer(minimize=True):
                 )
                 if full.get():
                     full.set(False)
-                    status.set('Assistant mode - local ready')
+                    status.set('Assistant mode - local controls; chat health unverified')
                     root.title('Athena AI')
                     root.deiconify()
                     show('Visualizer stopped. Authorized device operations remain available.')
@@ -661,7 +662,7 @@ def stop_control():
     if process is not None and process.poll() is None:
         process.terminate()
 
-    status.set("Assistant mode - local ready")
+    status.set("Assistant mode - local controls; chat health unverified")
     root.title("Athena AI")
     root.deiconify()
 
@@ -699,10 +700,11 @@ def emergency_control_tick():
 
 def clear_account_display():
 
-    global history_cursor,dm_history_cursor,image,task_reminder_state,last_task
+    global history_cursor,dm_history_cursor,dm_import_cursor,image,task_reminder_state,last_task
 
     history_cursor=None
     dm_history_cursor=None
+    dm_import_cursor=None
     image=None
     task_reminder_state=None
     last_task=None
@@ -812,6 +814,31 @@ def dm_history_task(reset=False):
         received
     )
 
+
+def import_dm_history_task(reset=False):
+    global dm_import_cursor
+    if busy or approving or not oauth_token or not device_ready():
+        show('Athena: A verified signed-in Windows device is required for history import.')
+        return
+    if not reset and dm_import_cursor is None:
+        show('Athena: No older import page. Enter Import Discord DM history to start.')
+        return
+    if not resource_dialog(messagebox.askyesno,'Import private Discord history',
+        'Read one page of up to 25 authenticated owner/bot DMs. Save only explicit reply-linked text pairs to your private Firebase account history. No attachments, pairing credentials, public sharing, or model upload. Continue?'):
+        return
+    generation,session=epoch,oauth_token
+    cursor=None if reset else dm_import_cursor
+    from desktopDmHistory import import_page
+    def received(r):
+        global dm_import_cursor
+        if generation!=epoch or session!=oauth_token:return
+        dm_import_cursor=r['nextCursor']
+        if r['failed']:
+            show('Athena: Some history records could not be imported. Retry this page before continuing.')
+            dm_import_cursor=cursor
+        show('Athena: Private DM import: '+str(r['saved'])+' saved, '+str(r['already'])+' already imported, '+str(r['failed'])+' failed, '+str(r['scanned'])+' inspected. Only explicit reply pairs are eligible.')
+        if dm_import_cursor:show('Enter Import older Discord DM history for the next page.')
+    work(lambda:import_page(API,request,session,cursor),received)
 
 def login_store():
     return LoginStore(Path(os.environ['LOCALAPPDATA'])/'Athena',
@@ -1306,7 +1333,7 @@ def discover_application(name):
 
     wanted = command_key(name)
 
-    if wanted == 'naruto storm connections':
+    if wanted in ('naruto storm connections','storm connections'):
 
         wanted = 'naruto x boruto ultimate ninja storm connections'
 
@@ -5207,7 +5234,7 @@ def handoff_task(action):
         if selected is None: return
         approval=resource_dialog(messagebox.askyesnocancel,'Approve local handoff',
             handoff_summary(selected)+'\nYes = approve this exact readiness check or handoff. '
-            'For an app launch, Yes approves launching the exact installed application shown. '
+            'For an app launch or offline tournament preparation, Yes approves launching the exact installed application shown. '
             'No = decline. Cancel = leave queued. No scripts, download, install or elevation.')
         if approval is None or not valid(): return
         if not approval:
@@ -5225,7 +5252,11 @@ def handoff_task(action):
 
         def done(row):
             if not valid(): return
-            info(handoff_summary(row))
+            info('Athena: '+handoff_summary(row))
+            if row['kind']=='offline_tournament_plan':
+                show('Athena: Steam launch request outcome: '+str((row.get('outcome') or {}).get('status','unknown'))+
+                     '. Requested offline local tournament, Player 1, maximum participants, Very Hard. I have not navigated the menus or played a match.')
+                return
             if not valid() or row['status']!='handed_off':
                 return
             if not resource_dialog(messagebox.askyesno,'Continue on this desktop',
@@ -8432,6 +8463,8 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
         show('Another Blender operation is active.')
         return
     generation,session,device=epoch,oauth_token,device_token
+    if guided and not speech_enabled() and not voice_output_prompted:
+        enable_spoken_feedback()
     def active():
         return generation==epoch and session==oauth_token and device==device_token
     def valid():
@@ -8479,6 +8512,17 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
             title='Select trusted installed Blender',filetypes=[('Blender executable','blender.exe')])
         if not exe or not valid(): return
         paths=selected_refs
+        if paths is None and guided and resource_dialog(messagebox.askyesno,'Reference folder',
+            'Find saved original reference images by their exact hashes in one selected folder? No uploads or image changes. Choose No to select the files individually.'):
+            folder=resource_dialog(filedialog.askdirectory,title='Choose folder containing the saved original reference images',
+                initialdir=str(Path.home()/'Desktop') if (Path.home()/'Desktop').is_dir() else str(Path.home()))
+            if not folder or not valid():return
+            try:
+                from desktopReferenceFolder import resolve_folder
+                paths=resolve_folder(folder,spec,active)
+                info('Athena: Matched all saved reference images by original file hashes. No manual view labels needed.')
+            except (ValueError,OSError) as e:
+                info('Athena: '+str(e)+'. Select the saved originals individually.')
         if paths is None:
             kwargs={}
             if numbered and (Path.home()/'Desktop').is_dir():
@@ -8887,6 +8931,8 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                 info('Athena: Existing character rig verified: '+manifest['rig']+' | '+str(manifest['bones'])+
                      ' bones. Bound meshes: '+', '.join(manifest['bound'])+
                      '\nControls: '+', '.join(c['name'] for c in manifest['controls'].values()))
+                if manifest.get('animated'):
+                    info('Athena: I detected existing animation. I will retain the active action and NLA tracks, append four separately named clips to a saved copy, and verify the original animation bindings after reopening.')
                 if manifest['missing']:
                     info('Athena: Missing external textures: '+', '.join(manifest['missing']))
                 dest=resource_dialog(filedialog.askdirectory,title='Select folder for continued character copy',
@@ -8896,7 +8942,7 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                     'Preserve your existing model, rig, clothing, materials and shape keys. Create a separate '
                     'working copy with four small head and upper-body motions: idle, attentive, speaking-body '
                     'and thinking. Verify keyframes and evaluated mesh motion after reopening. '
-                    'No source edits, texture changes, lip-sync, downloads or avatar activation. Continue?'):
+                    'For an already animated project, preserve its existing actions and NLA tracks and append separate clips. No source edits, texture changes, lip-sync, downloads or avatar activation. Continue?'):
                     return
                 if not valid(): return
                 def continue_existing():
@@ -8918,6 +8964,11 @@ def character_production_task(resume=False, reference_driven=False, optimize=Fal
                         '\nActions: '+', '.join(result['clips'])+
                         '\nReceipt: '+result['receipt']+
                         '\nAppearance refinement, walking, greeting, facial motion and desktop export remain pending.')
+                    if valid() and resource_dialog(messagebox.askyesno,'Review saved project',
+                        'Open the verified continued Blender copy visibly now? The original remains unchanged.'):
+                        if valid():
+                            try: subprocess.Popen([str(exe),'--disable-autoexec',str(result['path'])],shell=False)
+                            except OSError: info('Athena: I could not open the verified copy. Open the saved path manually.')
                 info('Athena: Creating and verifying four existing-rig motion clips. Original preserved.')
                 work(continue_existing,continued,'execute',daemon=False)
                 return
@@ -9972,7 +10023,7 @@ def send(event=None):
         show('Athena: '+local_status)
         return
 
-    phone_app=mobile_launch_intent(text)
+    phone_app=None if mobile_game_intent(text) or tournament_intent(text) else mobile_launch_intent(text)
     if phone_app is not None:
         entry.delete(0,'end')
         mobile_launch_task(phone_app)
@@ -10317,6 +10368,12 @@ def send(event=None):
             show('Use character reference commands when ready, without an evidence attachment.')
         return
 
+    if key in ('import discord dm history','import older discord dm history'):
+        entry.delete(0,'end')
+        if not voice_dispatching and image is None and not busy:
+            import_dm_history_task(key=='import discord dm history')
+        return
+
     if key in ('discord dm history','older discord dm history'):
         entry.delete(0,'end')
 
@@ -10405,7 +10462,7 @@ def send(event=None):
 
         return
 
-    mobile_match_request=not image and mobile_game_intent(text)
+    mobile_match_request=not image and (mobile_game_intent(text) or tournament_intent(text))
     if not image and not mobile_match_request and route_desktop_intent(text):
         entry.delete(0,'end')
         return
@@ -10500,7 +10557,8 @@ def send(event=None):
 
     payload = {
         "text": text,
-        "fullSystem": full.get()
+        "fullSystem": full.get(),
+        "requestId": str(__import__("uuid").uuid4())
     }
 
     evidence_request = image is not None

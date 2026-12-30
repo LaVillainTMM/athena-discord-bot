@@ -37,6 +37,7 @@ public final class LaunchPolicy {
             value.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} ._:+()!&'-]*");
     }
     public static String directLaunch(String text){
+        if(text==null||text.trim().matches("(?i)^(?:(?:hey\\s+)?athena[,\\s]+)?(?:open|start|launch)\\s+and\\s+(?:play|track|prepare)\\b.*"))return null;
         Matcher m=REQUEST.matcher(text.trim());
         if(!m.matches()) return null;
         String goal=m.group(1).trim();

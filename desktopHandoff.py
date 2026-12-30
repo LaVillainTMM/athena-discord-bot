@@ -14,7 +14,7 @@ KINDS={
     'player2_plan':'Prepare Player 2 workflow',
     'adaptive_gameplay':'Open adaptive Player 2 workflow'
 }
-VIEW_KINDS={**KINDS,'mobile_game_tracking':'Mobile game session'}
+VIEW_KINDS={**KINDS,'mobile_game_tracking':'Mobile game session','offline_tournament_plan':'Offline Steam tournament preparation'}
 PLANS={'blender_plan':'blender','repair_plan':'repair',
        'mods_plan':'mods','player2_plan':'player2'}
 STATES={'queued','claimed','completed','handed_off','failed','declined','canceled','expired'}
@@ -47,11 +47,15 @@ def task_row(row):
         row.get('status') not in STATES):
         raise ValueError('Invalid task row')
     name=row.get('app')
-    if row['kind'] in ('application_readiness','application_launch','mobile_game_tracking'):
+    if row['kind'] in ('application_readiness','application_launch','mobile_game_tracking','offline_tournament_plan'):
         if not isinstance(name,str) or not name.isprintable() or not 1<=len(name)<=100:
             raise ValueError('Invalid application label')
     elif name is not None:
         raise ValueError('Unexpected application label')
+    if row['kind']=='offline_tournament_plan':
+        plan=row.get('tournament')
+        if not isinstance(plan,dict) or type(plan.get('player')) is not int or plan!={'platform':'steam','mode':'offline_local_tournament','player':1,'settings':'max_participants_very_hard'}:
+            raise ValueError('Invalid tournament plan')
     if row['kind']=='mobile_game_tracking':
         plan,progress=row.get('game'),row.get('progress')
         if not isinstance(plan,dict) or set(plan) not in ({'matches','mode'},{'matches','mode','engine'}) or type(plan.get('matches')) is not int or not 1<=plan['matches']<=20 or plan.get('mode') not in ('ranked','pride_ranked','practice','local','casual'):
@@ -116,6 +120,8 @@ def summary(row):
     if row['kind']=='mobile_game_tracking':
         p=row['progress']
         text+=' | '+str(p['reported'])+'/'+str(p['requested'])+' | W '+str(p['wins'])+' L '+str(p['losses'])+' D '+str(p['draws'])+' | '+p['evidence']
+    if row['kind']=='offline_tournament_plan':
+        text+=' | Player 1, offline tournament, maximum participants, Very Hard | preparation only'
     outcome=row.get('outcome')
     if isinstance(outcome,dict):
         status=outcome.get('status')
@@ -156,13 +162,15 @@ def execute_claim(api,request,oauth,device,row,discovery,active,slots=controller
     claimed=value['task']
     if any(claimed[k]!=row[k] for k in ('id','target','kind','app')):
         raise ValueError('Claimed task changed')
+    if row['kind']=='offline_tournament_plan' and claimed.get('tournament')!=row.get('tournament'):
+        raise ValueError('Claimed tournament plan changed')
     try:
-        if claimed['kind']=='application_launch':
+        if claimed['kind'] in ('application_launch','offline_tournament_plan'):
             if launch is None:
                 raise PermissionError('Launch not authorized')
             result=discovery(claimed['app'])
             check(active)
-            if result[0] in ('exe','steam','app'):
+            if result[0] in (('steam',) if claimed['kind']=='offline_tournament_plan' else ('exe','steam','app')):
                 launch(result)
                 outcome={'status':'launch_requested'}
             else:
@@ -200,4 +208,8 @@ def mobile_target(rows):
 
 def mobile_game_intent(text):
     # Route only the bounded backend command grammar; not a general ability to play games.
-    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:(?:play|track|prepare) \d{1,2} (?:pride ranked|ranked|practice|local|casual) matches? (?:of|in) .{1,100}? on .{1,48}|game status|cancel device task [a-f0-9]{24})[.!]?',text.strip(),re.I))
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:(?:(?:open|start|launch) and )?(?:play|track|prepare) \d{1,2} (?:pride ranked|ranked|practice|local|casual) match(?:es)? (?:of|in) .{1,100}? on .{1,48}|game status|cancel device task [a-f0-9]{24})[.!]?',text.strip(),re.I))
+
+
+def tournament_intent(text):
+    return bool(re.fullmatch(r'(?:athena[, ]+)?(?:start|open|launch) .{1,100}? (?:on|from) steam and (?:a )?play (?:a )?local tournament,? offline(?: by yourself)? as player (?:one|1)[.!]?\s*max(?:imum)? participants and very hard difficulty[.!]?',text.strip(),re.I))

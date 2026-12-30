@@ -1,3 +1,4 @@
+import {countryProfileRequest,countryProfileReply} from "./verifiedCountryProfile.js";
 import {statisticRequest,statisticReply} from "./officialStatistics.js";
 // Shared exact public registry commands; safe without a conversation provider.
 // Machine verification is restricted to registry fields, never publication
@@ -12,10 +13,11 @@ export function structuredFactRequest(text){
   if(r)return {kind:"recall",id:recallId(r[1])};
   const p=/^(?:research\s+verify\s+publication:\s*|(?:verify|look up|what is)\s+(?:publication|doi)\s+)(.+)$/i.exec(s);
   const doi=p&&publicationDOI(p[1]);
-  return doi?{kind:"publication",id:doi}:statisticRequest(text);
+  return doi?{kind:"publication",id:doi}:statisticRequest(text)||countryProfileRequest(text);
 }
 export async function structuredFactReply(db,req,{fetchJSON,runJob}){
   try{
+    if(req.kind==="country_profile")return countryProfileReply(db,req);
     if(req.kind==="statistic")return statisticReply(db,req,{fetchJSON,runJob});
     if(req.kind==="recall")return formatRecall(await lookupRecall(req.id,{db,fetchJSON,
       runJob:work=>runJob("official_recall_lookup",60000,work,30000,60000)}));

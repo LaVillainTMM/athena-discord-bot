@@ -829,3 +829,13 @@ export function localAcknowledgement(text){
     return "I received your message. I'm Athena. My conversation service may be limited, but supported local tasks and verified fact lookups can still run.";
   return null;
 }
+
+// Owner-visible readiness check; does not submit private chat or download a model.
+export function conversationHealthQuestion(text){
+  return /^(?:athena[,\s]+)?conversation health[?.!]?$/i.test(String(text||"").trim());
+}
+export async function conversationHealth(){
+  const local=await localChatHealth();
+  return continuityStatus()+" Local runtime check: "+local.status+
+    (local.model?" ("+local.model+")":"")+". Model presence is not generation success. Run speechHealth.js --chat-probe for a synthetic generation test.";
+}

@@ -1,3 +1,4 @@
+import {boundedBatch} from "./workerProgressPolicy.js";
 import {sweepLease,RETRY_MS,SWEEP_PAUSE_MS} from "./managedSweepLease.js";
 import { randomUUID } from "node:crypto";
 import { workerLifecycle } from "./workerLifecycle.js";
@@ -7,7 +8,7 @@ import { indexKnowledgeRecord } from "./universalIndexRepository.js";
 import { initializeCategoryDirectory } from "./universalCategoryRepository.js";
 import { WORKER_LIMITS } from "./workerExecutionPolicy.js";
 
-const BATCH_SIZE = WORKER_LIMITS.INDEX_BATCH_SIZE;
+const BATCH_SIZE = boundedBatch(process.env.ATHENA_UNIVERSAL_INDEX_BATCH_SIZE,WORKER_LIMITS.INDEX_BATCH_SIZE,25);
 
 const stateRef = firestore
   .collection("athena_worker_status")
@@ -94,6 +95,7 @@ async function runBatch() {
 
     let indexed = 0;
     let skipped = 0;
+    const skipReasons={};
 
     let cursor = broadDue&&state.endOfCollection===true?null:state.cursor||null;
 
@@ -113,7 +115,7 @@ async function runBatch() {
         "not_authorized",
         "audit_not_authorized"
       ].includes(result.status)) {
-        skipped++;
+        skipped++;skipReasons[result.status]=(skipReasons[result.status]||0)+1;
       } else {
         throw Object.assign(
           new Error("Unexpected index result"),
@@ -156,7 +158,7 @@ async function runBatch() {
       JSON.stringify({
         inspected: snapshot.size,
         indexed,
-        skipped,
+        skipped,skipReasons,
         priorityInspected:priorityPage.size,priorityIndexed,
         endOfCollection
       })

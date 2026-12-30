@@ -1,0 +1,8 @@
+# Select this config ONLY for the separate private athena-ollama service.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.ollama"
+
+[deploy]
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

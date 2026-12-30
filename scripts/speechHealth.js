@@ -10,5 +10,5 @@ if(process.argv.includes("--probe")){
 if(process.argv.includes("--chat-probe")){
   const reply=await localAnswer("Reply with exactly ATHENA_READY. Do not use any external tools.");
   console.log(JSON.stringify({localGeneration:reply?.trim()==="ATHENA_READY"?"exact_probe_passed":reply?"response_received_not_exact":"unavailable"}));
-  if(!reply)process.exitCode=1;
+  if(reply?.trim()!=="ATHENA_READY")process.exitCode=1;
 }

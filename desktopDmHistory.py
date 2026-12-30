@@ -99,3 +99,16 @@ def format_page(page):
     )
 
     return '\n\n'.join(lines)
+
+def import_page(api,request,oauth,cursor=None):
+    if not isinstance(oauth,str) or not oauth or oauth.startswith('athena_'):
+        raise PermissionError('Discord login required')
+    if cursor is not None and (not isinstance(cursor,str) or not ID.fullmatch(cursor)):
+        raise ValueError('Invalid DM import cursor')
+    result=request(api+'/api/client/import-discord-dm-history',{'cursor':cursor,'consent':True},oauth)
+    numbers=('scanned','eligible','saved','already','failed')
+    if not isinstance(result,dict) or set(result)!=set(numbers)|{'nextCursor'} or any(type(result[k]) is not int or not 0<=result[k]<=25 for k in numbers) or result['eligible']>result['scanned'] or sum(result[k] for k in ('saved','already','failed'))!=result['eligible']:
+        raise ValueError('Invalid DM import result')
+    if result['nextCursor'] is not None and (not isinstance(result['nextCursor'],str) or not ID.fullmatch(result['nextCursor'])):
+        raise ValueError('Invalid DM import cursor')
+    return result

@@ -32,7 +32,7 @@ def compare_results(a,b,manifest):
         y=second.pop('peak_relative_mesh_motion',None)
         if first!=second:
             raise ValueError(name+' action metadata differs after reopening')
-        if first.get('action')!=PREFIX+name or first.get('frames')!=manifest['frames']:
+        if first.get('action')!=manifest.get('clipPrefix',PREFIX)+name or first.get('frames')!=manifest['frames']:
             raise ValueError(name+' action or frame range is invalid')
         if type(first.get('curves')) is not int or first['curves']<=0:
             raise ValueError(name+' has no verified curves')
@@ -52,6 +52,9 @@ def read(path):
 def adapter():
     return Path(__file__).resolve().parent/'scripts'/'continueExistingRig.py'
 
+def animated_adapter():
+    return Path(__file__).resolve().parent/'scripts'/'continueAnimatedRig.py'
+
 def prepare(exe,source,active,authorize,runner=run_stage):
     authorize(); current(active)
     exe=blender_path(exe); source=selected(source,False)
@@ -60,7 +63,14 @@ def prepare(exe,source,active,authorize,runner=run_stage):
         p=Path(tmp); req=p/'request.json'; req.write_text('{}',encoding='utf-8')
         report=p/'inspect.json'
         runner(exe,source,adapter(),'inspect',req,p/'unused.blend',report,active)
-        data=read(report)
+        try:
+            data=read(report)
+        except ValueError as error:
+            if 'Existing rig actions protected' not in str(error):raise
+            authorize(); current(active)
+            report.unlink()
+            runner(exe,source,animated_adapter(),'inspect',req,p/'unused.blend',report,active)
+            data=read(report)
     authorize(); current(active)
     if fingerprint(source,active)!=stamp: raise ValueError('Original changed during inspection')
     if not isinstance(data,dict) or not data.get('rig') or not data.get('controls') or not data.get('bound'):
@@ -83,7 +93,8 @@ def continue_copy(exe,source,stamp,manifest,parent,active,authorize,runner=run_s
         req=folder/'request.json'; first=folder/'creation.json'; second=folder/'verification.json'
         phase='Create animation in Blender'
         req.write_text(json.dumps(manifest,sort_keys=True),encoding='utf-8')
-        runner(exe,source,adapter(),'create',req,out,first,active)
+        script=animated_adapter() if manifest.get('animated') is True else adapter()
+        runner(exe,source,script,'create',req,out,first,active)
         if not first.is_file(): raise ValueError('Blender produced no creation report')
         a=read(first)
         phase='Verify source and saved copy'
@@ -91,7 +102,7 @@ def continue_copy(exe,source,stamp,manifest,parent,active,authorize,runner=run_s
         candidate=fingerprint(out,active)
         if fingerprint(source,active)!=stamp: raise ValueError('Original changed during construction')
         phase='Reopen and verify animation in Blender'
-        runner(exe,out,adapter(),'verify',req,out,second,active)
+        runner(exe,out,script,'verify',req,out,second,active)
         if not second.is_file(): raise ValueError('Blender produced no verification report')
         b=read(second)
         phase='Compare independently verified animation results'

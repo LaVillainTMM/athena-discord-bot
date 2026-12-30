@@ -1,4 +1,4 @@
-import {savePrivateDeviceTurn} from "./privateDeviceHistory.js";
+import {savePrivateDeviceTurn,savePrivateFailedTurn} from "./privateDeviceHistory.js";
 import {structuredFactRequest,structuredFactReply} from "../knowledge/structuredFactRouting.js";
 import {deviceCommand,handleDeviceDM} from "./deviceCommands.js";
 import {randomUUID} from "node:crypto";
@@ -32,7 +32,7 @@ import { learningQuestion, recentLearning } from "../knowledge/recentLearning.js
 import { publicFactAnswer, publicFactQuestion } from "../knowledge/publicMeasurementPolicy.js";
 import { sourceAssessmentQuestion, sourceAssessmentAnswer } from "../knowledge/publicSourceAssessment.js";
 import { lookupPublicEvidence, formatPublicEvidence, publicEvidenceBlock, ordinaryEvidenceTopic, claimRequest, assessClaim, semanticClassifier } from "../knowledge/publicEvidenceIntegration.js";
-import {localAcknowledgement,cloudChatReady,geminiCall,localAnswer,continuityUnavailable,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
+import {localAcknowledgement,cloudChatReady,geminiCall,localAnswer,continuityUnavailable,conversationHealthQuestion,conversationHealth,continuityQuestion,continuityStatus} from '../core/serviceContinuity.js';
 import {chatModels,recoverConversation} from "../core/conversationRecovery.js";
 import { recallId, lookupRecall, formatRecall } from "../knowledge/officialRecallPolicy.js";
 import { publicationDOI, recordPublication, cachedPublication, formatPublication } from "../knowledge/publicPublicationPolicy.js";
@@ -774,7 +774,7 @@ function registerClientRoutes(app) {
       // Only explicit supported user commands can request actions.
 
       const remote=!image&&deviceCommand(/^athena[, ]/i.test(text.trim())?text.trim():"Athena "+text.trim());
-      if(remote&&["launch","devices","list","android_status","play_mobile_game","track_mobile_game","cancel"].includes(remote.action)){
+      if(remote&&["launch","devices","list","android_status","play_mobile_game","track_mobile_game","offline_tournament","cancel","invalid"].includes(remote.action)){
         const a=req.athenaClient;
         if(!a.device&&a.authKind!=="discord")return res.sendStatus(403);
         // No enrollment transitions, no implicit approvals. Target still enforces consent.
@@ -805,6 +805,7 @@ function registerClientRoutes(app) {
         });
       }
 
+      if(!image&&conversationHealthQuestion(text))return res.json({reply:await conversationHealth()});
       if(!image&&continuityQuestion(text))
         return res.json({reply:continuityStatus()});
 
@@ -1041,11 +1042,10 @@ function registerClientRoutes(app) {
 
         if(!reply&&!image){reply=localAcknowledgement(text);if(reply)replySource="local_acknowledgement";}
         if(!reply){
-          return res.json({
-            reply:continuityUnavailable,
-            replyStatus:"unavailable",
-            historySaved:null
-          });
+          const failedId=typeof req.body?.requestId==="string"&&/^[a-f0-9-]{36}$/i.test(req.body.requestId)?req.body.requestId:randomUUID();
+          const historySaved=image?null:await savePrivateFailedTurn(firestore,{owner,identity,platform:clientPlatform(device),requestId:failedId,text,reply:continuityUnavailable},
+            ()=>admin.firestore.FieldValue.serverTimestamp()).catch(()=>false);
+          return res.json({reply:continuityUnavailable,replyStatus:"unavailable",historySaved});
         }
 
         // Preserve private text conversations.
@@ -1097,7 +1097,7 @@ export function startAthenaAPI() {
   const clientAuth=registerClientRoutes(app);
   registerTaskHandoff(app,clientAuth,express.json,firestore);
   registerSharedSpeech(app,clientAuth,express.json,renderAssistantSpeech);
-  registerDirectDmHistory(app,clientAuth,express.json,arguments[0]);
+  registerDirectDmHistory(app,clientAuth,express.json,arguments[0],firestore);
   registerDeviceSessions(app,clientAuth,express.json,firestore);
 
   app.use(express.json({

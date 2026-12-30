@@ -1,4 +1,5 @@
-// Read-only owner/bot DM history. No model or database access.
+import {referencedPairs,saveReferencedPair} from "./dmHistoryImport.js";
+// Read-only owner/bot DM history plus explicit owner-authorized private import. No model access.
 const ID=/^[0-9]{17,20}$/;
 const MAX=25;
 const snow=v=>typeof v==='string'&&ID.test(v);
@@ -21,7 +22,7 @@ function registeredHistoryAccount(account){
   return account?.device?.platform==="android"&&account.device.scopes?.includes("owner_chat")&&
     snow(account.owner)&&typeof account.identity==="string"&&Boolean(account.identity);
 }
-export async function dmPage(client,account,cursor,allowRegistered=false){
+export async function dmPage(client,account,cursor,allowRegistered=false,includePairs=false){
   if((account?.authKind!=='discord'&&!(allowRegistered&&registeredHistoryAccount(account)))||!snow(account.owner)||
     !(cursor===null||snow(cursor))||!client?.isReady?.()||
     client.user?.bot!==true||!snow(client.user.id)||
@@ -78,15 +79,16 @@ export async function dmPage(client,account,cursor,allowRegistered=false){
   return {
     messages,
     nextCursor:page.length===MAX?page.at(-1).id:null,
-    scanned:page.length
+    scanned:page.length,
+    ...(includePairs?{pairs:referencedPairs(page,account.owner,client.user.id,channel.id)}:{})
   };
 }
 
-export function registerDirectDmHistory(app,auth,json,client){
+export function registerDirectDmHistory(app,auth,json,client,db=null){
   let active=0;
   const cooldown=new Map();
 
-  function route(path,registered){app.post(
+  function route(path,registered,importing=false){app.post(
     path,
     auth,
     json({limit:'2kb',inflate:false}),
@@ -113,7 +115,15 @@ export function registerDirectDmHistory(app,auth,json,client){
       active++;
 
       try{
-        return res.json(await dmPage(client,a,cursor,registered));
+        const page=await dmPage(client,a,cursor,registered,importing);
+        if(importing){
+          let saved=0,already=0,failed=0;
+          for(const pair of page.pairs){
+            try{if(await saveReferencedPair(db,a,pair))saved++;else already++;}catch{failed++;}
+          }
+          return res.json({scanned:page.scanned,eligible:page.pairs.length,saved,already,failed,nextCursor:page.nextCursor});
+        }
+        return res.json(page);
       }catch{
         return res.sendStatus(503);
       }finally{
@@ -123,4 +133,5 @@ export function registerDirectDmHistory(app,auth,json,client){
   );}
   route('/api/client/discord-dm-history',false);
   route('/api/client/device-discord-dm-history',true);
+  if(db)route('/api/client/import-discord-dm-history',false,true);
 }

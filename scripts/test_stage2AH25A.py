@@ -47,17 +47,19 @@ class LocalCharacterTests(unittest.TestCase):
                         SOURCE.index('API + ("/api/client/evidence" if evidence_request else "/api/client/chat")'))
 
     def test_missing_spec_starts_reference_setup(self):
-        calls=[]
+        calls=[]; feedback=[]
         class Store:
             def load(self): return None
         ns=dict(busy=False,approving=False,device_ready=lambda:True,oauth_token='owner',
                 device_token='device',process=None,epoch=1,verify_owner=lambda *a:'owner',
+                speech_enabled=lambda:False,voice_output_prompted=False,enable_spoken_feedback=lambda:feedback.append(True),
                 API='api',request=None,character_store=lambda *a:Store(),show=lambda s:None,
                 resource_dialog=lambda *args,**kw:True,
                 messagebox=type('M',(),{'askyesno':None})(),
                 work=lambda fn,done,*a,**kw:done(fn()),
                 character_task=lambda action,**kw:calls.append((action,kw)))
         load('character_production_task',ns)(guided=True,prefer_existing=True,numbered=True)
+        self.assertEqual(feedback,[True])
         self.assertEqual(calls[0][0],'numbered')
         self.assertTrue(calls[0][1]['local_only'])
         self.assertTrue(callable(calls[0][1]['on_saved']))

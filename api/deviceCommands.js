@@ -1,3 +1,4 @@
+import {TOURNAMENT_KIND,tournamentCommand} from "./offlineTournament.js";
 import {GAME_KIND,mobileGameCommand} from "./mobileGamePolicy.js";
 import {createHash} from 'node:crypto';
 import {handleTask} from './taskHandoff.js';
@@ -6,8 +7,9 @@ import {COLLECTION} from './deviceRegistryPolicy.js';
 import {deviceView} from './desktopProfilePolicy.js';
 
 export function deviceCommand(input){
-  if(typeof input!=='string'||input.length>220) return null;
+  if(typeof input!=='string'||input.length>350) return null;
   const game=mobileGameCommand(input);if(game)return game;
+  const tournament=tournamentCommand(input);if(tournament)return tournament;
   const cancel=/^athena[, ]+cancel device task ([a-f0-9]{24})[.!]?$/i.exec(input);
   if(cancel)return {action:'cancel',id:cancel[1].toLowerCase()};
   if(/^athena[, ]+devices[.!]?$/i.test(input)) return {action:'devices'};
@@ -80,6 +82,11 @@ export async function handleDeviceDM(db,owner,messageId,req,identityFor,env=proc
   const match=matchDevice(r.devices,req.label);
   if(match.error) return match.error;
   const requestId=createHash('sha256').update(owner+':'+messageId).digest('hex').slice(0,24);
+  if(req.action==='offline_tournament'){
+    if(match.platform!=='windows')return 'Offline Steam tournament preparation requires an authenticated Windows device.';
+    const result=await call({action:'create',requestId,target:match.target,kind:TOURNAMENT_KIND,app:req.app,consent:true,tournament:req.tournament});
+    return 'Device task '+result.task.id+' | '+result.task.status+'. Offline Steam tournament: Player 1, maximum participants, Very Hard. On the target Windows Athena app, enter Receive device task to approve opening the installed game and viewing the plan. Tournament menu navigation and automatic combat are not installed; no match is claimed complete.';
+  }
   if(req.action==='track_mobile_game'){
     if(match.platform!=='android')return 'Game tracking requires a registered Android device.';
     const result=await call({action:'create',requestId,target:match.target,kind:GAME_KIND,app:req.app,consent:true,game:req.game});
