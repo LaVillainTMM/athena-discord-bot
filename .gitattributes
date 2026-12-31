@@ -1,0 +1,3 @@
+scripts/ollamaPrivateStart.sh text eol=lf
+Dockerfile.ollama text eol=lf
+railway.ollama.toml text eol=lf
