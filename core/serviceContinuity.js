@@ -684,6 +684,23 @@ export function localChatURL(host){
   return null;
 }
 
+// Keep local inference within the operator's measured CPU budget.
+export function localChatProfile(env=process.env,{voice=false}={}){
+  const setting=(key,fallback,min,max)=>{
+    const raw=String(env[key]??'').trim();
+    if(!/^\d+$/.test(raw))return fallback;
+    const n=Number(raw);
+    return Number.isSafeInteger(n)&&n>=min&&n<=max?n:fallback;
+  };
+  return {
+    threads:setting('ATHENA_LOCAL_CHAT_THREADS',4,1,8),
+    timeoutMs:voice
+      ?setting('ATHENA_LOCAL_VOICE_TIMEOUT_MS',25000,10000,35000)
+      :setting('ATHENA_LOCAL_CHAT_TIMEOUT_MS',35000,10000,45000),
+    keepAliveSeconds:setting('ATHENA_LOCAL_CHAT_KEEP_ALIVE_SECONDS',120,30,600)
+  };
+}
+
 const localChatQueue=boundedQueue({limit:3,maxAge:12000});
 export function localRuntimeFailure(e){
   const code=e?.cause?.code||e?.code;
@@ -723,7 +740,9 @@ export async function localAnswer(
     !current()
   )return null;
 
+  const profile=localChatProfile(process.env,{voice});
   const queued=await localChatQueue(async()=>{
+  const started=Date.now();
   try{
 
     const res=await fetcher(url,{
@@ -736,7 +755,7 @@ export async function localAnswer(
         'Content-Type':'application/json'
       },
 
-      signal:AbortSignal.timeout(25000),
+      signal:AbortSignal.timeout(profile.timeoutMs),
 
       body:JSON.stringify({
 
@@ -744,9 +763,10 @@ export async function localAnswer(
 
         stream:false,
 
-        keep_alive:'2m',
+        keep_alive:profile.keepAliveSeconds,
 
         options:{
+          num_thread:profile.threads,
           num_ctx:4096,
           num_predict:voice?100:350,
           temperature:0.3
@@ -794,6 +814,11 @@ export async function localAnswer(
     console.log(
       '[ServiceContinuity] conversation local'
     );
+    const rate=Number.isFinite(data.eval_count)&&Number.isFinite(data.eval_duration)&&data.eval_duration>0
+      ?Math.round(data.eval_count/data.eval_duration*1e11)/100:null;
+    console.log('[ServiceContinuity] local performance',JSON.stringify({
+      threads:profile.threads,elapsedMs:Date.now()-started,tokensPerSecond:rate
+    }));
 
     return answer;
 
