@@ -1,3 +1,5 @@
+import {randomUUID} from "node:crypto";
+import {sweepLease,RETRY_MS,SWEEP_PAUSE_MS} from "./managedSweepLease.js";
 import { workerLifecycle } from "./workerLifecycle.js";
 import {
   registerLegacyRecord
@@ -26,6 +28,8 @@ const stateRef = firestore
 let running = false;
 
 const INTERVAL_MS = 600_000;
+const stamp=()=>admin.firestore.FieldValue.serverTimestamp();
+const lease=sweepLease(firestore,stateRef,stamp);
 
 let nextTimer = null;
 
@@ -55,83 +59,16 @@ async function startKnowledgeInventoryWorkerInternal() {
 
   running = true;
 
-  let claimed = false;
-  let continueAfterSuccess = false;
-  let nextDelay = INTERVAL_MS;
-  
+  const executionId=randomUUID();
+  let claimed=false, schedule=continuousEnabled(), nextDelay=INTERVAL_MS;
   try {
-
-    const state = await firestore.runTransaction(
-      async tx => {
-
-        const snapshot =
-          await tx.get(stateRef);
-
-        const previous = snapshot.exists
-          ? snapshot.data()
-          : {};
-
-        
-        
-        if (
-          snapshot.exists &&
-          previous.status !== "ready" &&
-          !(
-            continuousEnabled() &&
-            previous.status === "completed"
-          )
-        ) {
-
-
-          console.log(
-            "[KnowledgeInventoryWorker] Existing state:",
-            JSON.stringify({
-              status: previous.status || "unknown",
-
-              inspected: previous.inspected ?? 0,
-
-              totalInspected:
-                previous.totalInspected ?? 0,
-
-              counts: previous.counts ?? {},
-
-              endOfCollection:
-                previous.endOfCollection ?? null
-            })
-          );
-
-          return null;
-        }
-
-
-        tx.set(
-          stateRef,
-          {
-            status: "running",
-
-            automaticRetry: false,
-
-            startedAt:
-              admin.firestore.FieldValue
-                .serverTimestamp()
-          },
-          { merge: true }
-        );
-
-        return previous;
-      },
-      { maxAttempts: 1 }
-    );
-
-    if (!state) {
-      console.log(
-        "[KnowledgeInventoryWorker] Batch not authorized."
-      );
-
+    const state=await lease.claim(executionId,current=>
+      !current||current.status!=="completed"||continuousEnabled());
+    if(!state){
+      console.log("[KnowledgeInventoryWorker] Batch not due or lease unavailable.");
       return;
     }
-
-    claimed = true;
+    claimed=true;
 
     let query = firestore
       .collection(COLLECTIONS.knowledge)
@@ -140,8 +77,8 @@ async function startKnowledgeInventoryWorkerInternal() {
       )
       .limit(BATCH_SIZE);
 
-    // A completed sweep can safely wrap, but a running or failed state
-    // is never reset here. This catches records added behind the cursor.
+    // A completed sweep can wrap; only properly fenced interrupted leases
+    // may be resumed automatically.
     const previousCursor=state.endOfCollection===true?null:state.cursor;
     if (previousCursor) {
       query = query.startAfter(previousCursor);
@@ -163,6 +100,7 @@ async function startKnowledgeInventoryWorkerInternal() {
     let cursor = previousCursor || null;
 
     for (const doc of snapshot.docs) {
+      await lease.renew(executionId);
 
       const category =
         classifyInventoryRecord(
@@ -178,7 +116,7 @@ async function startKnowledgeInventoryWorkerInternal() {
       ) {
 
         const migrationStatus =
-          await registerLegacyRecord(doc.id);
+          await registerLegacyRecord(doc.id,tx=>lease.fence(tx,executionId));
 
         migrationCounts[migrationStatus] =
           (migrationCounts[migrationStatus] || 0) + 1;
@@ -198,7 +136,9 @@ async function startKnowledgeInventoryWorkerInternal() {
       "[LegacyMigration] Batch results:",
       JSON.stringify(migrationCounts)
     );
-    await stateRef.set({
+    const endOfCollection=snapshot.size<BATCH_SIZE;
+    nextDelay=endOfCollection?SWEEP_PAUSE_MS:INTERVAL_MS;
+    await lease.finish(executionId,{
       status: "completed",
 
       cursor,
@@ -217,13 +157,11 @@ async function startKnowledgeInventoryWorkerInternal() {
         snapshot.size < BATCH_SIZE,
       completedSweeps:(state.completedSweeps||0)+(snapshot.size<BATCH_SIZE?1:0),
 
-      automaticRetry: false,
-
+      migrationCounts,
+      nextRunAt:Date.now()+nextDelay,
       completedAt:
         admin.firestore.FieldValue
           .serverTimestamp()
-    }, {
-      merge: true
     });
 
     console.log(
@@ -233,9 +171,7 @@ async function startKnowledgeInventoryWorkerInternal() {
         counts
       })
     );
-    continueAfterSuccess = true;
-    // After reaching the end, avoid immediate repeated scanning.
-    if(snapshot.size<BATCH_SIZE)nextDelay=3600000;
+
   } catch (error) {
 
     console.error(
@@ -243,35 +179,18 @@ async function startKnowledgeInventoryWorkerInternal() {
       error.code || "inventory_failed"
     );
 
-    if (claimed) {
-      try {
-
-        await stateRef.set({
-          status: "held_after_failure",
-
-          automaticRetry: false,
-
-          failedAt:
-            admin.firestore.FieldValue
-              .serverTimestamp()
-        }, {
-          merge: true
-        });
-
-      } catch {
-        console.error(
-          "[KnowledgeInventoryWorker] Failure status unavailable."
-        );
-      }
+    nextDelay=RETRY_MS;
+    if(claimed){
+      try{await lease.finish(executionId,{status:"held_after_failure",failedAt:stamp(),
+        nextRunAt:Date.now()+RETRY_MS});}
+      catch{console.error("[KnowledgeInventoryWorker] Failure status unavailable.");}
     }
-
-  
   } finally {
 
     running = false;
 
     if (
-      continueAfterSuccess &&
+      schedule &&
       continuousEnabled() &&
       process.env.ATHENA_INVENTORY_WORKER === "true"
     ) {

@@ -20,10 +20,10 @@ export function sweepLease(db,ref,timestamp,now=Date.now){
   }
   return {
     fence,
-    claim:id=>db.runTransaction(async tx=>{
+    claim:(id,allow=()=>true)=>db.runTransaction(async tx=>{
       const state=(await tx.get(ref)).data();
       const at=now();
-      if(!claimable(state,at))return null;
+      if(!allow(state)||!claimable(state,at))return null;
       tx.set(ref,{status:"running",leaseVersion:1,executionId:id,leaseUntil:at+LEASE_MS,
         nextRunAt:0,startedAt:timestamp(),automaticRetry:true},{merge:true});
       return state||{};

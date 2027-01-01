@@ -1,6 +1,7 @@
 import { buildResearchProposal } from "./researchIntakePolicy.js";
 import { classifyLegacyReview, inspectLegacyPrivacy } from "./legacyReviewPolicy.js";
 import { publicGapSeed, gapPrivacyExclusion } from "./sourceDiscoveryPolicy.js";
+import {validMigration} from "./legacyReconciliationPolicy.js";
 
 export function preparation(m, source, audit) {
   if (!m || !source?.exists || !m.sourceUpdatedAt ||
@@ -68,9 +69,7 @@ export function createCompletion({db,stamp,documentId,runJob}) {
     return db.runTransaction(async tx=>{
       const m=(await tx.get(ref)).data();
 
-      if (!m || m.migrationId!==ref.id ||
-          m.sourceCollection!=="athena_knowledge" ||
-          !idOk(m.legacyId) ||
+      if (!validMigration(ref.id,m) ||
           !["pending_review","triaged","evidence_preparation_required"].includes(m.status)) {
         return "not_eligible";
       }
@@ -104,7 +103,7 @@ export function createCompletion({db,stamp,documentId,runJob}) {
           status:"triaged",
           reviewRoute:classifyLegacyReview(
             source.exists?source.data():null,
-            unchanged
+            unchanged,m.legacyId
           ),
           privacyReason:source.exists
             ? inspectLegacyPrivacy(source.data())
@@ -164,7 +163,8 @@ export function createCompletion({db,stamp,documentId,runJob}) {
           for(const doc of page.docs){
             if(seen.has(doc.id))continue;
             seen.add(doc.id);
-            const result=await prepare(doc.ref);
+            let result;
+            try{result=await prepare(doc.ref);}catch{result="held_or_changed";}
             counts[result]=(counts[result]||0)+1;
           }
           return page.size===limit?page.docs.at(-1).id:null;
@@ -194,9 +194,7 @@ export function createCompletion({db,stamp,documentId,runJob}) {
     for(const doc of page.docs) {
       const m=doc.data();
 
-      if (m.migrationId!==doc.id ||
-          m.sourceCollection!=="athena_knowledge" ||
-          !idOk(m.legacyId)) {
+      if (!validMigration(doc.id,m)) {
         continue;
       }
 

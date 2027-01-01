@@ -1,5 +1,5 @@
 
-import { createHash } from "node:crypto";
+import { legacyMigrationId,legacyRegistrationDecision,isLegacyId,isCanonicalId } from "./legacyReconciliationPolicy.js";
 
 import {
   admin,
@@ -13,30 +13,10 @@ import {
 export const MIGRATION_COLLECTION =
   "athena_legacy_migration";
 
-export async function registerLegacyRecord(
-  legacyId
-) {
-
-  if (
-    typeof legacyId !== "string" ||
-    !legacyId.trim() ||
-    legacyId.includes("/")
-  ) {
-    throw new Error("Invalid legacy identifier");
-  }
-
-  if (/^[a-f0-9]{64}$/.test(legacyId)) {
-    return "modern_identifier";
-  }
-
-  const migrationId = createHash("sha256")
-    .update(
-      JSON.stringify([
-        COLLECTIONS.knowledge,
-        legacyId
-      ])
-    )
-    .digest("hex");
+export async function registerLegacyRecord(legacyId,fence=null) {
+  if(isCanonicalId(legacyId))return "modern_identifier";
+  if(!isLegacyId(legacyId))return "invalid_id";
+  const migrationId=legacyMigrationId(legacyId);
 
   const sourceRef = firestore
     .collection(COLLECTIONS.knowledge)
@@ -49,27 +29,21 @@ export async function registerLegacyRecord(
   return firestore.runTransaction(
     async tx => {
 
-      const source = await tx.get(sourceRef);
-
-      if (!source.exists) {
-        return "missing";
+      if(fence)await fence(tx);
+      const source=await tx.get(sourceRef);
+      const existing=await tx.get(migrationRef);
+      const decision=legacyRegistrationDecision(legacyId,source,existing.data());
+      if(decision==="source_revision_requeued"){
+        tx.update(migrationRef,{
+          sourceUpdatedAt:source.updateTime,status:"pending_review",
+          reviewRoute:null,privacyReason:null,preparationStatus:null,proposalId:null,
+          referenceStatus:null,publicReferenceId:null,referenceRegistryHash:null,
+          referenceCheckedAt:null,referenceScope:null,
+          sourceRevisionRequeuedAt:admin.firestore.FieldValue.serverTimestamp()
+        });
+        return decision;
       }
-
-      const record = source.data();
-
-      if (
-        record.knowledgeScope === "private" ||
-        record.knowledgeScope === "restricted"
-      ) {
-        return "restricted";
-      }
-
-      const existing =
-        await tx.get(migrationRef);
-
-      if (existing.exists) {
-        return "already_registered";
-      }
+      if(decision!=="registered")return decision;
 
       tx.create(migrationRef, {
 

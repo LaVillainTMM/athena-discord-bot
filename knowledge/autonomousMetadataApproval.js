@@ -94,22 +94,28 @@ export async function lookupApprovedMetadata(db,topic,{now=Date.now(),enabled=me
   const terms=words(topic).slice(0,8);
   if(!doi&&terms.length<2)return [];
   const col=db.collection(APPROVALS);
-  const candidates=doi?[await col.doc(hash(doi)).get()]:
-    (await col.where("searchTerms","array-contains-any",terms).limit(15).get()).docs;
-  const rows=[];
-  for(const doc of candidates){
-    if(!doc.exists||!idOk(doc.id))continue;
-    const stored=doc.data();
-    if(!stored||stored.expiresAt<now)continue;
-    const actual=(await db.collection(REGISTRY).doc(doc.id).get()).data();
-    const rebuilt=approvalFor(doc.id,actual,now);
-    if(!enabled()||!rebuilt||!isDeepStrictEqual(rebuilt,stored))continue;
-    const matched=terms.filter(t=>rebuilt.searchTerms.includes(t)).length;
-    if(!doi&&(matched<2||matched/terms.length<0.6))continue;
-    rows.push({kind:"verified_registry_metadata",url:rebuilt.source,at:rebuilt.checkedAt,
-      quote:JSON.stringify({doi:rebuilt.doi,title:rebuilt.title,publisher:rebuilt.publisher,year:rebuilt.issuedYear}),
-      topic,scope:"registry_fields_only",articleClaimsVerified:false});
-    if(rows.length>=Math.min(3,Math.max(1,limit)))break;
+  const query=doi?null:col.where("searchTerms","array-contains-any",terms).limit(15);
+  let candidates=doi?[await col.doc(hash(doi)).get()]:(await query.get()).docs;
+  const rows=[],target=Math.min(3,Math.max(1,limit));
+  for(let page=0;page<2;page++){
+    for(const doc of candidates){
+      if(!doc.exists||!idOk(doc.id))continue;
+      const stored=doc.data();
+      if(!stored||stored.expiresAt<now)continue;
+      const actual=(await db.collection(REGISTRY).doc(doc.id).get()).data();
+      const rebuilt=approvalFor(doc.id,actual,now);
+      if(!enabled()||!rebuilt||!isDeepStrictEqual(rebuilt,stored))continue;
+      const matched=terms.filter(t=>rebuilt.searchTerms.includes(t)).length;
+      if(!doi&&(matched<2||matched/terms.length<0.6))continue;
+      rows.push({kind:"verified_registry_metadata",url:rebuilt.source,at:rebuilt.checkedAt,
+        quote:JSON.stringify({doi:rebuilt.doi,title:rebuilt.title,publisher:rebuilt.publisher,year:rebuilt.issuedYear}),
+        topic,scope:"registry_fields_only",articleClaimsVerified:false});
+      if(rows.length>=target)break;
+    }
+    if(!query||candidates.length<15||rows.length||page===1||!enabled())break;
+    // Expired receipts in the first bounded window must not hide the next page.
+    try{candidates=(await query.startAfter(candidates.at(-1)).get()).docs;}
+    catch{break;}
   }
   return enabled()?rows:[];
 }

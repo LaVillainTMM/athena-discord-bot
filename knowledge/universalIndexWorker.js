@@ -5,6 +5,8 @@ import { workerLifecycle } from "./workerLifecycle.js";
 import { admin, firestore } from "../firebase.js";
 import { COLLECTIONS } from "./knowledgeRepository.js";
 import { indexKnowledgeRecord } from "./universalIndexRepository.js";
+import {registerLegacyRecord} from "./legacyMigrationRepository.js";
+import {isLegacyId} from "./legacyReconciliationPolicy.js";
 import { initializeCategoryDirectory } from "./universalCategoryRepository.js";
 import { WORKER_LIMITS } from "./workerExecutionPolicy.js";
 
@@ -77,7 +79,7 @@ async function runBatch() {
       if(result.status==="indexed")priorityIndexed++;
       else if(!["unsupported_id","missing","not_authorized","audit_not_authorized"].includes(result.status))
         throw Error("Unexpected priority index result");
-      priorityIds.add(doc.id);
+      if(!isLegacyId(doc.id))priorityIds.add(doc.id);
     }
     const priorityCursor=priorityPage.size===5?priorityPage.docs.at(-1).id:null;
 
@@ -104,6 +106,13 @@ async function runBatch() {
       await lease.renew(executionId);
       knowledgeId = doc.id;
 
+      if(isLegacyId(knowledgeId)&&process.env.ATHENA_LEGACY_MIGRATION==="true"){
+        const route=await registerLegacyRecord(knowledgeId,tx=>lease.fence(tx,executionId));
+        const reason="legacy_"+route;
+        skipped++;skipReasons[reason]=(skipReasons[reason]||0)+1;
+        cursor=knowledgeId;
+        continue;
+      }
       const result =
         await indexKnowledgeRecord(knowledgeId,tx=>lease.fence(tx,executionId));
 
@@ -140,7 +149,7 @@ async function runBatch() {
       inspected: snapshot.size,
       totalInspected: previousTotal + snapshot.size,
       indexed,
-      skipped,
+      skipped,skipReasons,
       endOfCollection,
       nextBroadSweepAt:endOfCollection?(broadDue?Date.now()+SWEEP_PAUSE_MS:state.nextBroadSweepAt):0,
       directoryInitialized: true,

@@ -4,18 +4,20 @@ import {
 } from "../firebase.js";
 
 import {
-  COLLECTIONS
+  COLLECTIONS,createKnowledgeId
 } from "./knowledgeRepository.js";
 
 import { createCorroborationProcessor } from "./approvedCorroborationPolicy.js";
 import { readAssessmentEvidence } from "./evidenceReview.js";
 
 import {runDueJob} from "../lib/researchControl.js";
+import {createAssessmentRecovery} from "./assessmentRecovery.js";
 import {workerLifecycle} from "./workerLifecycle.js";
 
 let processing = false;
 
 const assessmentEnabled=()=>[
+  "ATHENA_KNOWLEDGE_ASSESSMENT",
   "ATHENA_KNOWLEDGE_APPROVAL",
   "ATHENA_KNOWLEDGE_ACQUISITION",
   "ATHENA_EVIDENCE_INSPECTION",
@@ -46,6 +48,36 @@ export async function runReviewedAssessment(){
   );
 }
 
+const recoverStaleTask=createAssessmentRecovery({
+  db:firestore,readEvidence:readAssessmentEvidence,deriveId:createKnowledgeId,
+  stamp:()=>admin.firestore.FieldValue.serverTimestamp(),
+  deleteField:()=>admin.firestore.FieldValue.delete(),enabled:assessmentEnabled
+});
+
+export async function runAssessmentQueueRecovery(){
+  if(!assessmentEnabled())return {status:"disabled"};
+  const results={};
+  for(const status of ["awaiting_evidence","awaiting_approval"]){
+    try{
+      results[status]=await runDueJob("stage41_assessment_recovery_"+status,300000,async checkpoint=>{
+        let q=firestore.collection(COLLECTIONS.queue).where("status","==",status)
+          .orderBy(admin.firestore.FieldPath.documentId()).limit(5);
+        if(/^[a-f0-9]{64}$/.test(checkpoint?.after||""))q=q.startAfter(checkpoint.after);
+        const page=await q.get(),counts={};
+        for(const doc of page.docs){
+          if(!assessmentEnabled())return {counts,checkpoint};
+          let outcome;
+          try{outcome=await recoverStaleTask(doc.id);}catch{outcome="held_or_changed";}
+          counts[outcome]=(counts[outcome]||0)+1;
+        }
+        console.log("[Stage41AssessmentRecovery]",JSON.stringify({status,inspected:page.size,counts}));
+        return {counts,checkpoint:page.size===5?{after:page.docs.at(-1).id}:null};
+      },300000,300000);
+    }catch{results[status]={status:"unavailable"};}
+  }
+  return results;
+}
+
 export function startReviewedAssessmentWorker(){
   if(
     process.env.ATHENA_KNOWLEDGE_ASSESSMENT!=="true" ||
@@ -58,7 +90,10 @@ export function startReviewedAssessmentWorker(){
   console.log("[KnowledgeAssessment] Enabled");
 
   const tick=()=>void workerLifecycle
-    .run(runReviewedAssessment)
+    .run(async()=>{
+      try{await runAssessmentQueueRecovery();}catch{console.warn("[Stage41AssessmentRecovery] Held or unavailable");}
+      return runReviewedAssessment();
+    })
     .catch(()=>{
       console.warn(
         "[KnowledgeAssessment] Held or unavailable"

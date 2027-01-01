@@ -8,6 +8,8 @@ import {runDueJob} from "../lib/researchControl.js";
 import {workerLifecycle} from "./workerLifecycle.js";
 import {createCompletion} from "./knowledgeCompletion.js";
 import {runAutonomousMetadata,acquireLegacyMetadata} from "./autonomousMetadataWorker.js";
+import {runFreshRegistryIndex,runLegacyReferenceLinking} from "./legacyReconciliationWorker.js";
+import {indexKnowledgeRecord} from "./universalIndexRepository.js";
 import {recoverSearchIndex} from "./recoveryPolicy.js";
 import {verifyDistributionInTransaction} from "./knowledgeDistributionGateRepository.js";
 
@@ -19,6 +21,7 @@ export const completion=createCompletion({
 });
 
 export async function repairAuthorizedIndex() {
+  if(process.env.ATHENA_KNOWLEDGE_COMPLETION!=="true")return {status:"disabled"};
   return runDueJob(
     "knowledge_completion_index_v1",
     600000,
@@ -37,14 +40,19 @@ export async function repairAuthorizedIndex() {
       const counts={};
 
       for(const row of page.docs) {
-        const outcome=await firestore.runTransaction(
-          tx=>recoverSearchIndex(
-            tx,row.ref,verifyDistributionInTransaction,true
-          ),
+        let outcome;
+        try{outcome=await firestore.runTransaction(
+          tx=>recoverSearchIndex(tx,row.ref,verifyDistributionInTransaction,true),
           {maxAttempts:1}
-        );
+        );}catch{outcome="held_or_changed";}
 
         counts[outcome]=(counts[outcome]||0)+1;
+        if(["repaired","already_indexed"].includes(outcome)&&process.env.ATHENA_INDEX_WORKER==="true"){
+          let indexed;
+          try{indexed=(await indexKnowledgeRecord(row.id)).status;}catch{indexed="held_or_changed";}
+          const key="universal_"+indexed;
+          counts[key]=(counts[key]||0)+1;
+        }
       }
 
       console.log(
@@ -114,7 +122,7 @@ export function startKnowledgeCompletion() {
   const tick=()=>void workerLifecycle.run(async()=>{
     // Separate outcomes: a failed index or preparation job must not starve
     // independently leased registry acquisition and approval.
-    for (const job of [completion.cycle,repairAuthorizedIndex,runAutonomousMetadata,acquireLegacyMetadata,runOfficialStatistics,runReviewedPromotion]) {
+    for (const job of [runFreshRegistryIndex,runLegacyReferenceLinking,repairAuthorizedIndex,runReviewedPromotion,completion.cycle,runAutonomousMetadata,acquireLegacyMetadata,runOfficialStatistics]) {
       try { await job(); } catch { console.warn("[KnowledgeCompletion] Job held:",job.name); }
     }
   }).catch(()=>console.warn(

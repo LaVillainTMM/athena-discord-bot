@@ -2,6 +2,7 @@ import {boundedBatch} from "./workerProgressPolicy.js";
 import {randomUUID} from "node:crypto";
 import {sweepLease,RETRY_MS} from "./managedSweepLease.js";
 import { workerLifecycle } from "./workerLifecycle.js";
+import {validMigration} from "./legacyReconciliationPolicy.js";
 
 import {
   admin,
@@ -43,7 +44,7 @@ async function runLegacyReviewBatchInternal() {
   if (!claimed) {
 
   console.log(
-    "[LegacyReview] Not authorized to run."
+    "[LegacyReview] Batch not due or lease unavailable."
   );
 
   return;
@@ -77,7 +78,7 @@ async function runLegacyReviewBatchInternal() {
 
             const data = current.data();
 
-            if(data.migrationId!==candidate.id||data.sourceCollection!==COLLECTIONS.knowledge||typeof data.legacyId!=="string"||!data.legacyId||data.legacyId.length>1500||data.legacyId.includes("/")){
+            if(!validMigration(candidate.id,data)){
               tx.update(candidate.ref,{status:"triaged",reviewRoute:"source_missing",
                 privacyReason:"invalid_source_id",triagedAt:timestamp()});
               return "invalid_source_id";
@@ -94,7 +95,7 @@ async function runLegacyReviewBatchInternal() {
 
             const route = classifyLegacyReview(
               source.exists ? source.data() : null,
-              unchanged
+              unchanged,data.legacyId
             );
             const privacyReason =
               source.exists

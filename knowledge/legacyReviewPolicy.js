@@ -1,3 +1,4 @@
+import {publicGapSeed} from "./sourceDiscoveryPolicy.js";
 
 export function inspectLegacyPrivacy(record) {
 
@@ -48,7 +49,7 @@ export function inspectLegacyPrivacy(record) {
 
 export function classifyLegacyReview(
   record,
-  unchanged
+  unchanged,legacyId
 ) {
 
   if (!record) {
@@ -64,6 +65,10 @@ export function classifyLegacyReview(
 
   if (privacy === "explicitly_restricted") {
     return "restricted";
+  }
+
+  if (privacy === "unclassified_scope"&&publicGapSeed(record,legacyId)) {
+    return "public_source_lead_preparation";
   }
 
   if (privacy !== "general_scope_declared") {
